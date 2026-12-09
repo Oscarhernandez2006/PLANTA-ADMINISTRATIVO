@@ -33,8 +33,21 @@ export function Combobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  // La lista crece según el texto de las opciones: se ancla al lado del input con más espacio en pantalla.
+  const [lista, setLista] = useState<{ derecha: boolean; maxAncho: number }>({ derecha: false, maxAncho: 9999 });
   const inputRef = useRef<HTMLInputElement>(null);
   const listId = useId();
+
+  function abrir() {
+    const r = inputRef.current?.getBoundingClientRect();
+    if (r) {
+      const haciaDerecha = window.innerWidth - r.left;
+      const haciaIzquierda = r.right;
+      const derecha = haciaIzquierda > haciaDerecha;
+      setLista({ derecha, maxAncho: Math.max(r.width, (derecha ? haciaIzquierda : haciaDerecha) - 16) });
+    }
+    setOpen(true);
+  }
 
   const selected = options.find((o) => o.value === value);
   const display = open ? query : (selected?.label ?? '');
@@ -56,7 +69,7 @@ export function Combobox({
     setQuery('');
     setActiveIndex(0);
     inputRef.current?.focus();
-    setOpen(true);
+    abrir();
   }
 
   const showClear = !!value || query.trim().length > 0;
@@ -78,10 +91,10 @@ export function Combobox({
           onChange={(e) => {
             setQuery(e.target.value);
             setActiveIndex(0);
-            if (!open) setOpen(true);
+            if (!open) abrir();
           }}
           onFocus={() => {
-            setOpen(true);
+            abrir();
             setQuery('');
             setActiveIndex(0);
           }}
@@ -89,7 +102,7 @@ export function Combobox({
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
               e.preventDefault();
               if (!open) {
-                setOpen(true);
+                abrir();
                 setActiveIndex(0);
               } else if (shown.length) {
                 setActiveIndex((i) => (i + (e.key === 'ArrowDown' ? 1 : -1) + shown.length) % shown.length);
@@ -135,7 +148,7 @@ export function Combobox({
               onMouseDown={(e) => {
                 e.preventDefault();
                 inputRef.current?.focus();
-                setOpen(true);
+                abrir();
                 onKeyboard();
               }}
               className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
@@ -149,7 +162,7 @@ export function Combobox({
       </div>
 
       {open && (
-        <ul id={listId} role="listbox" className="absolute z-30 mt-1 max-h-64 w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg">
+        <ul id={listId} role="listbox" style={{ maxWidth: lista.maxAncho }} className={cn('absolute z-30 mt-1 max-h-64 w-max min-w-full overflow-auto rounded-md border border-border bg-popover py-1 shadow-lg', lista.derecha ? 'right-0' : 'left-0')}>
           {shown.length === 0 ? (
             <li className="px-3 py-2 text-sm text-muted-foreground">
               {emptyText}
@@ -172,7 +185,7 @@ export function Combobox({
                       o.value === value ? 'opacity-100' : 'opacity-0',
                     )}
                   />
-                  <span className="truncate">{o.label}</span>
+                  <span className="min-w-0 whitespace-normal break-words">{o.label}</span>
                 </button>
               </li>
             ))
