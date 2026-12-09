@@ -574,6 +574,7 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
 - Tipografía: Montserrat (marca) para títulos y cifras; Inter para el resto.
 
 
+- **T (traslado de canales) al registrar OP de desposte**: por defecto se escoge el cliente y al guardar se abre, en una transacción, la **OD de Canal Fría** del cliente (vacía, activa, siguiente consecutivo con lock `:od`) y la **OP** ligada a ella (lock `:op`); la OD aparece en Canal Fría del Operativo para pistolear las canales a sala y la OP en Rotulado. Alternativa: ligar la OP a una OD que Canal Fría ya armó (flujo anterior). `POST /api/ordenes-produccion` con `servicio: 'desposte'` y `clienteId` sin `trasladoId` dispara la T; la respuesta trae `trasladoNuevo: true`. `candidatos.siguiente.despacho` = próximo número de OD.
 - **Fecha de sacrificio de la orden** (OP y OC): campo opcional en Registrar y Editar (columna echa_sacrificio, migración 20261212030000_op_fecha_sacrificio). Si se fija, la estación la imprime en las etiquetas que salgan de ahí en adelante (las ya impresas conservan la suya); vacía = la estación la calcula (desposte: canal más antigua de la OD; acondicionamiento: la más antigua de las postas que entraron). La API la expone en icha/editar y la acepta en POST /api/ordenes-produccion y PATCH /editar/:servicio/:id.
 
 ## Cómo migrar un módulo desde PLANTA

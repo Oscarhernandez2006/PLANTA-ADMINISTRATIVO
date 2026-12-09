@@ -14,7 +14,9 @@ import { SERVICIOS, nombreOrden } from './ListarOrdenesPage';
 
 /* 04.2 Registrar O.P.: la pantalla de FrigoAPP (número, proceso, fechas, cliente, producto
  * terminado y estado) con lo que SIGPRO necesita por debajo:
- *  - Desposte: se escoge la OD que armó Canal Fría (de ahí salen cliente y fecha de sacrificio).
+ *  - Desposte: con la **T** (como en FrigoAPP) se escoge el cliente y al guardar se abre la OD de
+ *    Canal Fría de ese cliente y la OP ligada a ella; la OD sale en Canal Fría del Operativo para
+ *    trasladar las canales a sala. También se puede ligar la OP a una OD que Canal Fría ya armó.
  *  - Acondicionamiento: se escoge el cliente; al guardar se abre la OT (traslado de postas a
  *    sala) de ese cliente y, enseguida, la OC ligada a ella. La OC sale en Operativo solo cuando
  *    la OT se cierre (en la estación o desde el administrativo).
@@ -38,6 +40,8 @@ export function RegistrarOrdenProduccionPage() {
   const crear = useCrearOP();
 
   const [servicio, setServicio] = useState<ServicioOP>('desposte');
+  // Desposte: 'nueva' = la T de FrigoAPP (abre la OD de Canal Fría junto con la OP); 'existente' = ligar a una OD ya armada.
+  const [origenOD, setOrigenOD] = useState<'nueva' | 'existente'>('nueva');
   const [trasladoId, setTrasladoId] = useState('');
   const [clienteId, setClienteId] = useState('');
   const [estado, setEstado] = useState<'activo' | 'inactivo'>('activo');
@@ -48,6 +52,7 @@ export function RegistrarOrdenProduccionPage() {
   const [error, setError] = useState<string | null>(null);
 
   const esDesposte = servicio === 'desposte';
+  const odNueva = esDesposte && origenOD === 'nueva';
   // La fecha de proceso siempre es la de hoy (calendario); solo se muestra.
   const hoy = candidatos.data?.fecha ?? '';
 
@@ -55,11 +60,12 @@ export function RegistrarOrdenProduccionPage() {
   const clientes = candidatos.data?.clientes ?? [];
   const od = ods.find((t) => t.id === trasladoId) ?? null;
   const cliente = clientes.find((c) => c.id === clienteId) ?? null;
-  const origenListo = esDesposte ? !!od : !!cliente;
+  const origenListo = esDesposte ? (odNueva ? !!cliente : !!od) : !!cliente;
   const puedeGuardar = origenListo && !crear.isPending;
 
   const cambiarServicio = (v: ServicioOP) => {
     setServicio(v);
+    setOrigenOD('nueva');
     setTrasladoId('');
     setClienteId('');
     setFechaSacrificio('');
@@ -71,7 +77,7 @@ export function RegistrarOrdenProduccionPage() {
     if (!puedeGuardar) return;
     setError(null);
     try {
-      const r = await crear.mutateAsync(esDesposte ? { servicio, trasladoId, status: estado, fechaSacrificio: fechaSacrificio || null } : { servicio, clienteId, status: estado, proceso, fechaSacrificio: fechaSacrificio || null });
+      const r = await crear.mutateAsync(esDesposte ? (odNueva ? { servicio, clienteId, status: estado, fechaSacrificio: fechaSacrificio || null } : { servicio, trasladoId, status: estado, fechaSacrificio: fechaSacrificio || null }) : { servicio, clienteId, status: estado, proceso, fechaSacrificio: fechaSacrificio || null });
       setCreada(r);
       setTrasladoId('');
       setClienteId('');
@@ -83,6 +89,7 @@ export function RegistrarOrdenProduccionPage() {
   };
 
   const clienteTexto = esDesposte ? (od ? `${od.nit ? `${od.nit} - ` : ''}${od.cliente}` : '') : '';
+  const siguienteOD = candidatos.data?.siguiente.despacho;
 
   return (
     <div className="flex flex-col gap-5">
@@ -123,19 +130,80 @@ export function RegistrarOrdenProduccionPage() {
 
           {esDesposte ? (
             <>
-              <Campo etiqueta="Orden de despacho de Canal Fría (traslado de canales a sala)" htmlFor="op-traslado" className="sm:col-span-2">
-                <Combobox
-                  id="op-traslado"
-                  value={trasladoId}
-                  onChange={setTrasladoId}
-                  options={ods.map((t) => ({ value: t.id, label: opcionOD(t) }))}
-                  placeholder={candidatos.isLoading ? 'Cargando órdenes…' : ods.length === 0 ? 'No hay órdenes de despacho de Canal Fría disponibles' : 'Escribe el número de OD o el cliente'}
-                  emptyText="Ninguna orden coincide"
-                />
+              <Campo etiqueta="Canales para la sala" htmlFor="op-origen-od" className="sm:col-span-2">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <button
+                    type="button"
+                    id="op-origen-od"
+                    onClick={() => {
+                      setOrigenOD('nueva');
+                      setTrasladoId('');
+                      setError(null);
+                    }}
+                    aria-pressed={odNueva}
+                    className={cn('flex items-start gap-3 rounded-md border p-3 text-left transition-colors', odNueva ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border hover:bg-accent/60')}
+                  >
+                    <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-md text-lg font-extrabold', odNueva ? 'bg-red-600 text-white' : 'bg-muted text-muted-foreground')} aria-hidden>
+                      T
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">Abrir orden de traslado nueva</span>
+                      <span className="block text-xs text-muted-foreground">Se crea la OD{siguienteOD ?? '…'} de Canal Fría para el cliente y la OP ligada a ella. En el Operativo la ven en Canal Fría y trasladan las canales a sala.</span>
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrigenOD('existente');
+                      setClienteId('');
+                      setError(null);
+                    }}
+                    aria-pressed={!odNueva}
+                    className={cn('flex items-start gap-3 rounded-md border p-3 text-left transition-colors', !odNueva ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-border hover:bg-accent/60')}
+                  >
+                    <span className={cn('flex size-9 shrink-0 items-center justify-center rounded-md text-xs font-bold', !odNueva ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground')} aria-hidden>
+                      OD
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">Usar una orden de despacho existente</span>
+                      <span className="block text-xs text-muted-foreground">Canal Fría ya armó la OD con las canales; la OP se liga a esa.</span>
+                    </span>
+                  </button>
+                </div>
               </Campo>
-              <Campo etiqueta="Cliente" htmlFor="op-cliente">
-                <Input id="op-cliente" readOnly tabIndex={-1} value={clienteTexto} placeholder="Lo define la orden de despacho" className={bloqueado} />
-              </Campo>
+              {odNueva ? (
+                <>
+                  <Campo etiqueta="Cliente" htmlFor="op-cliente-od" className="sm:col-span-2">
+                    <Combobox
+                      id="op-cliente-od"
+                      value={clienteId}
+                      onChange={setClienteId}
+                      options={clientes.map((c) => ({ value: c.id, label: `${c.nit ?? 'SIN NIT'} - ${c.cliente}` }))}
+                      placeholder={candidatos.isLoading ? 'Cargando clientes…' : 'Escribe para buscar el cliente'}
+                      emptyText="Ningún cliente coincide"
+                    />
+                  </Campo>
+                  <Campo etiqueta="Orden de despacho de Canal Fría (traslado de canales a sala)" htmlFor="op-od-nueva">
+                    <Input id="op-od-nueva" readOnly tabIndex={-1} value={siguienteOD ? `OD${siguienteOD} · se abre al guardar` : ''} className={bloqueado} />
+                  </Campo>
+                </>
+              ) : (
+                <>
+                  <Campo etiqueta="Orden de despacho de Canal Fría (traslado de canales a sala)" htmlFor="op-traslado" className="sm:col-span-2">
+                    <Combobox
+                      id="op-traslado"
+                      value={trasladoId}
+                      onChange={setTrasladoId}
+                      options={ods.map((t) => ({ value: t.id, label: opcionOD(t) }))}
+                      placeholder={candidatos.isLoading ? 'Cargando órdenes…' : ods.length === 0 ? 'No hay órdenes de despacho de Canal Fría disponibles' : 'Escribe el número de OD o el cliente'}
+                      emptyText="Ninguna orden coincide"
+                    />
+                  </Campo>
+                  <Campo etiqueta="Cliente" htmlFor="op-cliente">
+                    <Input id="op-cliente" readOnly tabIndex={-1} value={clienteTexto} placeholder="Lo define la orden de despacho" className={bloqueado} />
+                  </Campo>
+                </>
+              )}
             </>
           ) : (
             <>
@@ -179,7 +247,12 @@ export function RegistrarOrdenProduccionPage() {
             </Campo>
           )}
 
-          {esDesposte && od && (
+          {esDesposte && odNueva && cliente && (
+            <p className="text-xs text-muted-foreground sm:col-span-2">
+              Al guardar se abre la OD{siguienteOD} de Canal Fría para {cliente.cliente} y la {nombreOrden('desposte', candidatos.data?.siguiente.desposte ?? 0)} ligada a ella. En la estación de Canal Fría pistolean las canales a esa OD para trasladarlas a sala; la OP ya queda visible en Rotulado.
+            </p>
+          )}
+          {esDesposte && !odNueva && od && (
             <p className="text-xs text-muted-foreground sm:col-span-2">
               OD{od.numero}: {fmtEntero(od.piezas)} canales ({kg0.format(od.kg)} kg) de {od.cliente}
               {od.estado === 'activo' ? '; sigue abierta en Canal Fría y puede recibir más canales.' : '.'}
@@ -211,9 +284,15 @@ export function RegistrarOrdenProduccionPage() {
         <Card className="flex flex-wrap items-center gap-x-4 gap-y-1 border-primary/30 bg-primary/5 px-4 py-3 text-sm">
           <p>
             {creada.servicio === 'desposte' ? (
-              <>
-                Orden <strong>OP{creada.numero}</strong> {creada.estado === 'activo' ? 'abierta' : 'registrada cerrada'} para {creada.cliente} desde la OD{creada.traslado}.{creada.estado === 'activo' && ' Ya aparece en Rotulado.'}
-              </>
+              creada.trasladoNuevo ? (
+                <>
+                  Orden de despacho <strong>OD{creada.traslado}</strong> abierta en Canal Fría para {creada.cliente} y orden <strong>OP{creada.numero}</strong> ligada a ella. En la estación trasladan las canales a esa OD; la OP {creada.estado === 'activo' ? 'ya aparece en Rotulado.' : 'quedó registrada cerrada.'}
+                </>
+              ) : (
+                <>
+                  Orden <strong>OP{creada.numero}</strong> {creada.estado === 'activo' ? 'abierta' : 'registrada cerrada'} para {creada.cliente} desde la OD{creada.traslado}.{creada.estado === 'activo' && ' Ya aparece en Rotulado.'}
+                </>
+              )
             ) : (
               <>
                 Orden de traslado <strong>OT{creada.traslado}</strong> abierta para {creada.cliente} y orden <strong>OC{creada.numero}</strong> ({creada.proceso}) ligada a ella. La OC aparecerá en Rotulado Acondicionamiento cuando se cierre la OT.

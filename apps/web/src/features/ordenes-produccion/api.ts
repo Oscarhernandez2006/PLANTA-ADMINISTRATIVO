@@ -98,7 +98,7 @@ export interface TrasladoCandidato {
 
 export interface CandidatosOP {
   fecha: string;
-  siguiente: Record<ServicioOP, number> & { traslado: number };
+  siguiente: Record<ServicioOP, number> & { traslado: number; despacho: number };
   desposte: TrasladoCandidato[];
   /** Acondicionamiento: se escoge el cliente y la OT se abre junto con la OC. */
   clientes: { id: string; cliente: string; nit: string | null }[];
@@ -117,6 +117,8 @@ export interface OrdenProduccionCreada {
   servicio: ServicioOP;
   numero: number;
   traslado: number;
+  /** Desposte con T: la OD se abrio en esta misma accion. */
+  trasladoNuevo?: boolean;
   cliente: string;
   estado: string;
   proceso?: string;
@@ -142,7 +144,7 @@ export interface OrdenParaEditar extends FichaOrdenProduccion {
   otItems: number;
   desposte: TrasladoCandidato[];
   clientes: { id: string; cliente: string; nit: string | null }[];
-  siguiente: Record<ServicioOP, number> & { traslado: number };
+  siguiente: Record<ServicioOP, number> & { traslado: number; despacho: number };
 }
 
 export function useOrdenParaEditar(servicio: string | undefined, id: string | undefined) {

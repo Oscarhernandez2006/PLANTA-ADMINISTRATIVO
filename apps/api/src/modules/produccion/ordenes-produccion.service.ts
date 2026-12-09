@@ -194,7 +194,7 @@ export class OrdenesProduccionService {
 
   private async candidatosSinPermiso(ctx: AuthContext) {
     const plantId = ctx.plantId;
-    const [ods, clientes, siguienteOP, siguienteOC, siguienteOT] = await Promise.all([
+    const [ods, clientes, siguienteOP, siguienteOC, siguienteOT, siguienteOD] = await Promise.all([
       this.prisma.$queryRaw<Record<string, unknown>[]>`
         select od.id, od.od_number numero, od.process_date, od.status::text status, c.id cliente_id, c.concepto cliente, c.nit,
                ((select count(*) from dispatch_order_item i where i.dispatch_order_id = od.id) + (select count(*) from canal_receipt_item r where r.dispatch_order_id = od.id))::int piezas,
@@ -210,10 +210,11 @@ export class OrdenesProduccionService {
       this.prisma.productionOrder.aggregate({ _max: { opNumber: true }, where: { plantId } }),
       this.prisma.conditioningOrder.aggregate({ _max: { ocNumber: true }, where: { plantId } }),
       this.prisma.transferOrder.aggregate({ _max: { otNumber: true }, where: { plantId } }),
+      this.prisma.dispatchOrder.aggregate({ _max: { odNumber: true }, where: { plantId } }),
     ]);
     return {
       fecha: plantToday(),
-      siguiente: { desposte: (siguienteOP._max.opNumber ?? 0) + 1, acondicionamiento: (siguienteOC._max.ocNumber ?? 0) + 1, traslado: (siguienteOT._max.otNumber ?? 0) + 1 },
+      siguiente: { desposte: (siguienteOP._max.opNumber ?? 0) + 1, acondicionamiento: (siguienteOC._max.ocNumber ?? 0) + 1, traslado: (siguienteOT._max.otNumber ?? 0) + 1, despacho: (siguienteOD._max.odNumber ?? 0) + 1 },
       desposte: ods.map((f) => ({
         id: String(f.id),
         numero: num(f.numero),
@@ -245,7 +246,30 @@ export class OrdenesProduccionService {
     const status = dto.status ?? 'activo';
 
     if (dto.servicio === 'desposte') {
-      if (!dto.trasladoId) throw new BadRequestException('Selecciona la orden de despacho de Canal Fría.');
+      // "T" de FrigoAPP: sin OD elegida se abre aquí mismo la orden de despacho de Canal Fría del
+      // cliente (vacía, activa) y la OP ligada a ella. La OD aparece en Canal Fría del Operativo
+      // para trasladar las canales a sala; la OP, en Rotulado.
+      if (!dto.trasladoId) {
+        if (!dto.clienteId) throw new BadRequestException('Selecciona la orden de despacho de Canal Fría o el cliente para abrir una nueva.');
+        const cliente = await this.prisma.cliente.findFirst({ where: { id: dto.clienteId, active: true }, select: { id: true, concepto: true } });
+        if (!cliente) throw new BadRequestException('El cliente no existe o está inactivo.');
+        const r = await this.prisma.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:od`}))`;
+          const aggOd = await tx.dispatchOrder.aggregate({ _max: { odNumber: true }, where: { plantId: ctx.plantId } });
+          const od = await tx.dispatchOrder.create({
+            data: { plantId: ctx.plantId, odNumber: (aggOd._max.odNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, status: 'activo', createdById: ctx.userId },
+            select: { id: true, odNumber: true },
+          });
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:op`}))`;
+          const agg = await tx.productionOrder.aggregate({ _max: { opNumber: true }, where: { plantId: ctx.plantId } });
+          const op = await tx.productionOrder.create({
+            data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: this.fechaManual(dto.fechaSacrificio), clienteId: cliente.id, dispatchOrderId: od.id, status, createdById: ctx.userId },
+            select: { id: true, opNumber: true },
+          });
+          return { od, op };
+        });
+        return { id: r.op.id, servicio: 'desposte' as const, numero: r.op.opNumber, traslado: r.od.odNumber, trasladoNuevo: true, cliente: cliente.concepto, estado: status };
+      }
       const od = await this.prisma.dispatchOrder.findFirst({
         where: { id: dto.trasladoId, plantId: ctx.plantId, deletedAt: null },
         select: { id: true, odNumber: true, clienteId: true, status: true, cliente: { select: { concepto: true, active: true } }, _count: { select: { productionOrders: { where: { deletedAt: null } } } } },
