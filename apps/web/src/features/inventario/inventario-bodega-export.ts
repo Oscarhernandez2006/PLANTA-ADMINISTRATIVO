@@ -4,7 +4,7 @@ import { finalY, GRAY, iniciarPdf, num } from '@/features/informes/sacrificio-ex
 import { constructorHoja, escribirXlsx, type HojaSacrificio } from '@/features/informes/sacrificio-excel';
 import type { FilaOrdenBodega, NivelProductosBodega } from './api';
 
-/* "Reporte de inventario por bodega" de FrigoAPP: PDF por orden (subtotal por producto, días y
+/* "Reporte de inventario por bodega" de FrigoAPP: PDF por orden (agrupado por producto, sin subtotales, días y
  * estado en color), Excel por orden (con REF.) y Excel por canastilla (código QR de cada
  * canastilla). Totales y observaciones al final. */
 
@@ -43,7 +43,6 @@ export async function generarInventarioBodegaPdf(r: NivelProductosBodega, operar
     for (const o of grupo) {
       body.push([o.codigo, { content: o.producto, styles: { halign: 'left' } }, o.orden, o.ref ?? '—', { content: o.ordenCliente, styles: { halign: 'left' } }, String(o.unidades), num(o.kg, 2), fmtFecha(o.fechaSacrificio), fmtFecha(o.fechaProduccion), fmtFecha(o.fechaVencimiento), o.dias == null ? '—' : String(o.dias), { content: '', styles: { fillColor: colorEstado(o.dias) } }]);
     }
-    body.push([{ content: 'SUBTOTAL:', colSpan: 5, styles: { fontStyle: 'bold', halign: 'right' } }, { content: String(grupo.reduce((s, o) => s + o.unidades, 0)), styles: { fontStyle: 'bold' } }, { content: num(grupo.reduce((s, o) => s + o.kg, 0), 2), styles: { fontStyle: 'bold' } }, { content: '', colSpan: 5 }]);
   }
   autoTable(doc, {
     ...base,
@@ -93,7 +92,7 @@ function pieHoja(r: NivelProductosBodega, h: ReturnType<typeof constructorHoja>,
   pie(operario);
 }
 
-/** Excel por orden: igual al PDF, una fila por producto y orden con subtotal por producto. */
+/** Excel por orden: igual al PDF, una fila por producto y orden (sin subtotales; solo el total al pie). */
 export function hojaInventarioBodega(r: NivelProductosBodega, operario: string): HojaSacrificio {
   const cols = ANCHOS.length;
   const h = constructorHoja(cols);
@@ -102,7 +101,6 @@ export function hojaInventarioBodega(r: NivelProductosBodega, operario: string):
   fila(lbl('CÓDIGO'), lbl('PRODUCTO'), lbl('ORDEN'), lbl('REF.'), lbl('DESPOSTE'), lbl('UNDS.', { span: 2 }), lbl('CANT. (kg)'), lbl('FEC. SACRIFICIO'), lbl('FEC. PRODUCCIÓN'), lbl('FEC. VENCIMIENTO'), lbl('DÍAS'), lbl('ESTADO'));
   for (const grupo of porProducto(r.detalle)) {
     for (const o of grupo) fila({ valor: o.codigo }, { valor: o.producto, align: 'left' }, { valor: o.orden, bold: true }, { valor: o.ref ?? '—' }, { valor: o.ordenCliente, align: 'left' }, { valor: o.unidades, span: 2 }, { valor: o.kg, fmt: '#,##0.00' }, { valor: fmtFecha(o.fechaSacrificio) }, { valor: fmtFecha(o.fechaProduccion) }, { valor: fmtFecha(o.fechaVencimiento) }, { valor: o.dias ?? '—' }, { valor: estadoTexto(o.dias) });
-    fila(lbl('SUBTOTAL:', { span: 5 }), { valor: grupo.reduce((s, o) => s + o.unidades, 0), span: 2, bold: true }, { valor: grupo.reduce((s, o) => s + o.kg, 0), fmt: '#,##0.00', bold: true }, { valor: '', span: 5 });
   }
   pieHoja(r, h, cols, operario, 'ÓRDENES', r.detalle.length);
   return { nombre: `inventario-bodega-${r.bodega.code}.xlsx`, anchos: ANCHOS, filas };
@@ -117,7 +115,6 @@ export function hojaInventarioBodegaCanastillas(r: NivelProductosBodega, operari
   fila(lbl('CÓDIGO'), lbl('PRODUCTO'), lbl('ORDEN'), lbl('REF.'), lbl('DESPOSTE'), lbl('BARCODE'), lbl('UNDS.'), lbl('CANT. (kg)'), lbl('FEC. SACRIFICIO'), lbl('FEC. PRODUCCIÓN'), lbl('FEC. VENCIMIENTO'), lbl('DÍAS'), lbl('ESTADO'));
   for (const grupo of porProducto(r.canastillas)) {
     for (const c of grupo) fila({ valor: c.codigo }, { valor: c.producto, align: 'left' }, { valor: c.orden, bold: true }, { valor: c.ref ?? '—' }, { valor: c.ordenCliente, align: 'left' }, { valor: c.canastilla ?? 'Sin canastilla', bold: !!c.canastilla }, { valor: c.unidades }, { valor: c.kg, fmt: '#,##0.00' }, { valor: fmtFecha(c.fechaSacrificio) }, { valor: fmtFecha(c.fechaProduccion) }, { valor: fmtFecha(c.fechaVencimiento) }, { valor: c.dias ?? '—' }, { valor: estadoTexto(c.dias) });
-    fila(lbl('SUBTOTAL:', { span: 5 }), { valor: `${grupo.filter((c) => c.canastilla).length} canastillas`, bold: true }, { valor: grupo.reduce((s, c) => s + c.unidades, 0), bold: true }, { valor: grupo.reduce((s, c) => s + c.kg, 0), fmt: '#,##0.00', bold: true }, { valor: '', span: 5 });
   }
   pieHoja(r, h, cols, operario, 'CANASTILLAS', r.totales.canastillas);
   return { nombre: `inventario-bodega-${r.bodega.code}-canastillas.xlsx`, anchos: ANCHOS, filas };
