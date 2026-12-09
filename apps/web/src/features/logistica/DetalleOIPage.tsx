@@ -12,7 +12,7 @@ import { ESTADOS_OI, nombreBodega, useDetalleOI, type DetalleOI } from './api';
  * producto baja a sus canastillas (orden OP/OC, código, unds, kg y si ya se punteó). Lo que
  * salió de la bodega después de abrir la OI (despacho o traslado) se muestra aparte y no cuenta. */
 
-const kg2 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtKg = (n: number) => kg2.format(n);
 const pad2 = (n: number) => String(n).padStart(2, '0');
 const hora = new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });

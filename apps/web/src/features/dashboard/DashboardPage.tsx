@@ -44,7 +44,7 @@ const estadoDe = (actividad: number, abiertos: number): Estado => (actividad ===
 
 const ejeX = { tick: { fontSize: 11, fill: COLOR.textoSuave }, axisLine: false, tickLine: false } as const;
 const ejeY = { tick: { fontSize: 11, fill: COLOR.textoSuave }, axisLine: false, tickLine: false, width: 44 } as const;
-const kgCorto = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10_000 || v % 1000 === 0 ? 0 : 1).replace('.', ',')} t` : `${Math.round(v)}`);
+const kgCorto = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10_000 || v % 1000 === 0 ? 0 : 1)} t` : `${Math.round(v)}`);
 const kgHoraTexto = (v: number) => (v ? `${fmtEntero(Math.round(v))}` : '—');
 // Tonos de la marca para apilar estaciones o etapas sin salir de la paleta.
 const TONOS = [COLOR.primario, 'oklch(0.47 0.09 178 / 0.7)', 'oklch(0.47 0.09 178 / 0.45)', 'oklch(0.47 0.09 178 / 0.25)', COLOR.grisBarra];
@@ -319,7 +319,7 @@ function VelocidadLinea({ r }: { r: ResumenJornada }) {
         <dl className="grid grid-cols-3 gap-3 text-sm">
           <div>
             <dt className="text-xs text-muted-foreground">Cadencia</dt>
-            <dd className="font-semibold tabular-nums">{ciclo.cadenciaMin != null ? `${ciclo.cadenciaMin.toFixed(1).replace('.', ',')} min` : '—'}</dd>
+            <dd className="font-semibold tabular-nums">{ciclo.cadenciaMin != null ? `${ciclo.cadenciaMin.toFixed(1)} min` : '—'}</dd>
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Horas activas</dt>
@@ -440,7 +440,7 @@ function VelocidadHistorica({ r }: { r: ResumenJornada }) {
             <XAxis dataKey="dia" {...ejeX} />
             <YAxis yAxisId="v" {...ejeY} width={32} />
             <YAxis yAxisId="c" orientation="right" {...ejeY} width={36} tickFormatter={(v: number) => `${v}'`} />
-            <Tooltip content={<TooltipCaja formato={(n, v) => (n === 'Canales/hora' ? `${v.toFixed(1).replace('.', ',')} /h` : n === 'Ciclo' ? fmtMin(v) : fmtEntero(v))} />} />
+            <Tooltip content={<TooltipCaja formato={(n, v) => (n === 'Canales/hora' ? `${v.toFixed(1)} /h` : n === 'Ciclo' ? fmtMin(v) : fmtEntero(v))} />} />
             <ReferenceLine yAxisId="v" y={r.sacrificio.velocidad.canalesHora30 || undefined} stroke={COLOR.textoSuave} strokeDasharray="4 4" />
             <Bar yAxisId="v" dataKey="velocidad" name="Canales/hora" fill={COLOR.primario} radius={[3, 3, 0, 0]} />
             <Line yAxisId="c" type="monotone" dataKey="ciclo" name="Ciclo" stroke={COLOR.texto} strokeWidth={2} dot={{ r: 3, fill: COLOR.texto }} connectNulls />
@@ -537,7 +537,7 @@ function CanalesEnCavas({ r }: { r: ResumenJornada }) {
                 valor={c.kg}
                 max={maxKg}
                 texto={`${fmtEntero(c.piezas)} pz · ${fmtKgTexto(c.kg)}`}
-                sub={`${c.diasPromedio.toFixed(1).replace('.', ',')} días en promedio · la más antigua ${c.diasMax.toFixed(1).replace('.', ',')} d${viejas ? ` · ${c.piezasMas4Dias} con más de 4 días` : ''}`}
+                sub={`${c.diasPromedio.toFixed(1)} días en promedio · la más antigua ${c.diasMax.toFixed(1)} d${viejas ? ` · ${c.piezasMas4Dias} con más de 4 días` : ''}`}
                 tono={viejas ? 'ambar' : 'primario'}
               />
             );

@@ -12,7 +12,7 @@ const GRAY: [number, number, number] = [243, 244, 246];
 const TEXT: [number, number, number] = [17, 17, 17];
 const MARGIN = 10;
 
-const kg = (n: number) => n.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg = (n: number) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const v = (s: string | null | undefined) => (s && s.trim()) || 'N/A';
 const fechaCO = (iso: string) => new Date(iso).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric' });
 const horaCO = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { timeZone: 'America/Bogota', hour: '2-digit', minute: '2-digit', second: '2-digit' });

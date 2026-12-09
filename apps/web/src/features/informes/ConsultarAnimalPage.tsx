@@ -18,8 +18,8 @@ import { PrecintoPreview, type DatosPrecinto } from '@/components/PrecintoPrevie
  * box, caída, pieles, subproductos, canal caliente con precintos, traslados y despacho), con la
  * hora y el operario de cada paso, los pesos frente al promedio de su orden y una ficha PDF. */
 
-const fmtKg = (n: number | null | undefined, dec = 1) => (n == null ? '—' : `${n.toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
-const fmtPct = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
+const fmtKg = (n: number | null | undefined, dec = 1) => (n == null ? '—' : `${n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
+const fmtPct = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
 const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);
   return new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(y, m - 1, d));
@@ -267,7 +267,7 @@ function Delta({ valor, referencia, unidad = 'kg' }: { valor: number | null; ref
   if (valor == null || referencia == null) return null;
   const d = valor - referencia;
   const pct = referencia ? (d / referencia) * 100 : null;
-  const texto = `${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unidad}${pct != null ? ` (${d >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1).replace('.', ',')} %)` : ''}`;
+  const texto = `${d >= 0 ? '+' : '−'}${Math.abs(d).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} ${unidad}${pct != null ? ` (${d >= 0 ? '+' : '−'}${Math.abs(pct).toFixed(1)} %)` : ''}`;
   return <span className="text-xs text-muted-foreground">{texto} vs. la orden</span>;
 }
 
@@ -276,7 +276,7 @@ function Resumen({ t }: { t: TrazabilidadAnimal }) {
   const filas: { etiqueta: string; valor: string; delta?: React.ReactNode; destacado?: boolean }[] = [
     { etiqueta: 'Peso en pie', valor: fmtKg(r.pepKg, 2), delta: <Delta valor={r.pepKg} referencia={r.orden.pepProm} /> },
     { etiqueta: 'Peso en caliente', valor: fmtKg(r.pecKg), delta: <Delta valor={r.pecKg} referencia={r.orden.pecProm} />, destacado: true },
-    { etiqueta: 'Rendimiento', valor: fmtPct(r.rendimiento), delta: r.rendimiento != null && r.orden.rendimiento != null ? <span className="text-xs text-muted-foreground">{`${r.rendimiento - r.orden.rendimiento >= 0 ? '+' : '−'}${Math.abs(r.rendimiento - r.orden.rendimiento).toFixed(1).replace('.', ',')} pts vs. la orden`}</span> : null },
+    { etiqueta: 'Rendimiento', valor: fmtPct(r.rendimiento), delta: r.rendimiento != null && r.orden.rendimiento != null ? <span className="text-xs text-muted-foreground">{`${r.rendimiento - r.orden.rendimiento >= 0 ? '+' : '−'}${Math.abs(r.rendimiento - r.orden.rendimiento).toFixed(1)} pts vs. la orden`}</span> : null },
     { etiqueta: 'Piel', valor: fmtKg(r.pielKg), delta: <Delta valor={r.pielKg} referencia={r.orden.pielProm} /> },
     { etiqueta: 'Peso en frío', valor: r.pecfKg == null ? 'Sin pesar' : fmtKg(r.pecfKg), delta: r.mermaFrioKg != null ? <span className="text-xs text-muted-foreground">merma {fmtKg(r.mermaFrioKg)}</span> : null },
   ];

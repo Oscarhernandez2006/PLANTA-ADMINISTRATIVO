@@ -38,7 +38,7 @@ export const COLUMNAS_SACRIFICIO = [
 ] as const;
 
 export const num = (n: number | null | undefined, dec = 1) =>
-  n == null ? '—' : n.toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+  n == null ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
 
 export const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 

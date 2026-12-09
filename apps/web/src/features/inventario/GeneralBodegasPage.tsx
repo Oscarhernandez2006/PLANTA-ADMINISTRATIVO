@@ -25,7 +25,7 @@ import { generarInventarioBodegaCanastillasExcel, generarInventarioBodegaExcel, 
  * ícono ⇄ abre el traslado de canastillas a otra bodega (de cualquier cliente): canastilla
  * completa, remisión TBB, misma regla que la estación. */
 
-const kg2 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 const pad = (k: number, n: number) => String(k).padStart(Math.max(2, String(n).length), '0');
 const th = 'bg-muted/50 text-left text-xs text-muted-foreground [&>tr>th]:whitespace-nowrap [&>tr>th]:px-3 [&>tr>th]:py-2.5 [&>tr>th]:font-semibold';

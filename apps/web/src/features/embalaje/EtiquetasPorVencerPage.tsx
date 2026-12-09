@@ -15,7 +15,7 @@ import { useEtiquetasPorVencer, type FilaPorVencer } from './api';
  * ni trasladar a proceso) y ya vencieron (fila roja) o vencen dentro de los próximos días (fila
  * amarilla). Se filtra por días y cliente; cada código abre la hoja de vida de la etiqueta. */
 
-const kg = (n: number, dec = 2) => `${n.toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`;
+const kg = (n: number, dec = 2) => `${n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`;
 const textoDias = (d: number) => (d < 0 ? `Vencida hace ${-d} día${-d === 1 ? '' : 's'}` : d === 0 ? 'Vence hoy' : d === 1 ? 'Vence mañana' : `Faltan ${d} días`);
 
 export function EtiquetasPorVencerPage() {

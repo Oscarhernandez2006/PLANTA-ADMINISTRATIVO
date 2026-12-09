@@ -10,7 +10,7 @@ import { ESTADOS_DC, TIPO_DESPACHO, useDetalleOrdenDC, type DetalleOrdenDC } fro
  * fechas, cliente, estado) con el tipo de despacho, el destino, lo que la estación lleva
  * registrado, las remisiones con su guía y el acceso al informe del tipo. */
 
-const kg2 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 
 function Dato({ etiqueta, valor, destacado, className }: { etiqueta: string; valor: React.ReactNode; destacado?: boolean; className?: string }) {

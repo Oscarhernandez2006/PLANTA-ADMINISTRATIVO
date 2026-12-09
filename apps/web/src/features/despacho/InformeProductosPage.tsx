@@ -15,7 +15,7 @@ import { useListaDCPosta, type FiltroDC } from './api';
  * cliente; cada DC abre su detalle con los reportes de despacho de posta a cliente. */
 
 export const RUTA_INFORME_PRODUCTOS = '/despacho/informe-productos';
-const kg1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const ESTADO: Record<string, { label: string; clase: string }> = {
   activo: { label: 'Abierta', clase: 'bg-amber-100 text-amber-900' },
   inactivo: { label: 'Inactiva', clase: 'bg-muted text-muted-foreground' },

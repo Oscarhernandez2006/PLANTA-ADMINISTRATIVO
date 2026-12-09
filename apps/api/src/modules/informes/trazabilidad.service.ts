@@ -25,7 +25,7 @@ export interface Paso {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const num = (v: unknown) => (v == null ? null : Number(v));
-const kg = (v: unknown, dec = 1) => (v == null ? '—' : `${Number(v).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
+const kg = (v: unknown, dec = 1) => (v == null ? '—' : `${Number(v).toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
 const NOMBRE_PIEZA: Record<CanalPiezaTipo, string> = { canal: 'Canal completa', cizq: 'Media canal izquierda (con cola)', cder: 'Media canal derecha (sin cola)' };
 
 export { precintoDe };

@@ -19,7 +19,7 @@ import { PreparacionTiendas } from './PreparacionTiendas';
  * orden de traslado de M.P. a sala y el consolidado de lo que salió del desposte por producto,
  * con canastillas cerradas, unidades, kg, % sobre la entrada, totales y merma. */
 
-const kg2 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtKg = (n: number | null | undefined) => (n == null ? '—' : kg2.format(n));
 const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);

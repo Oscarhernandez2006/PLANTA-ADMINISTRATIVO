@@ -21,7 +21,7 @@ import { VistaHoja } from './VistaHoja';
  * barras, producto, unidades, peso neto, operario, tienda y canastilla; totales abajo y un
  * resumen por producto. Se puede filtrar por producto o buscar por barcode/operario/tienda. */
 
-const kg2 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtKg = (n: number | null | undefined) => (n == null ? '—' : kg2.format(n));
 const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);

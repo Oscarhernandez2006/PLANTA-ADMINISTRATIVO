@@ -15,7 +15,7 @@ import { bloqueado, botonIcono, Campo, fmtFecha } from './campos';
  * animales que aún no han pasado por Sacrificio. */
 
 const TODOS = '__todos__';
-const kg = (n: number | null) => (n == null ? '' : `${n.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg`);
+const kg = (n: number | null) => (n == null ? '' : `${n.toLocaleString('en-US', { maximumFractionDigits: 1 })} kg`);
 
 export function MoverAnimalesListaPage() {
   return <ListaOrdenesPage modulo="Mover animales" titulo="Lista de órdenes de beneficio" icono={ArrowLeftRight} ruta="/recibo-materia-prima/mover-animales" para="mover" />;

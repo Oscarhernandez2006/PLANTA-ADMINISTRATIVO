@@ -1,6 +1,6 @@
 /** Formatos numéricos del tablero (es-CO: punto de miles, coma decimal). */
-const entero = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
-const unDecimal = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const entero = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+const unDecimal = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 export const fmtEntero = (n: number) => entero.format(n);
 
@@ -31,7 +31,7 @@ export function sumarDias(fecha: string, dias: number) {
 export const fmtHora = (iso: string) =>
   new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(iso));
 
-export const fmtPct = (p: number | null | undefined, dec = 1) => (p == null ? '—' : `${p.toFixed(dec).replace('.', ',')} %`);
+export const fmtPct = (p: number | null | undefined, dec = 1) => (p == null ? '—' : `${p.toFixed(dec)} %`);
 
 /** "8 dic" para etiquetas de eje. */
 export function fmtDiaCorto(fecha: string) {
@@ -51,8 +51,8 @@ export function variacion(valor: number, referencia: number): number | null {
   return ((valor - referencia) / referencia) * 100;
 }
 
-export const fmtHoras = (h: number | null) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(1).replace('.', ',')} h`);
+export const fmtHoras = (h: number | null) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : `${h.toFixed(1)} h`);
 
-export const fmtMin = (m: number | null | undefined) => (m == null ? '—' : m >= 90 ? `${(m / 60).toFixed(1).replace('.', ',')} h` : `${Math.round(m)} min`);
+export const fmtMin = (m: number | null | undefined) => (m == null ? '—' : m >= 90 ? `${(m / 60).toFixed(1)} h` : `${Math.round(m)} min`);
 
 export const fmtHoraLocal = (iso: string | null) => (iso ? new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso)) : '—');

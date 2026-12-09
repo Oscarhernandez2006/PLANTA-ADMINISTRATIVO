@@ -15,7 +15,7 @@ import { TIPOS_DC, useListaDC, type FiltroDC, type TipoCanalDC } from './api';
  * de FrigoAPP (DC No., cliente, destino, tipo, fecha de proceso, estado) por rango de fecha y
  * cliente; cada DC abre su detalle con los reportes. */
 
-const kg1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const ESTADO: Record<string, { label: string; clase: string }> = {
   activo: { label: 'Abierta', clase: 'bg-amber-100 text-amber-900' },
   inactivo: { label: 'Inactiva', clase: 'bg-muted text-muted-foreground' },

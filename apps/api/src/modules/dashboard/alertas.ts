@@ -69,10 +69,10 @@ export interface ResumenParaAlertas {
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
 
-const entero = (n: number) => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(Math.round(n));
-const kg = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace('.', ',')} t` : `${entero(n)} kg`);
-const pct = (n: number | null, dec = 1) => (n == null ? '—' : `${n.toFixed(dec).replace('.', ',')} %`);
-const minutos = (m: number) => (m >= 90 ? `${(m / 60).toFixed(1).replace('.', ',')} h` : `${Math.round(m)} min`);
+const entero = (n: number) => new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 }).format(Math.round(n));
+const kg = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)} t` : `${entero(n)} kg`);
+const pct = (n: number | null, dec = 1) => (n == null ? '—' : `${n.toFixed(dec)} %`);
+const minutos = (m: number) => (m >= 90 ? `${(m / 60).toFixed(1)} h` : `${Math.round(m)} min`);
 const variacion = (actual: number, ref: number) => (ref > 0 ? ((actual - ref) / ref) * 100 : null);
 const minutosDesde = (iso: string) => (Date.now() - new Date(iso).getTime()) / 60_000;
 const nombreEstacion = (e: string) => e.replace('BOV-', '');
@@ -111,7 +111,7 @@ const REGLAS: Regla[] = [
       nivel: viejas >= 20 ? 'critica' : 'atencion',
       proceso: 'despacho',
       titulo: `${entero(viejas)} canales llevan más de 4 días en cava`,
-      detalle: `Son unos ${kg(kgViejas)} en frío; la más antigua tiene ${peor.diasMax.toFixed(1).replace('.', ',')} días (${peor.bodega} · ${peor.cava}). Priorizar su despacho o pasarlas a desposte.`,
+      detalle: `Son unos ${kg(kgViejas)} en frío; la más antigua tiene ${peor.diasMax.toFixed(1)} días (${peor.bodega} · ${peor.cava}). Priorizar su despacho o pasarlas a desposte.`,
     };
   },
   (r) =>
@@ -128,7 +128,7 @@ const REGLAS: Regla[] = [
     const { rendimientoJornada: j, rendimiento30: m } = r.beneficio;
     if (j == null || m == null || r.canalCaliente.piezas < 5) return null;
     if (j < m - 2) return { id: 'rendimiento-bajo', nivel: 'atencion', proceso: 'beneficio', titulo: `Rendimiento en canal bajo: ${pct(j)}`, detalle: `El promedio de los últimos 30 días es ${pct(m)}. Revisar el tipo de ganado recibido, el pesaje en pie y el peso de las pieles del día.` };
-    if (j > m + 2) return { id: 'rendimiento-alto', nivel: 'bien', proceso: 'beneficio', titulo: `Buen rendimiento en canal: ${pct(j)}`, detalle: `Está ${(j - m).toFixed(1).replace('.', ',')} puntos por encima del promedio de 30 días (${pct(m)}).` };
+    if (j > m + 2) return { id: 'rendimiento-alto', nivel: 'bien', proceso: 'beneficio', titulo: `Buen rendimiento en canal: ${pct(j)}`, detalle: `Está ${(j - m).toFixed(1)} puntos por encima del promedio de 30 días (${pct(m)}).` };
     return null;
   },
   (r) => {

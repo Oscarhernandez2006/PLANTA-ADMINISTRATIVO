@@ -21,7 +21,7 @@ import { ES_CODIGO_ETIQUETA, useBuscarEtiqueta, useEliminarEtiqueta, useTrazabil
  * rotulado, canales y animales de origen con sus precintos, OP/OD, OT/OC, traslados, despacho,
  * pre-orden, guía y remisión— en formato de página y solo lectura. */
 
-const kg = (n: number | null | undefined, dec = 2) => (n == null ? '—' : `${n.toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
+const kg = (n: number | null | undefined, dec = 2) => (n == null ? '—' : `${n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 const fmtDia = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: 'short', timeZone: 'America/Bogota' }).format(new Date(iso)).replace('.', '');
 const fmtFechaHora = (iso: string) => `${fmtDia(iso)} · ${fmtHora(iso)}`;
@@ -634,7 +634,7 @@ function AnimalDeOrigen({ t, animales, i, onI, origenEventos, animal, cargando, 
   const esOrigen = origenEventos.has(a.eventoId);
   const unica = t.origenes.length === 1 && !t.origenesSinCanal;
   const r = animal?.resumen;
-  const pct = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
+  const pct = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
   return (
     <div className="mb-4 rounded-lg border border-border bg-muted/30 p-3">
       <div className="flex flex-wrap items-center gap-2">

@@ -16,7 +16,7 @@ import { nombreBodega, useCandidatosOI, useCrearOI, type BodegaCandidata, type O
  * luego una de sus bodegas. Al guardar, la OI congela la existencia de la bodega (sus canastillas
  * madre) y, si queda activa, aparece de inmediato en la terminal para puntearla. */
 
-const kg0 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+const kg0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const ESTADOS = [
   { value: 'activo', label: 'Activo', descripcion: 'abierta, se muestra en la terminal' },
   { value: 'inactivo', label: 'Inactivo', descripcion: 'no se muestra en la terminal' },

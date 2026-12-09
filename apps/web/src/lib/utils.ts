@@ -29,7 +29,7 @@ export function soloDecimal(v: string): string {
 /** Formatea kilogramos con separador de miles y 2-3 decimales. */
 export function formatKg(value: number | string, decimals = 2): string {
   const n = typeof value === 'string' ? Number(value) : value;
-  return new Intl.NumberFormat('es-CO', {
+  return new Intl.NumberFormat('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: 3,
   }).format(n);

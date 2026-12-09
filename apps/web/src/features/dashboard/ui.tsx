@@ -144,7 +144,7 @@ export function Pausas({ pausas, sujeto }: { pausas: { desde: string; hasta: str
           <span>
             {sujeto} de {pz.desde} a {pz.hasta}
           </span>
-          <span className="font-semibold tabular-nums text-foreground">{pz.minutos >= 90 ? `${(pz.minutos / 60).toFixed(1).replace('.', ',')} h` : `${Math.round(pz.minutos)} min`}</span>
+          <span className="font-semibold tabular-nums text-foreground">{pz.minutos >= 90 ? `${(pz.minutos / 60).toFixed(1)} h` : `${Math.round(pz.minutos)} min`}</span>
         </li>
       ))}
     </ul>

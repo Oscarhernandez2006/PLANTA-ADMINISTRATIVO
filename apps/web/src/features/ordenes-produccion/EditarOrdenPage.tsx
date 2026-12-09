@@ -21,7 +21,7 @@ import { SERVICIOS, nombreOrden } from './ListarOrdenesPage';
  *    Acondicionamiento; reabrirla la oculta y solo sirve para agregar productos (la estación
  *    no deja quitar los que ya se usaron). */
 
-const kg0 = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+const kg0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const ESTADOS = [
   { value: 'activo', label: 'Activo', descripcion: 'orden abierta' },
   { value: 'inactivo', label: 'Inactivo', descripcion: 'orden cerrada' },

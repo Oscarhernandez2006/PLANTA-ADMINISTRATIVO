@@ -18,7 +18,7 @@ import { useEliminarPendientes, useEtiquetasPendientes, type EtiquetaPendiente, 
  * eliminan uno a uno, los marcados o todos los de la orden, con PIN de supervisor (quedan
  * marcados como eliminados: su hoja de vida se sigue consultando). */
 
-const kg = (n: number) => `${n.toLocaleString('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg`;
+const kg = (n: number) => `${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kg`;
 const fechaHora = (iso: string) => new Date(iso).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 type Objetivo = { titulo: string; descripcion: string; ids: string[] };

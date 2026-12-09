@@ -15,7 +15,7 @@ import { ESTADOS_DC, filtroValido, TIPO_DESPACHO, useOrdenesDespacho, type Filtr
  * el destino, lo registrado y la guía, por rango de fecha de proceso, cliente y tipo. En Listar
  * la DC abre su ficha; en Editar información abre el formulario de edición. */
 
-const kg1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const inicioMes = () => `${plantToday().slice(0, 7)}-01`;
 
 export const ListarDCPage = () => <ListaBase para="listar" />;

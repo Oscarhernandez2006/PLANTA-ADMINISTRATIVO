@@ -26,7 +26,7 @@ import { generarInventarioCanalesExcel, generarInventarioCanalesPdf } from './in
  * "Reporte de inventario de canales" en el nivel de piezas de ambos modos; traslado de piezas
  * entre bodegas (⇄) en el nivel 4 del modo bodega. */
 
-const kg1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 const pad = (k: number, n: number) => String(k).padStart(Math.max(2, String(n).length), '0');
 const th = 'bg-muted/50 text-left text-xs text-muted-foreground [&>tr>th]:whitespace-nowrap [&>tr>th]:px-3 [&>tr>th]:py-2.5 [&>tr>th]:font-semibold';

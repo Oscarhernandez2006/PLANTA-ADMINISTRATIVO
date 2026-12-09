@@ -20,7 +20,7 @@ const hoyLocal = () => {
 const inicioMesLocal = () => `${hoyLocal().slice(0, 7)}-01`;
 const ES_FECHA = /^\d{4}-\d{2}-\d{2}$/;
 
-const kg = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 });
+const kg = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const fmtKgs = (n: number) => (n ? `${kg.format(n)} kg` : '—');
 const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);

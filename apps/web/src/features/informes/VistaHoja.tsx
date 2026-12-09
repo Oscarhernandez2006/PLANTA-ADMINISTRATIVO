@@ -13,7 +13,7 @@ function texto(c: CeldaHoja) {
   if (c.valor == null) return '—';
   if (typeof c.valor === 'number' && c.fmt) {
     const dec = decimalesDe(c.fmt);
-    return c.valor.toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec });
+    return c.valor.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec });
   }
   return String(c.valor);
 }

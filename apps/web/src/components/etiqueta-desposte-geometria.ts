@@ -204,7 +204,7 @@ function partirEnDos(valor: string): string[] {
   return [palabras.slice(0, mejor).join(' '), palabras.slice(mejor).join(' ')];
 }
 
-const kg = (n: number, decimales: number) => n.toFixed(decimales).replace('.', ',');
+const kg = (n: number, decimales: number) => n.toFixed(decimales);
 
 /** Diseño anterior (1): se conserva para ver y reimprimir las etiquetas que salieron con él. */
 function elementosDisenoAnterior(datos: EtiquetaDesposteDatos): ElementoEtiqueta[] {

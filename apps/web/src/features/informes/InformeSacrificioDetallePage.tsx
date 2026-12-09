@@ -31,7 +31,7 @@ function BotonArchivo({ letra, titulo, onClick, disponible }: { letra: string; t
   );
 }
 
-const kg1 = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const fmtKg1 = (n: number | null | undefined) => (n == null ? '—' : kg1.format(n));
 const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);
@@ -244,7 +244,7 @@ function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: 
         {sinPesar ? <span className="text-xs">sin pesar</span> : fmtKg1(a.pecKg)}
       </td>
       <td className="text-right">{fmtKg1(a.pielKg)}</td>
-      <td className={cn('text-right font-semibold', a.rendimiento != null && a.rendimiento < 48 && 'text-[oklch(0.45_0.12_70)]')}>{a.rendimiento == null ? '—' : a.rendimiento.toFixed(1).replace('.', ',')}</td>
+      <td className={cn('text-right font-semibold', a.rendimiento != null && a.rendimiento < 48 && 'text-[oklch(0.45_0.12_70)]')}>{a.rendimiento == null ? '—' : a.rendimiento.toFixed(1)}</td>
     </tr>
   );
 }
