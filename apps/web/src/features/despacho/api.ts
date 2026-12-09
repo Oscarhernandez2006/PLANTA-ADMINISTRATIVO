@@ -62,6 +62,10 @@ export interface PiezaDC {
 export interface DetalleDC {
   id: string;
   dc: number;
+  /** Cuando la misma forma se usa para la OD (traslado de canales a sala) de una OP. */
+  orden?: string;
+  op?: number;
+  ordenes?: { id: string; op: number }[];
   tipo: TipoCanalDC;
   fechaRegistro: string;
   fecha: string;
@@ -91,6 +95,15 @@ export function useListaDC(tipo: TipoCanalDC, f: FiltroDC) {
     queryFn: async () => (await api.get<ListaDC>('/despacho/informes/canales', { params: { tipo, desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data,
     enabled: /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
     placeholderData: keepPreviousData,
+  });
+}
+
+/** La OD de una OP con la forma de una DC de canal fría (Informe desposte → orden de traslado). */
+export function useTrasladoOD(opId: string | undefined) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'canales', 'traslado-op', opId],
+    queryFn: async () => (await api.get<DetalleDC>(`/despacho/informes/canales/traslado-op/${opId}`)).data,
+    enabled: !!opId,
   });
 }
 

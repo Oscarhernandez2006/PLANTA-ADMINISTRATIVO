@@ -106,12 +106,13 @@ function DetalleBase({ tipo }: { tipo: TipoCanalDC }) {
         </div>
       )}
       {isError && <Card className="px-5 py-6 text-sm text-destructive">No se encontró la orden de despacho o no se pudo cargar.</Card>}
-      {data && <Cuerpo r={data} />}
+      {data && <CuerpoCanales r={data} />}
     </div>
   );
 }
 
-function Cuerpo({ r }: { r: DetalleDC }) {
+/** Cuerpo del detalle (cabecera, tabla pieza por pieza y totales); también lo usa la OD del Informe desposte. */
+export function CuerpoCanales({ r }: { r: DetalleDC }) {
   const t = r.totales;
   const n = r.piezas.length;
   const pad = (k: number) => String(k).padStart(Math.max(2, String(n).length), '0');
@@ -120,9 +121,9 @@ function Cuerpo({ r }: { r: DetalleDC }) {
       <Card className="overflow-hidden">
         <dl className="grid grid-cols-2 divide-y divide-border sm:grid-cols-6 sm:divide-x sm:divide-y-0">
           <Dato etiqueta="Cliente" valor={r.cliente.nit ? `${r.cliente.nit} - ${r.cliente.nombre}` : r.cliente.nombre} className="col-span-2" />
-          <Dato etiqueta="Destino" valor={`${r.destino.nombre}${r.destino.ciudad ? ` · ${r.destino.ciudad}` : ''}`} className="col-span-2" />
+          <Dato etiqueta={r.orden ? 'Destino · órdenes de producción' : 'Destino'} valor={r.orden ? `${r.destino.nombre} · ${(r.ordenes ?? []).map((o) => `OP${o.op}`).join(', ')}` : `${r.destino.nombre}${r.destino.ciudad ? ` · ${r.destino.ciudad}` : ''}`} className="col-span-2" />
           <Dato etiqueta="Fecha de proceso" valor={fmtFecha(r.fecha)} destacado />
-          <Dato etiqueta="Estado" valor={r.cerrada ? `Cerrada${r.cerradaAt ? ` · ${fmtHora(r.cerradaAt)}` : ''}` : r.estado === 'activo' ? 'Abierta' : 'Inactiva'} />
+          <Dato etiqueta="Estado" valor={r.cerrada ? `Cerrada${r.cerradaAt ? ` · ${fmtHora(r.cerradaAt)}` : ''}` : r.estado === 'activo' ? (r.orden ? 'Abierta en Canal Fría' : 'Abierta') : 'Inactiva'} />
         </dl>
         <dl className="grid grid-cols-2 divide-y divide-border border-t border-border sm:grid-cols-6 sm:divide-x sm:divide-y-0">
           <Dato etiqueta="Lotes de sacrificio" valor={r.lotes.map((l) => `OB${l}`).join(', ') || '—'} />

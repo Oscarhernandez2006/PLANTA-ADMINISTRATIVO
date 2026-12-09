@@ -15,7 +15,8 @@ const fmtFecha = (f: string) => {
 };
 const pad = (n: number, total: number) => String(n).padStart(Math.max(2, String(total).length), '0');
 const TIPO_DC = { caliente: 'CANAL CALIENTE', frio: 'CANAL FRÍA' } as const;
-const tituloTraslado = (r: DetalleDC) => `REPORTE TRASLADO DE CANALES No. ${r.dc}`;
+const etiquetaOrden = (r: DetalleDC) => r.orden ?? `DC${r.dc}`;
+const tituloTraslado = (r: DetalleDC) => `REPORTE TRASLADO DE CANALES No. ${r.orden ?? r.dc}`;
 const tituloDespacho = (r: DetalleDC) => (r.tipo === 'frio' ? `REPORTE DESPACHO DE CANALES FRÍAS A CLIENTE No. ${r.dc}` : `REPORTE DESPACHO DE CANALES A CLIENTE No. ${r.dc}`);
 const clienteTexto = (r: DetalleDC) => `${r.cliente.nit ? `${r.cliente.nit} - ` : ''}${r.cliente.nombre}`;
 const estadoTexto = (r: DetalleDC) => (r.cerrada ? 'CERRADA' : 'ACTIVA');
@@ -67,7 +68,7 @@ export async function generarTrasladoCanalesPdf(r: DetalleDC, operario: string) 
     ],
   });
   pie(operario);
-  return { doc, nombre: `reporte-traslado-canales-DC${r.dc}.pdf` };
+  return { doc, nombre: `reporte-traslado-canales-${etiquetaOrden(r)}.pdf` };
 }
 
 export async function generarDespachoCanalesPdf(r: DetalleDC, operario: string) {
@@ -148,7 +149,7 @@ export function hojaTrasladoCanales(r: DetalleDC, operario: string): HojaSacrifi
   fila(lbl('OBSERVACIONES', { span: cols }));
   fila({ valor: '', span: cols, align: 'left', alto: 40 });
   pie(operario);
-  return { nombre: `reporte-traslado-canales-DC${r.dc}.xlsx`, anchos: ANCHOS, filas };
+  return { nombre: `reporte-traslado-canales-${etiquetaOrden(r)}.xlsx`, anchos: ANCHOS, filas };
 }
 
 export const generarTrasladoCanalesExcel = (r: DetalleDC, operario: string) => escribirXlsx(hojaTrasladoCanales(r, operario));

@@ -152,9 +152,10 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   `GET /api/informes/desposte/:id`): cliente y producto terminado, consecutivo, fechas de
   sacrificio de las canales, fecha de ingreso, lote y estado; la **orden de traslado de M.P. a
   sala** (canales por tipo con código 10001/10002/10003, piezas y kg; **su título se toca** y abre
-  la OD canal por canal como la ve Canal Fría —lote, sacrificio, turno, precinto, pieza, peso
-  caliente y de traslado, cava, operario, hora y canales recibidas—, `TrasladoCanalesDialog.tsx`,
-  API `GET /api/informes/desposte/:id/traslado`) y la **orden de producción
+  `/informe-desposte/:id/traslado` (`TrasladoCanalesPage.tsx`): la OD canal por canal con el
+  mismo diseño y reportes PDF/Excel del detalle de Canal Fría —barcode/precinto, lote, sacrificio,
+  animal, turno, género, cava, caliente, frío, merma, operario—, API
+  `GET /api/despacho/informes/canales/traslado-op/:opId`, misma forma que una DC) y la **orden de producción
   (pesaje y etiquetado)** por producto: canastillas **cerradas**, unidades (etiquetas: empaques al
   vacío o canastillas a granel), kg y % sobre los kg de entrada, con totales y **merma** (kg
   etiquetados − kg de entrada). Barra con **clip**, **PDF** y **Excel**: el PDF y el Excel son el

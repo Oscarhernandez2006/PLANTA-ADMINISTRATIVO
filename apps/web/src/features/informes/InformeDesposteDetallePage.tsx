@@ -14,7 +14,6 @@ import { generarInformeProduccionExcel, generarInformeProduccionPdf } from './in
 import type { HojaSacrificio } from './sacrificio-excel';
 import { VistaHoja } from './VistaHoja';
 import { PreparacionTiendas } from './PreparacionTiendas';
-import { TrasladoCanalesDialog } from './TrasladoCanalesDialog';
 
 /* Informe de producción de una OP (icono de la hoja en Informe desposte): lo que entró por la
  * orden de traslado de M.P. a sala y el consolidado de lo que salió del desposte por producto,
@@ -133,10 +132,8 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
 
 function Cuerpo({ r, tipo }: { r: InformeProduccion; tipo: TipoInforme }) {
   const t = r.totales;
-  const [verTraslado, setVerTraslado] = useState(false);
   return (
     <>
-      {tipo === 'desposte' && <TrasladoCanalesDialog opId={r.id} abierto={verTraslado} onCerrar={() => setVerTraslado(false)} />}
       <Card className="overflow-hidden">
         <dl className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           <Dato etiqueta="Cliente" valor={r.clienteNit ? `${r.clienteNit} - ${r.cliente}` : r.cliente} />
@@ -163,9 +160,9 @@ function Cuerpo({ r, tipo }: { r: InformeProduccion; tipo: TipoInforme }) {
 
       <Card className="overflow-hidden">
         {tipo === 'desposte' ? (
-          <button type="button" onClick={() => setVerTraslado(true)} title="Ver la orden de traslado canal por canal (como en Canal Fría)" className="flex w-full items-center justify-center gap-2 border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold text-primary underline-offset-4 hover:bg-muted hover:underline">
+          <Link to={`${TIPOS.desposte.ruta}/${r.id}/traslado`} title="Ver la orden de traslado canal por canal (como en Canal Fría)" className="flex w-full items-center justify-center gap-2 border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold text-primary underline-offset-4 hover:bg-muted hover:underline">
             <Truck className="size-4" /> Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}
-          </button>
+          </Link>
         ) : (
           <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold">Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}</h2>
         )}

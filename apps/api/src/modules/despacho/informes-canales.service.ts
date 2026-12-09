@@ -1,10 +1,10 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { CanalDispatchType, CanalPiezaTipo } from '@prisma/client';
+import type { CanalDispatchType, CanalPiezaTipo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
-import { InformesService } from '../informes/informes.service';
+import { InformesService, MODULO_INFORME_DESPOSTE } from '../informes/informes.service';
 import { precintoDe } from '../informes/trazabilidad.service';
 
 /* 08A Despacho → 01.7 Informes → Canal caliente / Canal fría: las órdenes de despacho de canales
@@ -98,28 +98,49 @@ export class InformesCanalesService {
         tienda: { select: { codigo: true, nombre: true } },
         guiaTransporte: { select: { numero: true, codigo: true, fecha: true, placa: true, tipoVehiculo: true, conductor: true, cedula: true } },
         createdBy: { select: { fullName: true } },
-        items: {
-          orderBy: { createdAt: 'asc' },
-          select: {
-            id: true, cavaOrigen: true, pesoCalienteKg: true, despachoKg: true, createdAt: true,
-            createdBy: { select: { fullName: true } },
-            canalPieza: { select: { pieza: true, turno: true, pesoKg: true, evento: { select: { id: true, sequence: true, canalTipo: true, canalAnimalTipo: true, ordenBeneficio: { select: { reference: true, date: true, cliente: true } } } } } },
-          },
-        },
+        items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
       },
     });
     if (!o) throw new NotFoundException('La orden de despacho no existe.');
     await asegurarModulo(this.prisma, ctx, o.tipo === 'caliente' ? MODULO_INFORME_CANAL_CALIENTE : MODULO_INFORME_CANAL_FRIA);
+    const { piezas, lotes, totales } = await this.piezasDe(ctx, o.items);
+    const c = o.cliente;
+    const p = o.puntoEnvio;
+    return {
+      id: o.id,
+      dc: o.dcNumber,
+      tipo: o.tipo as 'caliente' | 'frio',
+      fechaRegistro: d(o.registrationDate),
+      fecha: d(o.processDate),
+      estado: o.status,
+      cerrada: o.status === 'facturado',
+      cerradaAt: o.cerradaAt?.toISOString() ?? null,
+      creadaPor: o.createdBy.fullName,
+      creadaAt: o.createdAt.toISOString(),
+      cliente: { nombre: c.concepto, nit: c.nit },
+      destino: p
+        ? { nombre: p.razonSocial, nit: p.nit, direccion: p.direccion, ciudad: [p.municipio, p.departamento].filter(Boolean).join(' - ') || null, telefono: p.telefono, puntoEnvio: true }
+        : { nombre: o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : c.concepto, nit: c.nit, direccion: c.direccion, ciudad: c.ciudad, telefono: c.telefono ?? c.celular, puntoEnvio: false },
+      guia: o.guiaTransporte
+        ? { numero: o.guiaTransporte.numero, codigo: o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`, fecha: o.guiaTransporte.fecha ? d(o.guiaTransporte.fecha) : null, placa: o.guiaTransporte.placa, tipoVehiculo: o.guiaTransporte.tipoVehiculo, conductor: o.guiaTransporte.conductor, cedula: o.guiaTransporte.cedula }
+        : null,
+      lotes,
+      fechasSacrificio: [...new Set(piezas.map((x) => x.fechaSacrificio))].sort(),
+      piezas,
+      totales,
+    };
+  }
 
+  /** Filas pieza por pieza (con datos del sacrificio) y totales, para una DC o una OD. */
+  private async piezasDe(ctx: AuthContext, items: ItemCanal[]) {
     // Código del animal y sexo salen del informe de la orden de beneficio (una consulta por lote).
-    const lotes = [...new Set(o.items.map((i) => i.canalPieza.evento.ordenBeneficio.reference))];
+    const lotes = [...new Set(items.map((i) => i.canalPieza.evento.ordenBeneficio.reference))];
     const animalPorEvento = new Map<string, { codigo: string; sexo: string | null; tipo: string | null }>();
     for (const ref of lotes) {
       const det = await this.informes.detalleOrden(ctx, String(ref)).catch(() => null);
       det?.animales.forEach((a) => animalPorEvento.set(a.eventoId, { codigo: a.codigo, sexo: a.sexo, tipo: a.tipo }));
     }
-
-    const piezas = o.items.map((i, k) => {
+    const piezas = items.map((i, k) => {
       const ev = i.canalPieza.evento;
       const ob = ev.ordenBeneficio;
       const turno = i.canalPieza.turno ?? ev.sequence;
@@ -157,32 +178,12 @@ export class InformesCanalesService {
     const frioKg = r2(conFrio.reduce((s, p) => s + (p.frioKg ?? 0), 0));
     const calienteConFrio = conFrio.reduce((s, p) => s + p.calienteKg, 0);
     const mermaKg = r2(calienteConFrio - frioKg);
-    const c = o.cliente;
-    const p = o.puntoEnvio;
     return {
-      id: o.id,
-      dc: o.dcNumber,
-      tipo: o.tipo as 'caliente' | 'frio',
-      fechaRegistro: d(o.registrationDate),
-      fecha: d(o.processDate),
-      estado: o.status,
-      cerrada: o.status === 'facturado',
-      cerradaAt: o.cerradaAt?.toISOString() ?? null,
-      creadaPor: o.createdBy.fullName,
-      creadaAt: o.createdAt.toISOString(),
-      cliente: { nombre: c.concepto, nit: c.nit },
-      destino: p
-        ? { nombre: p.razonSocial, nit: p.nit, direccion: p.direccion, ciudad: [p.municipio, p.departamento].filter(Boolean).join(' - ') || null, telefono: p.telefono, puntoEnvio: true }
-        : { nombre: o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : c.concepto, nit: c.nit, direccion: c.direccion, ciudad: c.ciudad, telefono: c.telefono ?? c.celular, puntoEnvio: false },
-      guia: o.guiaTransporte
-        ? { numero: o.guiaTransporte.numero, codigo: o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`, fecha: o.guiaTransporte.fecha ? d(o.guiaTransporte.fecha) : null, placa: o.guiaTransporte.placa, tipoVehiculo: o.guiaTransporte.tipoVehiculo, conductor: o.guiaTransporte.conductor, cedula: o.guiaTransporte.cedula }
-        : null,
-      lotes: lotes.sort((a, b) => a - b),
-      fechasSacrificio: [...new Set(piezas.map((x) => x.fechaSacrificio))].sort(),
       piezas,
+      lotes: lotes.sort((a, b) => a - b),
       totales: {
         piezas: piezas.length,
-        animales: new Set(o.items.map((i) => i.canalPieza.evento.id)).size,
+        animales: new Set(items.map((i) => i.canalPieza.evento.id)).size,
         calienteKg,
         frioKg: conFrio.length ? frioKg : null,
         promedioKg: piezas.length ? r2(calienteKg / piezas.length) : null,
@@ -192,4 +193,59 @@ export class InformesCanalesService {
       },
     };
   }
+
+  /**
+   * La orden de traslado de canales a sala (OD) de una OP con la misma forma que una DC de canal
+   * fría: así el administrativo la muestra y la exporta con el "Reporte de traslado de canales".
+   */
+  async detalleTrasladoOD(ctx: AuthContext, opId: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
+    const op = await this.prisma.productionOrder.findFirst({
+      where: { id: opId, plantId: ctx.plantId, deletedAt: null },
+      select: {
+        opNumber: true,
+        dispatchOrder: {
+          select: {
+            id: true, odNumber: true, registrationDate: true, processDate: true, status: true, createdAt: true,
+            cliente: { select: { concepto: true, nit: true } },
+            createdBy: { select: { fullName: true } },
+            productionOrders: { where: { deletedAt: null }, select: { id: true, opNumber: true }, orderBy: { opNumber: 'asc' } },
+            items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
+          },
+        },
+      },
+    });
+    if (!op) throw new NotFoundException('La orden de producción no existe.');
+    const o = op.dispatchOrder;
+    const { piezas, lotes, totales } = await this.piezasDe(ctx, o.items);
+    return {
+      id: o.id,
+      dc: o.odNumber,
+      orden: `OD${o.odNumber}`,
+      op: op.opNumber,
+      ordenes: o.productionOrders.map((x) => ({ id: x.id, op: x.opNumber })),
+      tipo: 'frio' as const,
+      fechaRegistro: d(o.registrationDate),
+      fecha: d(o.processDate),
+      estado: o.status,
+      cerrada: o.status !== 'activo',
+      cerradaAt: null,
+      creadaPor: o.createdBy.fullName,
+      creadaAt: o.createdAt.toISOString(),
+      cliente: { nombre: o.cliente.concepto, nit: o.cliente.nit },
+      destino: { nombre: 'SALA DE DESPOSTE', nit: null, direccion: null, ciudad: null, telefono: null, puntoEnvio: false },
+      guia: null,
+      lotes,
+      fechasSacrificio: [...new Set(piezas.map((x) => x.fechaSacrificio))].sort(),
+      piezas,
+      totales,
+    };
+  }
 }
+
+const itemCanalSelect = {
+  id: true, cavaOrigen: true, pesoCalienteKg: true, despachoKg: true, createdAt: true,
+  createdBy: { select: { fullName: true } },
+  canalPieza: { select: { pieza: true, turno: true, pesoKg: true, evento: { select: { id: true, sequence: true, canalTipo: true, canalAnimalTipo: true, ordenBeneficio: { select: { reference: true, date: true, cliente: true } } } } } },
+} as const;
+type ItemCanal = Prisma.DispatchOrderItemGetPayload<{ select: typeof itemCanalSelect }>;

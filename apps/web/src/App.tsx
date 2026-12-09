@@ -10,6 +10,7 @@ import { InformeSacrificioDetallePage } from './features/informes/InformeSacrifi
 import { ConsultarAnimalPage } from './features/informes/ConsultarAnimalPage';
 import { InformeAcondicionamientoPage, InformeDespostePage } from './features/informes/InformeDespostePage';
 import { InformeAcondicionamientoDetallePage, InformeDesposteDetallePage } from './features/informes/InformeDesposteDetallePage';
+import { TrasladoCanalesPage } from './features/informes/TrasladoCanalesPage';
 import { EditarOrdenesProduccionPage, ListarOrdenesProduccionPage } from './features/ordenes-produccion/ListarOrdenesPage';
 import { EditarOrdenProduccionPage } from './features/ordenes-produccion/EditarOrdenPage';
 import { EditarOIsPage, ListarOIPage } from './features/logistica/ListarOIPage';
@@ -73,6 +74,7 @@ const router = createBrowserRouter([
       { path: 'recibo-materia-prima/editar-canal-caliente/:id', element: <EditarCanalCalientePage /> },
       { path: 'orden-produccion/informe-desposte', element: <InformeDespostePage /> },
       { path: 'orden-produccion/informe-desposte/:id', element: <InformeDesposteDetallePage /> },
+      { path: 'orden-produccion/informe-desposte/:id/traslado', element: <TrasladoCanalesPage /> },
       { path: 'orden-produccion/informe-desposte/:id/embalaje', element: <InformeEmbalajePage /> },
       { path: 'orden-produccion/informe-desposte/:id/embalaje-tiendas', element: <InformeEmbalajeTiendasPage /> },
       { path: 'orden-produccion/informe-acondicionamiento', element: <InformeAcondicionamientoPage /> },

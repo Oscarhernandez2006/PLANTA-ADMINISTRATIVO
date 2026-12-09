@@ -18,6 +18,12 @@ export class DespachoController {
     return this.service.listar(user, tipo, desde, hasta, cliente);
   }
 
+  /** La OD (traslado de canales a sala) de una OP con la forma de una DC de canal fría: reporte de traslado de canales. */
+  @Get('traslado-op/:opId')
+  trasladoOD(@CurrentUser() user: AuthContext, @Param('opId', ParseUUIDPipe) opId: string) {
+    return this.service.detalleTrasladoOD(user, opId);
+  }
+
   /** Detalle pieza por pieza de una DC (datos de los reportes de traslado y de despacho a cliente). */
   @Get(':id')
   detalle(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
