@@ -38,8 +38,9 @@ export class EtiquetasService {
    */
   async buscar(ctx: AuthContext, codigoRaw: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ETIQUETA);
-    const codigo = (codigoRaw ?? '').replace(/\s/g, '');
-    if (!/^\d{4,12}$/.test(codigo)) throw new BadRequestException('Escanea o digita el código de barras de la etiqueta.');
+    // Formatos: OP{orden}{estación}{pesada} / …C{n} (vigente) y 8 dígitos (anteriores).
+    const codigo = (codigoRaw ?? '').replace(/\s/g, '').toUpperCase();
+    if (!/^(?:\d{4,12}|O[PC]\d{1,7}[1-9]C?\d{4})$/.test(codigo)) throw new BadRequestException('Escanea o digita el código de barras de la etiqueta.');
     const piezaSelect = {
       id: true,
       codigo: true,

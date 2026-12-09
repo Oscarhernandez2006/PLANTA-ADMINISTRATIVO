@@ -981,6 +981,19 @@ model CodigoBarrasSecuenciaEstacion {
   @@map("codigo_barras_secuencia_estacion")
 }
 
+// Códigos de barras por orden (formato OP{orden}{estación}{pesada} / …C{n}): último número
+// entregado por orden (OP u OC, sin FK: es el id de la orden), estación y clase P (pieza) o
+// C (canastilla). Ver common/codigo-barras.ts.
+model CodigoBarrasSecuenciaOrden {
+  ordenId  String @map("orden_id") @db.Uuid
+  estacion Int
+  clase    String
+  ultimo   Int    @default(0)
+
+  @@id([ordenId, estacion, clase])
+  @@map("codigo_barras_secuencia_orden")
+}
+
 // Registro de estaciones de etiquetado: cada equipo (nombre del PC) tiene un número único
 // por planta (1-9). Es la fuente de verdad del número; se asigna desde Parámetros estación.
 model Estacion {

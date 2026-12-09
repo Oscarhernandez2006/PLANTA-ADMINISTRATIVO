@@ -58,7 +58,7 @@ export function ConsultarEtiquetaPage() {
 
   const buscar = (e: React.FormEvent) => {
     e.preventDefault();
-    const c = texto.replace(/\s/g, '');
+    const c = texto.replace(/\s/g, '').toUpperCase();
     if (ES_CODIGO_ETIQUETA.test(c)) setParams({ codigo: c });
   };
   const esCanastilla = busqueda.data?.tipo === 'canastilla' && busqueda.data.codigo === codigo;
@@ -81,7 +81,7 @@ export function ConsultarEtiquetaPage() {
             <span className="inline-flex items-center gap-1">
               <Barcode className="size-3.5" /> Código de barras / QR
             </span>
-            <Input value={texto} onChange={(e) => setTexto(e.target.value.replace(/[^0-9\s]/g, '').slice(0, 14))} autoFocus inputMode="numeric" placeholder="Ej. 80050978" aria-describedby="ayuda-etiqueta" className="w-full font-mono text-base tracking-wider sm:w-60" onFocus={(e) => e.target.select()} />
+            <Input value={texto} onChange={(e) => setTexto(e.target.value.toUpperCase().replace(/[^0-9A-Z\s]/g, '').slice(0, 16))} autoFocus placeholder="Ej. OP110001" aria-describedby="ayuda-etiqueta" className="w-full font-mono text-base tracking-wider sm:w-60" onFocus={(e) => e.target.select()} />
           </label>
           <Button type="submit" disabled={!valido || busqueda.isFetching} className="h-9">
             {busqueda.isFetching ? <LoaderCircle className="animate-spin" /> : <Search />}

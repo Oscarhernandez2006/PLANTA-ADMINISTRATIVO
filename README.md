@@ -151,7 +151,10 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   producción** de la OP (`/informe-desposte/:id`, `InformeDesposteDetallePage.tsx`, API
   `GET /api/informes/desposte/:id`): cliente y producto terminado, consecutivo, fechas de
   sacrificio de las canales, fecha de ingreso, lote y estado; la **orden de traslado de M.P. a
-  sala** (canales por tipo con código 10001/10002/10003, piezas y kg) y la **orden de producción
+  sala** (canales por tipo con código 10001/10002/10003, piezas y kg; **su título se toca** y abre
+  la OD canal por canal como la ve Canal Fría —lote, sacrificio, turno, precinto, pieza, peso
+  caliente y de traslado, cava, operario, hora y canales recibidas—, `TrasladoCanalesDialog.tsx`,
+  API `GET /api/informes/desposte/:id/traslado`) y la **orden de producción
   (pesaje y etiquetado)** por producto: canastillas **cerradas**, unidades (etiquetas: empaques al
   vacío o canastillas a granel), kg y % sobre los kg de entrada, con totales y **merma** (kg
   etiquetados − kg de entrada). Barra con **clip**, **PDF** y **Excel**: el PDF y el Excel son el
@@ -280,6 +283,27 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   producto, lote OP/OC, cliente, tienda, bodega, pieza/canastilla, neto, fechas y "vence
   hoy / faltan N días / vencida hace N días". El código abre la hoja de vida. API
   `GET /api/embalaje/etiquetas/por-vencer?dias=&cliente=`. Permiso `/embalaje/etiquetas-por-vencer`.
+- **07. Embalaje → 07.5 Etiquetas pendientes** (`/embalaje/etiquetas-pendientes`,
+  `features/embalaje/EtiquetasPendientesPage.tsx`): paquetes impresos que **no quedaron en una
+  canastilla cerrada** (sueltos o en canastilla abierta), agrupados por OP/OC con cliente, estado,
+  unds, kg, sueltas y canastillas abiertas; cada fila con código (o "sin barcode"), pieza,
+  producto, tienda, empaque, neto, canastilla, estación, impresa, operario y hora. No cuentan en
+  inventario, no se despachan y no dejan cerrar la orden: se eliminan **una a una, las marcadas o
+  todas las de la orden** con PIN de supervisor (quedan marcadas; la hoja de vida se conserva).
+  API `GET /api/embalaje/etiquetas/pendientes`, `POST /pendientes/eliminar {ids, pin}`. Permiso
+  `/embalaje/etiquetas-pendientes` (acción `eliminar`).
+- **Inventario = canastillas cerradas** (`apps/api/src/modules/inventario/existencias.ts`): en
+  todos los niveles del inventario (por cliente y por bodega, informes PDF/Excel, traslado entre
+  bodegas) una etiqueta solo cuenta si está en una **canastilla cerrada** que no ha salido por
+  despacho ni traslado a proceso; el nivel 4 es una fila por canastilla (barcode de la
+  canastilla). En **Consultar etiqueta**, pistolear un paquete muestra su canastilla completa con
+  ese paquete preseleccionado (igual que pistolear la canastilla).
+- **Código de barras de etiquetas** (estación, `apps/api/src/common/codigo-barras.ts` del
+  Operativo): desde la versión 1.1.6 las etiquetas nuevas llevan `OP{orden}{estación}{pesada}`
+  (p. ej. `OP110001` = OP1, estación 1, pesada 1; `OC…` en acondicionamiento) y las canastillas
+  `OP{orden}{estación}C{n}`. La pesada es un consecutivo por **orden y estación** (tabla
+  `codigo_barras_secuencia_orden`, migración `20261212050000`), sin importar el producto. Los
+  códigos anteriores de 8 dígitos se siguen leyendo en todas las pantallas (`ES_CODIGO_ETIQUETA`).
 - **08A. Despacho → 08.1 Listar / 08.2 Registrar / 08.3 Editar información**
   (`/despacho/listar[/:id]`, `/despacho/registrar`, `/despacho/editar[/:id]`,
   `features/despacho/ListarDCPage.tsx`, `DetalleDCPage.tsx`, `RegistrarDCPage.tsx`,
