@@ -655,6 +655,8 @@ model ConditioningOrder {
   ocNumber         Int                 @map("oc_number")
   registrationDate DateTime            @map("registration_date") @db.Date
   processDate      DateTime            @map("process_date") @db.Date
+  // Fijada a mano desde SIGPRO Web; null = la estación la calcula (canal más antigua / postas).
+  fechaSacrificio  DateTime?           @map("fecha_sacrificio") @db.Date
   clienteId        String              @map("cliente_id") @db.Uuid
   transferOrderId  String              @map("transfer_order_id") @db.Uuid
   proceso          ConditioningProceso @default(porcionado)
@@ -926,6 +928,8 @@ model ProductionOrder {
   opNumber         Int                 @map("op_number")
   registrationDate DateTime            @map("registration_date") @db.Date
   processDate      DateTime            @map("process_date") @db.Date
+  // Fijada a mano desde SIGPRO Web; null = la estación la calcula (canal más antigua / postas).
+  fechaSacrificio  DateTime?           @map("fecha_sacrificio") @db.Date
   clienteId        String              @map("cliente_id") @db.Uuid
   dispatchOrderId  String              @map("dispatch_order_id") @db.Uuid
   status           DispatchOrderStatus @default(activo)

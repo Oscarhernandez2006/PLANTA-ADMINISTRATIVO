@@ -42,6 +42,8 @@ export function RegistrarOrdenProduccionPage() {
   const [clienteId, setClienteId] = useState('');
   const [estado, setEstado] = useState<'activo' | 'inactivo'>('activo');
   const [proceso, setProceso] = useState<'porcionado' | 'inyectado'>('porcionado');
+  // Fecha de sacrificio fijada a mano (YYYY-MM-DD); vacía = la estación la calcula al etiquetar.
+  const [fechaSacrificio, setFechaSacrificio] = useState('');
   const [creada, setCreada] = useState<OrdenProduccionCreada | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -60,6 +62,7 @@ export function RegistrarOrdenProduccionPage() {
     setServicio(v);
     setTrasladoId('');
     setClienteId('');
+    setFechaSacrificio('');
     setError(null);
   };
 
@@ -68,10 +71,11 @@ export function RegistrarOrdenProduccionPage() {
     if (!puedeGuardar) return;
     setError(null);
     try {
-      const r = await crear.mutateAsync(esDesposte ? { servicio, trasladoId, status: estado } : { servicio, clienteId, status: estado, proceso });
+      const r = await crear.mutateAsync(esDesposte ? { servicio, trasladoId, status: estado, fechaSacrificio: fechaSacrificio || null } : { servicio, clienteId, status: estado, proceso, fechaSacrificio: fechaSacrificio || null });
       setCreada(r);
       setTrasladoId('');
       setClienteId('');
+      setFechaSacrificio('');
       setEstado('activo');
     } catch (err) {
       setError(mensajeError(err, 'No se pudo registrar la orden de producción.'));
@@ -110,7 +114,8 @@ export function RegistrarOrdenProduccionPage() {
             </Select>
           </Campo>
           <Campo etiqueta="Fec. de sacrificio" htmlFor="op-fecha-sacrificio">
-            <Input id="op-fecha-sacrificio" readOnly tabIndex={-1} value={od?.fechaSacrificio ? fmtFecha(od.fechaSacrificio) : ''} placeholder={esDesposte ? 'Según la orden de despacho' : 'La de las postas que entren al traslado'} className={bloqueado} />
+            <Input id="op-fecha-sacrificio" type="date" value={fechaSacrificio} max={hoy || undefined} onChange={(e) => setFechaSacrificio(e.target.value)} title="Opcional: si la dejas vacía, la estación la toma de las canales o postas al etiquetar" />
+            <p className="mt-1 text-xs text-muted-foreground">{fechaSacrificio ? 'Las etiquetas saldrán con esta fecha.' : esDesposte ? (od?.fechaSacrificio ? `Vacía = la de las canales de la OD (${fmtFecha(od.fechaSacrificio)}).` : 'Vacía = la de las canales de la OD.') : 'Vacía = la de las postas que entren al traslado.'}</p>
           </Campo>
           <Campo etiqueta="Fec. de proceso" htmlFor="op-fecha-proceso">
             <Input id="op-fecha-proceso" readOnly tabIndex={-1} value={hoy ? fmtFecha(hoy) : ''} className={bloqueado} title="Siempre es el día de hoy" />

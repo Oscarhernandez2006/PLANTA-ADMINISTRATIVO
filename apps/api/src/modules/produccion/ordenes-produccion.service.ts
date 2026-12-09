@@ -98,7 +98,7 @@ export class OrdenesProduccionService {
       const op = await this.prisma.productionOrder.findFirst({
         where: { id, plantId: ctx.plantId, deletedAt: null },
         select: {
-          id: true, opNumber: true, registrationDate: true, processDate: true, status: true, cerradaAt: true, createdAt: true,
+          id: true, opNumber: true, registrationDate: true, processDate: true, fechaSacrificio: true, status: true, cerradaAt: true, createdAt: true,
           cliente: { select: { concepto: true, nit: true } },
           dispatchOrder: { select: { odNumber: true, processDate: true } },
           createdBy: { select: { fullName: true } },
@@ -118,6 +118,7 @@ export class OrdenesProduccionService {
         proceso: null,
         fechaRegistro: d(op.registrationDate),
         fecha: d(op.processDate),
+        fechaSacrificio: op.fechaSacrificio ? d(op.fechaSacrificio) : null,
         estado: op.status,
         cerrada: !!op.cerradaAt || op.status !== 'activo',
         cerradaAt: op.cerradaAt?.toISOString() ?? null,
@@ -133,7 +134,7 @@ export class OrdenesProduccionService {
       const oc = await this.prisma.conditioningOrder.findFirst({
         where: { id, plantId: ctx.plantId, deletedAt: null },
         select: {
-          id: true, ocNumber: true, registrationDate: true, processDate: true, status: true, proceso: true, createdAt: true,
+          id: true, ocNumber: true, registrationDate: true, processDate: true, fechaSacrificio: true, status: true, proceso: true, createdAt: true,
           cliente: { select: { concepto: true, nit: true } },
           transferOrder: { select: { otNumber: true, processDate: true, status: true } },
           createdBy: { select: { fullName: true } },
@@ -152,6 +153,7 @@ export class OrdenesProduccionService {
         proceso: oc.proceso,
         fechaRegistro: d(oc.registrationDate),
         fecha: d(oc.processDate),
+        fechaSacrificio: oc.fechaSacrificio ? d(oc.fechaSacrificio) : null,
         estado: oc.status,
         cerrada: oc.status !== 'activo',
         cerradaAt: null,
@@ -171,6 +173,11 @@ export class OrdenesProduccionService {
     if (!op?.cerradaById) return null;
     const u = await this.prisma.appUser.findUnique({ where: { id: op.cerradaById }, select: { fullName: true } });
     return u?.fullName ?? null;
+  }
+
+  /** 'YYYY-MM-DD' → Date (columna DATE); '' o null → null. */
+  private fechaManual(v: string | null | undefined) {
+    return v ? new Date(v) : null;
   }
 
   /* ───────────── 04.2 Registrar ───────────── */
@@ -252,7 +259,7 @@ export class OrdenesProduccionService {
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:op`}))`;
         const agg = await tx.productionOrder.aggregate({ _max: { opNumber: true }, where: { plantId: ctx.plantId } });
         return tx.productionOrder.create({
-          data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, clienteId: od.clienteId, dispatchOrderId: od.id, status, createdById: ctx.userId },
+          data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: this.fechaManual(dto.fechaSacrificio), clienteId: od.clienteId, dispatchOrderId: od.id, status, createdById: ctx.userId },
           select: { id: true, opNumber: true },
         });
       });
@@ -274,7 +281,7 @@ export class OrdenesProduccionService {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oc`}))`;
       const aggOc = await tx.conditioningOrder.aggregate({ _max: { ocNumber: true }, where: { plantId: ctx.plantId } });
       const oc = await tx.conditioningOrder.create({
-        data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, transferOrderId: ot.id, proceso, status, createdById: ctx.userId },
+        data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: this.fechaManual(dto.fechaSacrificio), clienteId: cliente.id, transferOrderId: ot.id, proceso, status, createdById: ctx.userId },
         select: { id: true, ocNumber: true },
       });
       return { ot, oc };
@@ -350,6 +357,7 @@ export class OrdenesProduccionService {
         data.dispatchOrderId = od.id;
         data.clienteId = od.clienteId;
       }
+      if (dto.fechaSacrificio !== undefined) data.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
       if (dto.status && dto.status !== op.status) {
         data.status = dto.status;
         // Cerrar desde el administrativo deja el mismo rastro que el cierre con PIN en la estación.
@@ -370,6 +378,7 @@ export class OrdenesProduccionService {
       const dataOC: Record<string, unknown> = {};
       const dataOT: Record<string, unknown> = {};
       if (dto.proceso && dto.proceso !== oc.proceso) dataOC.proceso = dto.proceso;
+      if (dto.fechaSacrificio !== undefined) dataOC.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
       if (dto.status && dto.status !== oc.status) dataOC.status = dto.status;
       if (dto.clienteId && dto.clienteId !== oc.clienteId) {
         if (mov.total) throw new BadRequestException('No se puede cambiar el cliente: la orden ya tiene movimientos.');
@@ -416,7 +425,7 @@ export class OrdenesProduccionService {
     const registrationDate = new Date(plantToday());
     if (actual === 'desposte') {
       // OP → OC: se anula la OP y se abre la OT + OC del mismo cliente (o del elegido).
-      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, opNumber: true, clienteId: true, processDate: true, status: true } });
+      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, opNumber: true, clienteId: true, processDate: true, fechaSacrificio: true, status: true } });
       if (!op) throw new NotFoundException('La orden de producción no existe.');
       const clienteId = dto.clienteId ?? op.clienteId;
       const cliente = await this.prisma.cliente.findFirst({ where: { id: clienteId, active: true }, select: { id: true } });
@@ -430,13 +439,13 @@ export class OrdenesProduccionService {
         const ot = await tx.transferOrder.create({ data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, status: 'activo', createdById: ctx.userId }, select: { id: true } });
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oc`}))`;
         const aggOc = await tx.conditioningOrder.aggregate({ _max: { ocNumber: true }, where: { plantId: ctx.plantId } });
-        return tx.conditioningOrder.create({ data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, transferOrderId: ot.id, proceso: dto.proceso ?? 'porcionado', status, createdById: ctx.userId }, select: { id: true } });
+        return tx.conditioningOrder.create({ data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : op.fechaSacrificio, clienteId: cliente.id, transferOrderId: ot.id, proceso: dto.proceso ?? 'porcionado', status, createdById: ctx.userId }, select: { id: true } });
       });
       return this.paraEditar(ctx, 'acondicionamiento', r.id);
     }
     // OC → OP: hace falta la OD de Canal Fría; se anulan la OC y su OT (sin productos) y se abre la OP.
     if (!dto.trasladoId) throw new BadRequestException('Para pasar a desposte selecciona la orden de despacho de Canal Fría.');
-    const oc = await this.prisma.conditioningOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, processDate: true, status: true, transferOrderId: true } });
+    const oc = await this.prisma.conditioningOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, processDate: true, fechaSacrificio: true, status: true, transferOrderId: true } });
     if (!oc) throw new NotFoundException('La orden de acondicionamiento no existe.');
     const od = await this.odDisponible(ctx, dto.trasladoId);
     const otrasOC = await this.prisma.conditioningOrder.count({ where: { transferOrderId: oc.transferOrderId, deletedAt: null, id: { not: oc.id } } });
@@ -448,7 +457,7 @@ export class OrdenesProduccionService {
       if (!otrasOC) await tx.transferOrder.update({ where: { id: oc.transferOrderId }, data: { deletedAt: new Date(), deletedById: ctx.userId, status: 'inactivo', motivoAnulacion: 'Cambio de servicio a desposte (administrativo)' } });
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:op`}))`;
       const agg = await tx.productionOrder.aggregate({ _max: { opNumber: true }, where: { plantId: ctx.plantId } });
-      return tx.productionOrder.create({ data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, clienteId: od.clienteId, dispatchOrderId: od.id, status, createdById: ctx.userId }, select: { id: true } });
+      return tx.productionOrder.create({ data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : oc.fechaSacrificio, clienteId: od.clienteId, dispatchOrderId: od.id, status, createdById: ctx.userId }, select: { id: true } });
     });
     return this.paraEditar(ctx, 'desposte', r.id);
   }

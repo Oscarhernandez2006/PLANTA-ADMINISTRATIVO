@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsUUID, Min } from 'class-validator';
+import { IsDateString, IsIn, IsInt, IsOptional, IsUUID, Min, ValidateIf } from 'class-validator';
 
 /** Asignar (o reemplazar) la cantidad de canales de una tienda en la preparación de la OP. */
 export class AsignarTiendaDto {
@@ -34,6 +34,11 @@ export class CrearOrdenProduccionDto {
   @IsOptional()
   @IsIn(['inyectado', 'porcionado'])
   proceso?: 'inyectado' | 'porcionado';
+  /** Fecha de sacrificio fijada a mano (YYYY-MM-DD). Vacía/null = la estación la calcula. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
+  fechaSacrificio?: string | null;
 }
 
 /**
@@ -68,4 +73,9 @@ export class EditarOrdenProduccionDto {
   @IsOptional()
   @IsIn(['activo', 'facturado'])
   otStatus?: 'activo' | 'facturado';
+  /** Fecha de sacrificio fijada a mano (YYYY-MM-DD). Vacía/null = la estación la calcula. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
+  fechaSacrificio?: string | null;
 }

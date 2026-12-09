@@ -70,6 +70,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
   const [estado, setEstado] = useState<'activo' | 'inactivo'>(o.estado === 'activo' ? 'activo' : 'inactivo');
   const [proceso, setProceso] = useState<'porcionado' | 'inyectado'>(o.proceso === 'inyectado' ? 'inyectado' : 'porcionado');
   const [otAbierta, setOtAbierta] = useState(o.trasladoAbierto);
+  const [fechaSacrificio, setFechaSacrificio] = useState(o.fechaSacrificio ?? '');
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
@@ -96,6 +97,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
     ...(clienteId ? { clienteId } : {}),
     ...(!esDesposte && (cambiaServicio || proceso !== o.proceso) ? { proceso } : {}),
     ...(!cambiaServicio && !esDesposte && otAbierta !== o.trasladoAbierto ? { otStatus: otAbierta ? 'activo' : 'facturado' } : {}),
+    ...((fechaSacrificio || null) !== o.fechaSacrificio ? { fechaSacrificio: fechaSacrificio || null } : {}),
   };
   const hayCambios = Object.keys(cambios).length > 0;
   const faltaOD = cambiaServicio && esDesposte && !trasladoId;
@@ -141,7 +143,8 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
           </Select>
         </Campo>
         <Campo etiqueta="Fec. de sacrificio" htmlFor="ed-fecha-sac">
-          <Input id="ed-fecha-sac" readOnly tabIndex={-1} value={od?.fechaSacrificio ? fmtFecha(od.fechaSacrificio) : ''} placeholder="Según la M.P. de la orden de traslado" className={bloqueado} />
+          <Input id="ed-fecha-sac" type="date" value={fechaSacrificio} max={o.fecha} onChange={(e) => setFechaSacrificio(e.target.value)} title="Opcional: si la dejas vacía, la estación la toma de las canales o postas al etiquetar" />
+          <p className="mt-1 text-xs text-muted-foreground">{fechaSacrificio ? (m.etiquetas ? `Aplica a las etiquetas que se impriman desde ahora (las ${fmtEntero(m.etiquetas)} ya impresas conservan su fecha).` : 'Las etiquetas saldrán con esta fecha.') : 'Vacía = la estación la calcula (canales de la OD o postas del traslado).'}</p>
         </Campo>
         <Campo etiqueta="Fec. de proceso" htmlFor="ed-fecha-proceso">
           <Input id="ed-fecha-proceso" readOnly tabIndex={-1} value={fmtFecha(o.fecha)} className={bloqueado} title="Es el día en que se creó la orden" />

@@ -58,6 +58,8 @@ export interface FichaOrdenProduccion {
   proceso: string | null;
   fechaRegistro: string;
   fecha: string;
+  /** Fijada a mano en la orden; null = la estación la calcula al etiquetar. */
+  fechaSacrificio: string | null;
   estado: string;
   cerrada: boolean;
   cerradaAt: string | null;
@@ -123,7 +125,7 @@ export interface OrdenProduccionCreada {
 export function useCrearOP() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { servicio: ServicioOP; trasladoId?: string; clienteId?: string; status: 'activo' | 'inactivo'; proceso?: 'inyectado' | 'porcionado' }) =>
+    mutationFn: async (input: { servicio: ServicioOP; trasladoId?: string; clienteId?: string; status: 'activo' | 'inactivo'; proceso?: 'inyectado' | 'porcionado'; fechaSacrificio?: string | null }) =>
       (await api.post<OrdenProduccionCreada>('/ordenes-produccion', input)).data,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['ordenes-produccion'] });
@@ -158,6 +160,7 @@ export interface EditarOrdenInput {
   status?: 'activo' | 'inactivo';
   proceso?: 'inyectado' | 'porcionado';
   otStatus?: 'activo' | 'facturado';
+  fechaSacrificio?: string | null;
 }
 
 export function useEditarOP(servicio: string | undefined, id: string | undefined) {
