@@ -172,7 +172,7 @@ export function EditarCanalCalientePage() {
               <p className="px-5 py-10 text-center text-sm text-muted-foreground">Esta orden aún no tiene animales sacrificados; no hay canales que editar.</p>
             ) : (
               <div className="scrollbar-app overflow-x-auto">
-                <table className="w-full min-w-[80rem] text-sm">
+                <table className="w-full text-sm">
                   <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                     <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2.5 [&>th]:font-semibold">
                       <th>No.</th>

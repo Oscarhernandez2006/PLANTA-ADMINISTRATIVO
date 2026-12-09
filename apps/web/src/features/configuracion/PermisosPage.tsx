@@ -124,7 +124,7 @@ export function PermisosPage() {
       {usuarios.isError ? (
         <Card className="p-6 text-sm text-destructive">No se pudo cargar la lista de usuarios.</Card>
       ) : (
-        <div className="grid gap-5 lg:grid-cols-[minmax(260px,340px)_1fr]">
+        <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(260px,340px)_minmax(0,1fr)]">
           <Card className="flex max-h-[24rem] flex-col overflow-hidden lg:max-h-[calc(100dvh-12rem)]">
             <div className="border-b border-border p-3">
               <div className="relative">
@@ -169,7 +169,7 @@ export function PermisosPage() {
           {!seleccionado ? (
             <Card className="flex min-h-60 items-center justify-center p-8 text-center text-sm text-muted-foreground">Selecciona un usuario para ver y cambiar sus módulos.</Card>
           ) : (
-            <Card className="space-y-5 p-5">
+            <Card className="min-w-0 space-y-5 p-3 sm:p-5">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-semibold">{seleccionado.fullName}</h2>
@@ -216,9 +216,9 @@ export function PermisosPage() {
                 </div>
               </div>
 
-              <div className={cn('grid gap-4 xl:grid-cols-2', accesoTotal && 'pointer-events-none opacity-60')}>
+              <div className={cn('grid min-w-0 gap-4 xl:grid-cols-2', accesoTotal && 'pointer-events-none opacity-60')}>
                 {SECCIONES.map((s) => (
-                  <div key={s.clave}>
+                  <div key={s.clave} className="min-w-0">
                     <SeccionPermisos seccion={s} modulos={modulos} accesoTotal={accesoTotal} abiertos={abiertos} onAlternarAbierto={alternarAbierto} onCambiar={setModulos} avisoPropio={seleccionado.id === user?.id} />
                   </div>
                 ))}
@@ -318,12 +318,12 @@ function SeccionPermisos({ seccion, modulos, accesoTotal, abiertos, onAlternarAb
   const IconoSeccion = seccion.icono;
 
   return (
-    <div className="rounded-md border border-border bg-background text-sm">
+    <div className="min-w-0 rounded-md border border-border bg-background text-sm">
       <div className="flex items-center gap-2 border-b border-border bg-muted/40 px-3 py-2">
         <Casilla estado={estadoGrupo(todos)} onChange={alternarTodo} label={`Todos los módulos ${seccion.titulo.toLowerCase()}`} />
         <IconoSeccion className="size-4 text-muted-foreground" />
-        <span className="font-semibold">{seccion.titulo}</span>
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{seccion.descripcion}</span>
+        <span className="min-w-0 flex-1 truncate font-semibold sm:flex-none">{seccion.titulo}</span>
+        <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground sm:block">{seccion.descripcion}</span>
         <span className="text-xs tabular-nums text-muted-foreground">
           {marcadosTotal}/{todos.length}
         </span>

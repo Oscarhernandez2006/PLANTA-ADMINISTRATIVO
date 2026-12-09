@@ -143,7 +143,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
       <Card className="overflow-hidden">
         <h2 className="px-4 pt-3 text-sm font-semibold">Empaques despachados</h2>
         <div className="scrollbar-app overflow-x-auto">
-          <table className="w-full min-w-[64rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                 <th>No.</th>
@@ -209,7 +209,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
       <Card className="overflow-hidden">
         <h2 className="px-4 pt-3 text-sm font-semibold">Consolidado por producto</h2>
         <div className="scrollbar-app overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                 <th>No.</th>

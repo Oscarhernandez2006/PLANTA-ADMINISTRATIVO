@@ -213,7 +213,7 @@ function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
                 <p className="px-4 py-6 text-center text-sm text-muted-foreground">Sin etiquetas impresas para esta tienda.</p>
               ) : (
                 <div className="scrollbar-app max-h-[60vh] overflow-auto">
-                  <table className="w-full min-w-[40rem] text-sm">
+                  <table className="w-full text-sm">
                     <thead className="sticky top-0 z-10 bg-card text-center text-xs text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]">
                       <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
                         <th className="w-12">No.</th>
@@ -306,7 +306,7 @@ function Cuerpo({ r }: { r: InformeEmbalaje }) {
           <p className="px-4 py-8 text-center text-sm text-muted-foreground">Ninguna etiqueta coincide con el filtro.</p>
         ) : (
           <div className="scrollbar-app max-h-[70vh] overflow-auto">
-            <table className="w-full min-w-[56rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="sticky top-0 z-10 bg-card text-center text-xs text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
                   <th className="w-12">No.</th>

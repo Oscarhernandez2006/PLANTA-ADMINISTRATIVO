@@ -64,7 +64,7 @@ export function ClientesPage() {
             <button type="button" title="Actualizar" onClick={() => void refetch()} className={botonIcono}>
               <RefreshCw className={cn('size-6', isFetching && 'animate-spin')} />
             </button>
-            <Button type="button" onClick={() => setCreando(true)} className="h-9">
+            <Button type="button" onClick={() => setCreando(true)} className="h-9 w-full sm:w-auto">
               <Plus /> Registrar cliente
             </Button>
           </>
@@ -106,7 +106,7 @@ export function ClientesPage() {
           <p className="px-5 py-10 text-center text-sm text-muted-foreground">{q || estado !== 'todos' ? 'Ningún cliente coincide con el filtro.' : 'No hay clientes registrados.'}</p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[64rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th>Código</th>

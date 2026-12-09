@@ -144,7 +144,7 @@ function Clientes({ d }: { d: NonNullable<ReturnType<typeof useInvClientes>['dat
   if (!d.clientes.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">No hay productos en existencia en ninguna bodega.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[40rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -190,7 +190,7 @@ function Productos({ d }: { d: NonNullable<ReturnType<typeof useInvProductos>['d
   if (!d.productos.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">{d.cliente.concepto} no tiene productos en existencia.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[56rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -246,7 +246,7 @@ function Ordenes({ d }: { d: NivelOrdenes }) {
   if (!d.ordenes.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">{d.cliente.concepto} ya no tiene existencia de {d.producto.nombre}.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[64rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -311,7 +311,7 @@ function Empaques({ d }: { d: NonNullable<ReturnType<typeof useInvEmpaques>['dat
   const conCanastilla = d.empaques.some((e) => e.canastilla);
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[56rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>

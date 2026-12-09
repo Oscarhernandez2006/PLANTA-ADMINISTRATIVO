@@ -85,7 +85,7 @@ export function CategoriasPage() {
           }
         }}
       />
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <Tags className="size-6" />
         </span>
@@ -96,7 +96,7 @@ export function CategoriasPage() {
         <button type="button" title="Actualizar" onClick={() => void refetch()} className={botonIcono}>
           <RefreshCw className={cn('size-6', isFetching && 'animate-spin')} />
         </button>
-        <Button type="button" onClick={() => setCreando(true)} className="h-9">
+        <Button type="button" onClick={() => setCreando(true)} className="h-9 w-full sm:w-auto">
           <Plus /> Registrar categoría
         </Button>
       </header>
@@ -133,7 +133,7 @@ export function CategoriasPage() {
           <p className="px-5 py-10 text-center text-sm text-muted-foreground">{q ? 'Ninguna categoría coincide con la búsqueda.' : 'No hay categorías registradas.'}</p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[40rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th className="w-12">No.</th>

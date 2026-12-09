@@ -181,7 +181,7 @@ function Bodegas({ d }: { d: NonNullable<ReturnType<typeof useInvBodegas>['data'
   if (!d.bodegas.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">No hay productos en existencia en ninguna bodega.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[44rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -228,7 +228,7 @@ function Productos({ d }: { d: NivelProductosBodega }) {
   if (!d.productos.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">La bodega {nombreBodega(d.bodega)} no tiene productos en existencia.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[44rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -277,7 +277,7 @@ function Ordenes({ d }: { d: NonNullable<ReturnType<typeof useInvOrdenesBodega>[
   const conRef = d.ordenes.some((o) => o.ref);
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[64rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -343,7 +343,7 @@ function Canastillas({ d }: { d: NivelCanastillasBodega }) {
   if (!d.canastillas.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">La {d.orden} ya no tiene {d.producto.nombre} en esta bodega.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[52rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>

@@ -378,7 +378,7 @@ function LotesJornada({ r }: { r: ResumenJornada }) {
     <Seccion titulo="Lotes de la jornada" nota="orden de beneficio · tiempo por etapa" className="xl:col-span-2">
       {lotes.length ? (
         <div className="scrollbar-app overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted-foreground">
               <tr className="[&>th]:pb-2 [&>th]:font-medium">
                 <th>Lote</th>
@@ -771,7 +771,7 @@ function OrdenesProduccion({ r }: { r: ResumenJornada }) {
     <Seccion titulo="Órdenes de producción recientes" nota="kg de canal que entraron vs. kg etiquetados" className="xl:col-span-2">
       {filas.length ? (
         <div className="scrollbar-app overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="text-left text-xs text-muted-foreground">
               <tr className="[&>th]:pb-2 [&>th]:font-medium">
                 <th>OP</th>
@@ -901,7 +901,7 @@ function OrdenesDespachoJornada({ r }: { r: ResumenJornada }) {
     <Seccion titulo="Órdenes de despacho de la jornada" nota="cuándo se pistoleó y cuánto tardó cada una" className="xl:col-span-2">
       {filas.length ? (
         <div className="scrollbar-app max-h-[26rem] overflow-auto">
-          <table className="w-full min-w-[42rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="sticky top-0 bg-card text-left text-xs text-muted-foreground">
               <tr className="[&>th]:pb-2 [&>th]:font-medium">
                 <th>Orden</th>

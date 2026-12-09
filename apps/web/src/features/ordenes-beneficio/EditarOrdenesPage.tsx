@@ -91,7 +91,7 @@ export function ListaOrdenesPage({ modulo, titulo, icono: Icono, ruta, para }: {
           </p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[48rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th>OB No.</th>

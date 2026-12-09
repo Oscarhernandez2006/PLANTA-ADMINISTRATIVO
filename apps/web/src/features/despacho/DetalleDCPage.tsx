@@ -112,7 +112,7 @@ function Ficha({ o }: { o: DetalleOrdenDC }) {
         <Card className="overflow-hidden">
           <h2 className="px-4 pt-3 text-sm font-semibold">Remisiones y guía de transporte</h2>
           <div className="scrollbar-app mt-2 overflow-x-auto">
-          <table className="w-full min-w-[36rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                 <th>Remisión</th>
@@ -152,7 +152,7 @@ function Ficha({ o }: { o: DetalleOrdenDC }) {
         <Card className="overflow-hidden">
           <h2 className="px-4 pt-3 text-sm font-semibold">Pre-órdenes (tiendas) en alistamiento</h2>
           <div className="scrollbar-app mt-2 overflow-x-auto">
-          <table className="w-full min-w-[36rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                 <th>Tienda</th>

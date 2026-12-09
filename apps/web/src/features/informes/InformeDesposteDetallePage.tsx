@@ -161,7 +161,7 @@ function Cuerpo({ r }: { r: InformeProduccion }) {
       <Card className="overflow-hidden">
         <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold">Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}</h2>
         <div className="scrollbar-app overflow-x-auto">
-          <table className="w-full min-w-[40rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="text-center text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                 <th className="w-14">No.</th>
@@ -201,7 +201,7 @@ function Cuerpo({ r }: { r: InformeProduccion }) {
           <p className="px-4 py-8 text-center text-sm text-muted-foreground">Esta orden aún no tiene producto etiquetado.</p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[48rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="text-center text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                   <th className="w-14">No.</th>

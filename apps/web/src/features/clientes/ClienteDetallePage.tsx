@@ -184,7 +184,7 @@ export function ClienteDetallePage() {
             <p className="px-4 pb-4 text-sm text-muted-foreground">Sin tiendas. Las tiendas son los puntos de entrega del cliente para las órdenes y despachos por tienda.</p>
           ) : (
             <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[30rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                   <th>Código</th>
@@ -237,7 +237,7 @@ export function ClienteDetallePage() {
             <p className="px-4 pb-4 text-sm text-muted-foreground">Sin puntos de envío. Son los clientes de este cliente a donde se envía el despacho; la guía de transporte sale con sus datos.</p>
           ) : (
             <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[30rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                   <th>Razón social</th>

@@ -95,7 +95,7 @@ export function GuiasTransportePage() {
         }}
       />
 
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <Truck className="size-6" />
         </span>
@@ -103,7 +103,7 @@ export function GuiasTransportePage() {
           <p className="text-sm text-muted-foreground">Despacho</p>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Guías de transporte</h1>
         </div>
-        <Button type="button" onClick={() => setAgregando(true)} className="h-9">
+        <Button type="button" onClick={() => setAgregando(true)} className="h-9 w-full sm:w-auto">
           <Plus /> Agregar guía
         </Button>
       </header>
@@ -165,7 +165,7 @@ export function GuiasTransportePage() {
           </p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[58rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th className="w-12">Imprimir</th>

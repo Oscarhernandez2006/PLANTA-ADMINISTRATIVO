@@ -61,7 +61,7 @@ export function TiendasPage() {
             <button type="button" title="Actualizar" onClick={() => void refetch()} className={botonIcono}>
               <RefreshCw className={cn('size-6', isFetching && 'animate-spin')} />
             </button>
-            <Button type="button" onClick={() => setCreando(true)} className="h-9">
+            <Button type="button" onClick={() => setCreando(true)} className="h-9 w-full sm:w-auto">
               <Plus /> Registrar tienda
             </Button>
           </>
@@ -111,7 +111,7 @@ export function TiendasPage() {
           </p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[60rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th>Cliente</th>

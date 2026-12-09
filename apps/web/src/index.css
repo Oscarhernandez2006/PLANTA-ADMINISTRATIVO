@@ -6,8 +6,14 @@
   * {
     border-color: var(--color-border);
   }
+  html {
+    /* Los cajones laterales se guardan fuera de la pantalla con translate: que no generen
+       scroll horizontal en móvil. */
+    overflow-x: hidden;
+  }
   body {
     margin: 0;
+    overflow-x: clip;
     background-color: var(--color-background);
     color: var(--color-foreground);
     font-family: var(--font-sans);
@@ -136,4 +142,34 @@
   .brillo-diamante::after {
     animation: none;
   }
+}
+
+/* Tablas con columna de acciones al final (lápiz, caneca…): en pantallas angostas la tabla se
+   desplaza en horizontal y la última columna queda pegada al borde derecho, siempre visible. */
+@media (max-width: 767px) {
+  .tabla-acciones th:last-child,
+  .tabla-acciones td:last-child {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background-color: var(--color-card);
+    box-shadow: -6px 0 8px -6px rgb(15 23 42 / 0.25);
+  }
+  .tabla-acciones thead th:last-child {
+    background-color: var(--color-muted);
+  }
+  .tabla-acciones tr:hover td:last-child {
+    background-color: var(--color-accent);
+  }
+}
+
+/* Tablas de datos: las celdas no se parten en varias líneas (los informes tienen 10-14
+   columnas y sin esto quedan ilegibles en pantallas angostas). Ancho natural; si no cabe, el
+   contenedor .overflow-x-auto que las envuelve da el scroll horizontal. */
+main table {
+  width: 100%;
+}
+main table th,
+main table td {
+  white-space: nowrap;
 }

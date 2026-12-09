@@ -70,7 +70,7 @@ export function BodegasPage() {
     <div className="flex flex-col gap-5">
       <BodegaDialog abierto={creando} clientes={clientes} clienteInicial={clienteId} siguienteCodigo={data?.siguienteCodigo ?? null} onCerrar={cerrarCrear} onHecho={(m) => setAviso(m)} />
       <BodegaDialog abierto={!!editando} bodega={editando} clientes={clientes} clienteInicial="" siguienteCodigo={null} onCerrar={cerrarEditar} onHecho={(m) => setAviso(m)} />
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <Warehouse className="size-6" />
         </span>
@@ -81,7 +81,7 @@ export function BodegasPage() {
         <button type="button" title="Actualizar" onClick={() => void refetch()} className={botonIcono}>
           <RefreshCw className={cn('size-6', isFetching && 'animate-spin')} />
         </button>
-        <Button type="button" onClick={() => setCreando(true)} className="h-9">
+        <Button type="button" onClick={() => setCreando(true)} className="h-9 w-full sm:w-auto">
           <Plus /> Nueva bodega
         </Button>
       </header>
@@ -128,7 +128,7 @@ export function BodegasPage() {
           </p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[56rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th className="w-12" />

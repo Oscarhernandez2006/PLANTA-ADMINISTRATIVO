@@ -108,7 +108,7 @@ function Resumen({ d, onProducto }: { d: DetalleOI; onProducto: (codigo: string)
           <p className="px-4 py-8 text-center text-sm text-muted-foreground">La orden no tiene canastillas en inventario.</p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[48rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-center text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th className="w-12">No.</th>
@@ -182,7 +182,7 @@ function Canastillas({ d, producto, onVolver }: { d: DetalleOI; producto: string
           </button>
         </div>
         <div className="scrollbar-app overflow-x-auto">
-          <table className="w-full min-w-[52rem] text-sm">
+          <table className="w-full text-sm">
             <thead className="text-center text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
                 <th className="w-12">No.</th>

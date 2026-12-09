@@ -114,7 +114,7 @@ function ClientesCPPage({ vista }: { vista: Vista }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <v.icono className="size-6" />
         </span>
@@ -160,7 +160,7 @@ function ClientesCPPage({ vista }: { vista: Vista }) {
           <p className="px-5 py-10 text-center text-sm text-muted-foreground">Ningún cliente coincide con el filtro.</p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[40rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th className="w-12">No.</th>
@@ -246,7 +246,7 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
           }
         }}
       />
-      <header className="flex flex-wrap items-center gap-3">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <v.icono className="size-6" />
         </span>
@@ -263,7 +263,7 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
         <button type="button" title="Actualizar" onClick={() => void refetch()} className={botonIcono}>
           <RefreshCw className={cn('size-6', isFetching && 'animate-spin')} />
         </button>
-        <Button type="button" onClick={() => setAgregando(true)} className="h-9" disabled={!data}>
+        <Button type="button" onClick={() => setAgregando(true)} className="h-9 w-full sm:w-auto" disabled={!data}>
           <Plus /> Agregar producto
         </Button>
       </header>
@@ -305,7 +305,7 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
           </p>
         ) : vista === 'piezas' ? (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[56rem] text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th className="w-12">No.</th>
@@ -346,7 +346,7 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
           </div>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[72rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-1.5 [&>th]:font-semibold">
                   <th rowSpan={2} className="w-12">

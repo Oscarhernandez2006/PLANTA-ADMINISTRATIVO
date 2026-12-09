@@ -90,7 +90,7 @@ export function PreparacionTiendas({ opId, abierto, onCerrar }: { opId: string; 
           {data.tiendas.length === 0 ? (
             <p className="rounded-lg border border-dashed border-border px-4 py-6 text-center text-sm text-muted-foreground">Ninguna tienda tiene canales asignadas todavía.</p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="tabla-acciones w-full text-sm">
               <thead className="text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:px-2 [&>th]:py-1.5 [&>th]:font-semibold">
                   <th>Código</th>

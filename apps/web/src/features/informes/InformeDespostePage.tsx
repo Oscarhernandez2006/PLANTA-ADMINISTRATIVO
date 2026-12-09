@@ -110,7 +110,7 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
           </p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
-            <table className="w-full min-w-[68rem] text-sm">
+            <table className="w-full text-sm">
               <thead className="bg-muted/50 text-center text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2.5 [&>th]:font-semibold">
                   {ARCHIVOS.map((a) => (

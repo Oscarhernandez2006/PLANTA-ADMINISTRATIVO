@@ -195,7 +195,7 @@ function Grupos({ modo, d, raiz }: { modo: ModoCanales; d: NonNullable<ReturnTyp
   if (!d.grupos.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">No hay canales en existencia en ninguna bodega.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[44rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -242,7 +242,7 @@ function Productos({ d, raiz }: { d: NivelProductosCanales; raiz: string }) {
   if (!d.productos.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">{d.grupo.nombre} no tiene canales en existencia.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[48rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -302,7 +302,7 @@ function Ordenes({ d, raiz }: { d: NonNullable<ReturnType<typeof useCanOrdenes>[
   if (!d.ordenes.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">Ya no hay {d.producto.nombre.toLowerCase()} en existencia.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[60rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
@@ -366,7 +366,7 @@ function Piezas({ d }: { d: NivelPiezasCanales }) {
   if (!d.piezas.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">La {d.orden} ya no tiene piezas de {d.producto.nombre.toLowerCase()} aquí.</p>;
   return (
     <div className="scrollbar-app overflow-x-auto">
-      <table className="w-full min-w-[52rem] text-sm">
+      <table className="w-full text-sm">
         <thead className={th}>
           <tr>
             <th>No.</th>
