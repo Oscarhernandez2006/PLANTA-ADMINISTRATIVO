@@ -69,10 +69,8 @@ export function elementosEtiquetaDesposte(datos: EtiquetaDesposteDatos): Element
   // El código (8 dígitos únicos por planta) siempre lo entrega la API; va en el QR y en las barras.
   const canastilla = datos.canastilla;
   const codigo = datos.codigo ?? '';
-  const nombreProducto = datos.productoNombre.trim().toUpperCase();
-  const nombre = nombreProducto.endsWith(datos.empaque.toUpperCase())
-    ? nombreProducto
-    : `${nombreProducto} ${datos.empaque.toUpperCase()}`;
+  // El nombre sale tal cual (PLU/nombre del cliente), sin agregarle el empaque.
+  const nombre = datos.productoNombre.trim().toUpperCase();
   const texto = (
     x: number,
     y: number,
