@@ -1,0 +1,139 @@
+@import 'tailwindcss';
+/* Tokens de diseño (colores, radios, tipografía): src/styles/tema.css */
+@import './styles/tema.css';
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+  body {
+    margin: 0;
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+}
+
+/* Scrollbar fina y a juego con el diseño para listas/tablas largas. */
+.scrollbar-app::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.scrollbar-app::-webkit-scrollbar-track {
+  background-color: oklch(0.95 0.003 260);
+  border-radius: 9999px;
+  margin: 6px 0;
+}
+.scrollbar-app::-webkit-scrollbar-thumb {
+  background-color: oklch(0.72 0.01 260);
+  border-radius: 9999px;
+}
+.scrollbar-app::-webkit-scrollbar-thumb:hover {
+  background-color: oklch(0.58 0.012 260);
+}
+.scrollbar-app::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports not selector(::-webkit-scrollbar) {
+  .scrollbar-app {
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.72 0.01 260) oklch(0.95 0.003 260);
+  }
+}
+
+/* ===== Animaciones (bienvenida y marca) ===== */
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes check-draw {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.animate-pop-in {
+  animation: pop-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-fade-up {
+  animation: fade-up 0.45s ease-out 0.15s both;
+}
+.animate-check-draw {
+  stroke-dasharray: 48;
+  animation: check-draw 0.5s ease-out 0.25s both;
+}
+
+/* Brillo tipo diamante: un destello que recorre el texto y el logo cada pocos segundos. */
+@keyframes destello {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+@keyframes destello-barrido {
+  from {
+    transform: translateX(-150%) skewX(-20deg);
+  }
+  to {
+    transform: translateX(350%) skewX(-20deg);
+  }
+}
+.texto-diamante {
+  background-image: linear-gradient(
+    110deg,
+    #1f2937 0%,
+    #1f2937 42%,
+    #9ca3af 48%,
+    #ffffff 50%,
+    #9ca3af 52%,
+    #1f2937 58%,
+    #1f2937 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: destello 2.8s linear infinite;
+}
+.brillo-diamante {
+  position: relative;
+  overflow: hidden;
+}
+.brillo-diamante::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.75), transparent);
+  animation: destello-barrido 2.8s linear infinite;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .texto-diamante,
+  .brillo-diamante::after {
+    animation: none;
+  }
+}

@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# core-js (dep de jspdf) trae un build innecesario; evitamos que rompa los comandos.
+strictDepBuilds: false
+verifyDepsBeforeRun: false
+
+allowBuilds:
+  '@prisma/client': true
+  '@prisma/engines': true
+  core-js: true
+  esbuild: true
+  prisma: true

@@ -1,0 +1,24 @@
+# Postgres local solo para desarrollo aislado. En la planta/nube la BD es la compartida
+# (ver DATABASE_URL en .env); normalmente no hace falta levantar este contenedor.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: sigpro-web-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-frigorifico}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cambiar_en_produccion}
+      POSTGRES_DB: ${POSTGRES_DB:-frigorifico}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-frigorifico} -d ${POSTGRES_DB:-frigorifico}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:
+    name: sigpro_web_postgres_data

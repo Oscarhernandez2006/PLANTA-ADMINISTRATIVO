@@ -1,0 +1,307 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+
+/* 08A Despacho → 08.1 Listar / 08.2 Registrar / 08.3 Editar información (órdenes de despacho DC)
+ * y Guías de transporte. Misma tabla que la estación: la DC se abre aquí (o en la estación) y la
+ * estación la llena y la cierra; al cerrarla queda "alistada" con su remisión. */
+
+export type TipoDespacho = 'caliente' | 'frio' | 'posta';
+export type EstadoDC = 'activo' | 'inactivo' | 'facturado';
+
+export const TIPO_DESPACHO: Record<TipoDespacho, { label: string; corto: string; descripcion: string; informe: string }> = {
+  caliente: { label: 'Despacho caliente', corto: 'Caliente', descripcion: 'canales recién sacrificadas, al salir del beneficio', informe: '/despacho/informe-canal-caliente' },
+  frio: { label: 'Despacho frío', corto: 'Frío', descripcion: 'canales de las cavas, pesadas en frío', informe: '/despacho/informe-canal-fria' },
+  posta: { label: 'Despacho posta', corto: 'Posta', descripcion: 'productos empacados: canastillas y etiquetas', informe: '/despacho/informe-productos' },
+};
+
+export const ESTADOS_DC: Record<EstadoDC, { label: string; descripcion: string; clase: string }> = {
+  activo: { label: 'Activa', descripcion: 'abierta, se muestra en la estación', clase: 'bg-amber-100 text-amber-900' },
+  inactivo: { label: 'Inactiva', descripcion: 'no se muestra en la estación', clase: 'bg-muted text-muted-foreground' },
+  facturado: { label: 'Alistada', descripcion: 'cerrada desde la estación con su remisión', clase: 'bg-emerald-100 text-emerald-800' },
+};
+
+export interface FiltroOrdenes {
+  desde: string;
+  hasta: string;
+  cliente: string;
+  tipo: '' | TipoDespacho;
+}
+
+export interface FilaOrdenDC {
+  id: string;
+  dc: number;
+  tipo: TipoDespacho;
+  fechaRegistro: string;
+  fecha: string;
+  cliente: string;
+  clienteNit: string | null;
+  tienda: string | null;
+  destino: string | null;
+  estado: EstadoDC;
+  cerradaAt: string | null;
+  creadaPor: string;
+  empaques: number;
+  kg: number;
+  guia: string | null;
+  remisiones: number;
+  sinGuia: number;
+}
+
+export interface ListaOrdenesDC {
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  tipo: TipoDespacho | null;
+  clientes: string[];
+  filas: FilaOrdenDC[];
+}
+
+const BASE = '/despacho/ordenes';
+const filtroParams = (f: FiltroOrdenes) => ({ desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined, tipo: f.tipo || undefined });
+export const filtroValido = (f: { desde: string; hasta: string }) => /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta;
+
+export function useOrdenesDespacho(f: FiltroOrdenes, para: 'listar' | 'editar' = 'listar') {
+  return useQuery({
+    queryKey: ['despacho', 'ordenes', para, f],
+    queryFn: async () => (await api.get<ListaOrdenesDC>(para === 'editar' ? `${BASE}/editar` : BASE, { params: filtroParams(f) })).data,
+    enabled: filtroValido(f),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+}
+
+export interface GuiaBreve {
+  id: string;
+  codigo: string;
+  placa: string;
+  conductor: string;
+}
+
+export interface RemisionDC {
+  pickingId: string | null;
+  codigo: string;
+  tienda: string | null;
+  ocNumero: string | null;
+  empaques: number;
+  guia: GuiaBreve | null;
+}
+
+export interface DetalleOrdenDC {
+  id: string;
+  dc: number;
+  tipo: TipoDespacho;
+  fechaRegistro: string;
+  fecha: string;
+  estado: EstadoDC;
+  alistada: boolean;
+  cerradaAt: string | null;
+  creadaAt: string;
+  creadaPor: string;
+  cliente: { id: string; concepto: string; nit: string | null };
+  tienda: { id: string; codigo: string; nombre: string } | null;
+  destino: string | null;
+  registrado: { canales: number; productos: number; recibidas: number; preordenes: number; empaques: number; kg: number };
+  remisiones: RemisionDC[];
+  preordenes: { id: string; tienda: string | null; ocNumero: string | null; estado: 'en_curso' | 'terminado'; empaques: number }[];
+}
+
+export function useDetalleOrdenDC(id: string | undefined) {
+  return useQuery({
+    queryKey: ['despacho', 'ordenes', 'detalle', id],
+    queryFn: async () => (await api.get<DetalleOrdenDC>(`${BASE}/${id}`)).data,
+    enabled: !!id,
+    // La estación registra en vivo: se refresca sola mientras la vista está abierta.
+    refetchInterval: 15_000,
+  });
+}
+
+export interface ClienteCandidato {
+  id: string;
+  nit: string | null;
+  concepto: string;
+  tiendas: { id: string; codigo: string; nombre: string }[];
+}
+
+export interface CandidatosDC {
+  fecha: string;
+  siguiente: number;
+  clientes: ClienteCandidato[];
+}
+
+export function useCandidatosDC() {
+  return useQuery({
+    queryKey: ['despacho', 'ordenes', 'candidatos'],
+    queryFn: async () => (await api.get<CandidatosDC>(`${BASE}/candidatos`)).data,
+    refetchInterval: 20_000,
+  });
+}
+
+export interface OrdenDCCreada {
+  id: string;
+  dc: number;
+  tipo: TipoDespacho;
+  cliente: string;
+  tienda: string | null;
+  estado: EstadoDC;
+}
+
+export interface CrearOrdenDCInput {
+  tipo: TipoDespacho;
+  clienteId: string;
+  tiendaId?: string | null;
+  status: 'activo' | 'inactivo';
+}
+
+export function useCrearOrdenDC() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CrearOrdenDCInput) => (await api.post<OrdenDCCreada>(BASE, input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+
+export interface OrdenDCParaEditar extends DetalleOrdenDC {
+  puedeCambiarCliente: boolean;
+  puedeCambiarEstado: boolean;
+  clientes: ClienteCandidato[];
+}
+
+export function useOrdenDCParaEditar(id: string | undefined) {
+  return useQuery({
+    queryKey: ['despacho', 'ordenes', 'editar', id],
+    queryFn: async () => (await api.get<OrdenDCParaEditar>(`${BASE}/editar/${id}`)).data,
+    enabled: !!id,
+  });
+}
+
+export interface EditarOrdenDCInput {
+  tipo?: TipoDespacho;
+  clienteId?: string;
+  tiendaId?: string | null;
+  status?: 'activo' | 'inactivo';
+}
+
+export function useEditarOrdenDC(id: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: EditarOrdenDCInput) => (await api.patch<OrdenDCParaEditar>(`${BASE}/editar/${id}`, input)).data,
+    onSuccess: (data) => {
+      qc.setQueryData(['despacho', 'ordenes', 'editar', id], data);
+      void qc.invalidateQueries({ queryKey: ['despacho'] });
+    },
+  });
+}
+
+/* ── Guías de transporte ── */
+
+const GUIAS = '/despacho/guias-transporte';
+
+export interface GuiaTransporte {
+  id: string;
+  numero: number;
+  anio: number;
+  codigo: string;
+  fecha: string;
+  tipoVehiculo: string;
+  placa: string;
+  conductor: string;
+  cedula: string | null;
+  observacion: string | null;
+  creadaAt: string;
+  creadaPor: string;
+  destino: string | null;
+  ordenes: { id: string; dc: number; tipo: TipoDespacho; estado: EstadoDC; cliente: string; destino: string | null; remisiones: { pickingId: string | null; codigo: string; tienda: string | null }[] }[];
+}
+
+export interface FiltroGuias {
+  desde: string;
+  hasta: string;
+  buscar: string;
+}
+
+export function useGuiasTransporte(f: FiltroGuias) {
+  return useQuery({
+    queryKey: ['despacho', 'guias', f],
+    queryFn: async () => (await api.get<{ desde: string; hasta: string; buscar: string | null; filas: GuiaTransporte[] }>(GUIAS, { params: { desde: f.desde, hasta: f.hasta, buscar: f.buscar || undefined } })).data,
+    enabled: filtroValido(f),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+  });
+}
+
+export interface OrdenSinGuia {
+  id: string;
+  dc: number;
+  tipo: TipoDespacho;
+  cerradaAt: string;
+  cliente: string;
+  clienteNit: string | null;
+  destino: string | null;
+  empaques: number;
+  remisiones: { pickingId: string; codigo: string; tienda: string | null; ocNumero: string | null; empaques: number; conGuia: boolean }[];
+}
+
+export interface CandidatosGuia {
+  fecha: string;
+  siguiente: { numero: number; codigo: string };
+  tiposVehiculo: string[];
+  ordenes: OrdenSinGuia[];
+}
+
+export function useCandidatosGuia(activo: boolean) {
+  return useQuery({
+    queryKey: ['despacho', 'guias', 'candidatos'],
+    queryFn: async () => (await api.get<CandidatosGuia>(`${GUIAS}/candidatos`)).data,
+    enabled: activo,
+    refetchInterval: activo ? 20_000 : false,
+  });
+}
+
+export interface CrearGuiaInput {
+  canalDispatchOrderId: string;
+  pickingIds?: string[];
+  tipoVehiculo: string;
+  placa: string;
+  conductor: string;
+  cedula?: string;
+  observacion?: string;
+}
+
+export function useCrearGuia() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CrearGuiaInput) => (await api.post<GuiaTransporte>(GUIAS, input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+
+export function useEliminarGuia() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, pin }: { id: string; pin: string }) => (await api.delete<{ ok: true; codigo: string; ordenes: string[] }>(`${GUIAS}/${id}`, { data: { pin } })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+
+export interface RemisionGuia {
+  id: string;
+  pickingId: string | null;
+  codigo: string;
+  dc: number;
+  tipo: TipoDespacho;
+  fecha: string;
+  cerradaAt: string;
+  cliente: { razonSocial: string; nit: string | null };
+  destino: { puntoEnvio: boolean; razonSocial: string; nit: string | null; telefono: string | null; direccion: string | null; municipio: string | null; departamento: string | null; tienda: { codigo: string | null; nombre: string | null; ocNumero: string | null } | null };
+  despachador: string;
+  fechasSacrificio: string[];
+  items: { producto: string; lote: string; unds: number; kg: number; fechaSacrificio: string | null }[];
+}
+
+export interface DocumentoGuia {
+  guia: GuiaTransporte;
+  planta: { razonSocial: string; invima: string | null };
+  remisiones: RemisionGuia[];
+}
+
+export const cargarDocumentoGuia = async (id: string) => (await api.get<DocumentoGuia>(`${GUIAS}/${id}/documento`)).data;

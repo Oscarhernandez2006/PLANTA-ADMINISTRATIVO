@@ -1,0 +1,369 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import type { TipoInforme } from './tipo-informe';
+
+export interface FilaSacrificio {
+  ob: number;
+  fecha: string;
+  cliente: string;
+  proveedor: string | null;
+  procedencia: string | null;
+  guias: string[];
+  animales: number;
+  sacrificados: number;
+  pieles: number;
+  piezas: number;
+  kgPie: number;
+  kgCanal: number;
+  rendimiento: number | null;
+  estado: string;
+  cerrada: boolean;
+  observaciones: string | null;
+}
+
+export interface InformeSacrificio {
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  clientes: string[];
+  filas: FilaSacrificio[];
+}
+
+export interface FiltroSacrificio {
+  desde: string;
+  hasta: string;
+  cliente: string;
+}
+
+export type CanalAnimalTipo = 'vaca' | 'novilla' | 'toro' | 'novillo' | 'bufalo' | 'bufala';
+export type CanalTipo = 'canal_completa' | 'media_canal';
+export type CanalPiezaTipo = 'canal' | 'cizq' | 'cder';
+
+export interface SacrificioAnimal {
+  sequence: number;
+  turno: number;
+  /** Gancho = lote de la orden + turno diario (p. ej. 21-29). */
+  gancho: string;
+  /** Código del animal tomado en báscula en pie: año + semana ISO + consecutivo semanal (AASSTTTT). */
+  codigo: string;
+  guia: string | null;
+  /** Referencia del ganado/finca digitada en Peso en Camión. */
+  referencia: string | null;
+  proveedor: string | null;
+  procedencia: string | null;
+  lote: string | null;
+  tipo: string | null;
+  canalAnimalTipo: CanalAnimalTipo | null;
+  canalTipo: CanalTipo | null;
+  conCola: boolean | null;
+  piezas: { pieza: CanalPiezaTipo; turno: number | null; pesoKg: number; destino: string | null; cava: string | null; observacion: string | null }[];
+  stunnedAt: string;
+  pepKg: number | null;
+  pecKg: number | null;
+  /** Peso en frío (kg) = peso de despacho de la canal. */
+  pecfKg: number | null;
+  pielKg: number | null;
+  rendimiento: number | null;
+  mermaFrioKg: number | null;
+  /** Orden en la que salió la canal (OD a proceso o DC de canales), si ya se despachó. */
+  ordenDespacho: string | null;
+  /** Cliente de la orden de despacho en la que salió la canal. */
+  clienteDespacho: string | null;
+  observacion: string | null;
+  /** Cava de Canal Caliente. */
+  ubicacion: string | null;
+  destino: string | null;
+}
+
+export interface DetalleSacrificio {
+  id: string;
+  reference: number;
+  date: string;
+  status: string;
+  cliente: string;
+  clienteNit: string | null;
+  guias: string[];
+  /** Guías de movilización con su proveedor y procedencia (código - nombre). */
+  guiasDetalle: { guia: string; referencia: string | null; proveedor: string | null; procedencia: string | null }[];
+  finca: string | null;
+  animalCount: number;
+  observaciones: string | null;
+  pielesCerrada: boolean;
+  canalCalienteCerrada: boolean;
+  animales: SacrificioAnimal[];
+  totales: {
+    animales: number;
+    pepKg: number;
+    pecKg: number;
+    pecfKg: number;
+    pielKg: number;
+    seboKg: number;
+    promedioKg: number | null;
+    rendimiento: number | null;
+  };
+}
+/** Detalle por animal de una orden de beneficio. */
+export function useDetalleSacrificio(ob: number | null) {
+  return useQuery({
+    queryKey: ['informes', 'sacrificio', 'detalle', ob],
+    queryFn: async () => {
+      const { data } = await api.get<DetalleSacrificio>(`/informes/sacrificio/${ob}`);
+      return data;
+    },
+    enabled: ob != null && ob > 0,
+    staleTime: 30_000,
+  });
+}
+
+/** 02.0 Informe sacrificio: órdenes de beneficio por rango de fecha de proceso y cliente. */
+export function useInformeSacrificio(filtro: FiltroSacrificio) {
+  return useQuery({
+    queryKey: ['informes', 'sacrificio', filtro],
+    queryFn: async () => {
+      const { data } = await api.get<InformeSacrificio>('/informes/sacrificio', {
+        params: { desde: filtro.desde, hasta: filtro.hasta, cliente: filtro.cliente || undefined },
+      });
+      return data;
+    },
+    staleTime: 30_000,
+  });
+}
+
+/* Consultar por número de animal → trazabilidad completa del animal (código AASSTTTT). */
+
+export interface PasoTrazabilidad {
+  etapa: string;
+  at: string | null;
+  operario: string | null;
+  datos: { etiqueta: string; valor: string }[];
+  orden: number;
+  estado: 'hecho' | 'pendiente' | 'sin_registro';
+}
+
+export interface PiezaTrazabilidad {
+  pieza: CanalPiezaTipo;
+  nombre: string;
+  precinto: string;
+  pesoKg: number;
+  pesadaAt: string | null;
+  operario: string | null;
+  cava: string | null;
+  bodega: string | null;
+  dueno: string | null;
+  destino: string | null;
+  observaciones: string | null;
+  salida: { tipo: 'OD' | 'DC'; numero: string; cliente: string; kg: number | null; at: string | null } | null;
+  situacion: string;
+}
+
+export interface TrazabilidadAnimal {
+  codigo: string;
+  /** Precinto con el que se buscó, si no se buscó por código. */
+  precinto: string | null;
+  orden: { reference: number; date: string; cliente: string; clienteNit: string | null; status: string; animalCount: number; guias: string[]; observaciones: string | null };
+  sequence: number;
+  vecinos: { anterior: string | null; siguiente: string | null };
+  identidad: {
+    codigo: string;
+    turno: number | null;
+    gancho: string | null;
+    tipo: string | null;
+    canalTipo: CanalTipo | null;
+    conCola: boolean | null;
+    guia: string | null;
+    procedencia: string | null;
+    proveedor: string | null;
+    corral: string | null;
+    expendio: string | null;
+    situacion: string;
+  };
+  pasos: PasoTrazabilidad[];
+  piezas: PiezaTrazabilidad[];
+  resumen: {
+    pepKg: number | null;
+    pecKg: number | null;
+    pecfKg: number | null;
+    pielKg: number | null;
+    rendimiento: number | null;
+    mermaFrioKg: number | null;
+    orden: { pepProm: number | null; pecProm: number | null; pielProm: number | null; rendimiento: number | null; animalesPesados: number };
+    tiempos: { basculaABoxMin: number | null; boxAPielMin: number | null; boxACanalMin: number | null };
+  };
+}
+
+/** Código del animal (8 dígitos) o precinto de la canal ({lote}-{turno}{1|2|3}{I|D}). */
+export const ES_BUSQUEDA_ANIMAL = /^(\d{8}|\d{1,7}-\d{1,5}[123][ID]?)$/;
+
+export function useTrazabilidadAnimal(codigo: string) {
+  return useQuery({
+    queryKey: ['informes', 'animal', codigo],
+    queryFn: async () => {
+      const { data } = await api.get<TrazabilidadAnimal>(`/informes/animal/${codigo}`);
+      return data;
+    },
+    enabled: ES_BUSQUEDA_ANIMAL.test(codigo),
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
+/* 01.6 Informe desposte / Informe acondicionamiento (mismas formas; ver tipo-informe.ts). */
+
+export interface FilaDesposte {
+  id: string;
+  /** Número de la orden: OP en desposte, OC en acondicionamiento. */
+  op: number;
+  /** Número de la orden de traslado de M.P. a sala: OD en desposte, OT en acondicionamiento. */
+  od: number;
+  cliente: string;
+  fecha: string;
+  cerrada: boolean;
+  estado: string;
+  canales: number;
+  kgEntrada: number;
+  etiquetas: number;
+  productos: number;
+  kgEtiquetado: number;
+  /** kg etiquetados / kg que entraron (balance de masa del desposte). */
+  rendimiento: number | null;
+}
+
+export interface InformeDesposte {
+  tipo: TipoInforme;
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  clientes: string[];
+  filas: FilaDesposte[];
+}
+
+export function useInformeDesposte(tipo: TipoInforme, filtro: FiltroSacrificio) {
+  return useQuery({
+    queryKey: ['informes', tipo, filtro],
+    queryFn: async () => {
+      const { data } = await api.get<InformeDesposte>(`/informes/${tipo}`, { params: { desde: filtro.desde, hasta: filtro.hasta, cliente: filtro.cliente || undefined } });
+      return data;
+    },
+    staleTime: 30_000,
+  });
+}
+
+/** Informe de producción de una OP (icono de la hoja). */
+export interface InformeProduccion {
+  tipo: TipoInforme;
+  id: string;
+  op: number;
+  od: number;
+  cliente: string;
+  clienteNit: string | null;
+  productoTerminado: string;
+  fechasSacrificio: string[];
+  fechaIngreso: string;
+  fechaRegistro: string;
+  cerrada: boolean;
+  cerradaAt: string | null;
+  traslado: { codigo: string; producto: string; piezas: number; kg: number }[];
+  totalesTraslado: { piezas: number; kg: number };
+  produccion: { codigo: string; producto: string; categoria: string | null; empaque: string; canastillas: number; unds: number; kg: number; rnd: number | null }[];
+  totales: { canastillas: number; unds: number; kg: number; mermaKg: number; mermaPct: number | null };
+}
+
+export function useInformeProduccion(tipo: TipoInforme, id: string | undefined) {
+  return useQuery({
+    queryKey: ['informes', tipo, 'detalle', id],
+    queryFn: async () => (await api.get<InformeProduccion>(`/informes/${tipo}/${id}`)).data,
+    enabled: !!id,
+    staleTime: 30_000,
+  });
+}
+
+/* Preparación de la OP: reparto de canales por tienda (el clip). */
+export interface PreparacionOP {
+  op: number;
+  od: number;
+  cliente: string;
+  cerrada: boolean;
+  totalCanales: number;
+  asignadas: number;
+  disponibles: number;
+  tiendas: { id: string; tiendaId: string; codigo: string; nombre: string; ciudad: string | null; cantidad: number; etiquetas: number }[];
+  tiendasCliente: { id: string; codigo: string; nombre: string; ciudad: string | null }[];
+}
+
+export function usePreparacionOP(id: string | undefined, activo: boolean) {
+  return useQuery({
+    queryKey: ['produccion', 'preparacion', id],
+    queryFn: async () => (await api.get<PreparacionOP>(`/ordenes-produccion/${id}/preparacion`)).data,
+    enabled: !!id && activo,
+  });
+}
+
+export function useAsignarTienda(id: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { tiendaId: string; cantidad: number }) => (await api.post<PreparacionOP>(`/ordenes-produccion/${id}/preparacion`, input)).data,
+    onSuccess: (data) => qc.setQueryData(['produccion', 'preparacion', id], data),
+  });
+}
+
+export function useQuitarTienda(id: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (filaId: string) => (await api.delete<PreparacionOP>(`/ordenes-produccion/${id}/preparacion/${filaId}`)).data,
+    onSuccess: (data) => qc.setQueryData(['produccion', 'preparacion', id], data),
+  });
+}
+
+/* Informe detallado de embalaje: una fila por etiqueta impresa de la OP. */
+export interface EtiquetaEmbalaje {
+  id: string;
+  codigo: string | null;
+  pieza: number;
+  productoCodigo: string;
+  producto: string;
+  empaque: string;
+  unds: number;
+  kg: number;
+  brutoKg: number;
+  taraKg: number;
+  fecha: string;
+  estacion: string | null;
+  sobrante: boolean;
+  operarioDocumento: string | null;
+  operario: string;
+  tiendaCodigo: string;
+  tienda: string;
+  canastilla: number | null;
+  canastillaCodigo: string | null;
+  canastillaCerrada: boolean;
+}
+
+export interface InformeEmbalaje extends InformeProduccion {
+  etiquetas: EtiquetaEmbalaje[];
+  porProducto: { codigo: string; producto: string; unds: number; kg: number }[];
+  tiendas: { codigo: string; nombre: string; ciudad: string | null; canales: number }[];
+  totalesEtiquetas: { etiquetas: number; unds: number; kg: number; mermaKg: number; mermaPct: number | null };
+}
+
+/** Agrupa las etiquetas por tienda (orden por código) con subtotales; incluye las canales asignadas. */
+export function agruparPorTienda(r: InformeEmbalaje) {
+  const grupos = new Map<string, { codigo: string; nombre: string; canales: number; etiquetas: EtiquetaEmbalaje[]; unds: number; kg: number }>();
+  for (const t of r.tiendas) grupos.set(t.codigo, { codigo: t.codigo, nombre: t.nombre, canales: t.canales, etiquetas: [], unds: 0, kg: 0 });
+  for (const e of r.etiquetas) {
+    const g = grupos.get(e.tiendaCodigo) ?? { codigo: e.tiendaCodigo, nombre: e.tienda, canales: 0, etiquetas: [], unds: 0, kg: 0 };
+    g.etiquetas.push(e);
+    g.unds += e.unds;
+    g.kg += e.kg;
+    grupos.set(e.tiendaCodigo, g);
+  }
+  return [...grupos.values()].sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
+}
+
+export function useInformeEmbalaje(tipo: TipoInforme, id: string | undefined) {
+  return useQuery({
+    queryKey: ['informes', tipo, 'embalaje', id],
+    queryFn: async () => (await api.get<InformeEmbalaje>(`/informes/${tipo}/${id}/embalaje`)).data,
+    enabled: !!id,
+    staleTime: 30_000,
+  });
+}

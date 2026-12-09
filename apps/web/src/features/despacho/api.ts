@@ -1,0 +1,196 @@
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import type { CanalPiezaTipo } from '@/features/informes/api';
+
+/* 08A Despacho → 01.7 Informes → Canal caliente / Canal fría: órdenes de despacho de canales
+ * (DC) y su detalle pieza por pieza, de donde salen los reportes de traslado y de despacho. */
+
+export type TipoCanalDC = 'caliente' | 'frio';
+
+export const TIPOS_DC: Record<TipoCanalDC, { ruta: string; titulo: string; nombre: string }> = {
+  caliente: { ruta: '/despacho/informe-canal-caliente', titulo: 'Informe canal caliente', nombre: 'Canal caliente' },
+  frio: { ruta: '/despacho/informe-canal-fria', titulo: 'Informe canal fría', nombre: 'Canal fría' },
+};
+
+export interface FilaDC {
+  id: string;
+  dc: number;
+  fecha: string;
+  cliente: string;
+  clienteNit: string | null;
+  destino: string | null;
+  estado: 'activo' | 'inactivo' | 'facturado';
+  cerradaAt: string | null;
+  guia: string | null;
+  piezas: number;
+  calienteKg: number;
+  frioKg: number;
+}
+
+export interface ListaDC {
+  tipo: TipoCanalDC;
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  clientes: string[];
+  filas: FilaDC[];
+}
+
+export interface PiezaDC {
+  no: number;
+  id: string;
+  lote: number;
+  fechaSacrificio: string;
+  codigoAnimal: string | null;
+  turno: number;
+  sexo: string | null;
+  tipoAnimal: string | null;
+  genero: string | null;
+  precinto: string | null;
+  pieza: CanalPiezaTipo;
+  productoCodigo: string;
+  producto: string;
+  calienteKg: number;
+  frioKg: number | null;
+  mermaKg: number | null;
+  mermaPct: number | null;
+  cava: string;
+  operario: string;
+  at: string;
+}
+
+export interface DetalleDC {
+  id: string;
+  dc: number;
+  tipo: TipoCanalDC;
+  fechaRegistro: string;
+  fecha: string;
+  estado: 'activo' | 'inactivo' | 'facturado';
+  cerrada: boolean;
+  cerradaAt: string | null;
+  creadaPor: string;
+  creadaAt: string;
+  cliente: { nombre: string; nit: string | null };
+  destino: { nombre: string; nit: string | null; direccion: string | null; ciudad: string | null; telefono: string | null; puntoEnvio: boolean };
+  guia: { numero: number; codigo: string; fecha: string | null; placa: string | null; tipoVehiculo: string | null; conductor: string | null; cedula: string | null } | null;
+  lotes: number[];
+  fechasSacrificio: string[];
+  piezas: PiezaDC[];
+  totales: { piezas: number; animales: number; calienteKg: number; frioKg: number | null; promedioKg: number | null; mermaKg: number | null; mermaPct: number | null; sinPesoFrio: number };
+}
+
+export interface FiltroDC {
+  desde: string;
+  hasta: string;
+  cliente: string;
+}
+
+export function useListaDC(tipo: TipoCanalDC, f: FiltroDC) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'canales', tipo, f],
+    queryFn: async () => (await api.get<ListaDC>('/despacho/informes/canales', { params: { tipo, desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data,
+    enabled: /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useDetalleDC(id: string | undefined) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'canales', 'detalle', id],
+    queryFn: async () => (await api.get<DetalleDC>(`/despacho/informes/canales/${id}`)).data,
+    enabled: !!id,
+  });
+}
+
+/* ── Productos: DC de posta ── */
+
+export interface FilaDCPosta {
+  id: string;
+  dc: number;
+  fecha: string;
+  cliente: string;
+  clienteNit: string | null;
+  destino: string | null;
+  referencias: string[];
+  estado: 'activo' | 'inactivo' | 'facturado';
+  cerradaAt: string | null;
+  guia: string | null;
+  empaques: number;
+  unds: number;
+  kg: number;
+}
+
+export interface ListaDCPosta {
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  clientes: string[];
+  filas: FilaDCPosta[];
+}
+
+export interface ItemDCPosta {
+  no: number;
+  id: string;
+  codigo: string;
+  tipo: 'pieza' | 'canastilla' | 'acondicionamiento' | 'posta';
+  productoCodigo: string;
+  producto: string;
+  unds: number;
+  brutoKg: number;
+  taraKg: number;
+  kg: number;
+  etiquetaKg: number;
+  lote: string | null;
+  ref: string | null;
+  tienda: string | null;
+  operario: string;
+  at: string;
+}
+
+export interface ProductoDCPosta {
+  no: number;
+  productoCodigo: string;
+  producto: string;
+  empaques: number;
+  unds: number;
+  promedioKg: number | null;
+  kg: number;
+  porRef: { ref: string; empaques: number; unds: number; kg: number }[];
+}
+
+export interface DetalleDCPosta {
+  id: string;
+  dc: number;
+  fechaRegistro: string;
+  fecha: string;
+  estado: 'activo' | 'inactivo' | 'facturado';
+  cerrada: boolean;
+  cerradaAt: string | null;
+  creadaPor: string;
+  creadaAt: string;
+  cliente: { nombre: string; nit: string | null };
+  destino: DetalleDC['destino'];
+  guia: DetalleDC['guia'];
+  referencias: string[];
+  tiendas: string[];
+  items: ItemDCPosta[];
+  productos: ProductoDCPosta[];
+  totales: { empaques: number; unds: number; kg: number; etiquetaKg: number; productos: number };
+}
+
+export function useListaDCPosta(f: FiltroDC) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'productos', f],
+    queryFn: async () => (await api.get<ListaDCPosta>('/despacho/informes/productos', { params: { desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data,
+    enabled: /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useDetalleDCPosta(id: string | undefined) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'productos', 'detalle', id],
+    queryFn: async () => (await api.get<DetalleDCPosta>(`/despacho/informes/productos/${id}`)).data,
+    enabled: !!id,
+  });
+}

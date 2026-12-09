@@ -1,0 +1,219 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { api } from '@/lib/api';
+import type { CanalPiezaTipo, CanalTipo } from '@/features/informes/api';
+
+/* 07 Embalaje → 07.2 Consultar etiqueta: búsqueda por código de barras/QR y hoja de vida
+ * completa de la etiqueta (la misma información del modal de trazabilidad de la estación). */
+
+export const ES_CODIGO_ETIQUETA = /^\d{4,12}$/;
+
+export interface PiezaEncontrada {
+  id: string;
+  codigo: string | null;
+  pieza: number;
+  netoKg: number;
+  productoCodigo: string;
+  productoNombre: string;
+  eliminada: boolean;
+  eliminadaPor: string | null;
+}
+
+export interface BusquedaEtiqueta {
+  tipo: 'pieza' | 'acondicionamiento' | 'canastilla';
+  codigo: string;
+  canastilla: { numero: number; orden: string; productoCodigo: string; productoNombre: string } | null;
+  piezas: PiezaEncontrada[];
+}
+
+export type EstadoEtiqueta = 'disponible' | 'en_proceso' | 'transformada' | 'en_despacho' | 'despachada' | 'eliminada';
+
+export interface PasoHistorial {
+  id: string;
+  accion: string;
+  at: string;
+  operario: string | null;
+}
+
+export interface CanalOrigen {
+  piezaId: string;
+  reference: number;
+  obDate: string;
+  cliente: string;
+  sequence: number;
+  turno: number;
+  precinto: string | null;
+  canalTipo: CanalTipo | null;
+  canalAnimalTipo: string | null;
+  pieza: CanalPiezaTipo;
+  pesoCalienteKg: number;
+  pesoFrioKg: number | null;
+  proveedor: string | null;
+  procedencia: string | null;
+  eventoId: string;
+  guias: string[];
+  conCola: boolean | null;
+  expendio: string | null;
+  piezasAnimal: { id: string; pieza: CanalPiezaTipo; pesoKg: number; turno: number | null; precinto: string | null }[];
+}
+
+export interface GuiaDespacho {
+  numero: number;
+  codigo: string;
+  fecha: string | null;
+  tipoVehiculo: string | null;
+  placa: string | null;
+  conductor: string | null;
+  cedula: string | null;
+  observacion: string | null;
+}
+
+export interface DespachoEtiqueta {
+  dcId: string;
+  dcNumber: number;
+  remisionCodigo: string | null;
+  tiendaRemision: string | null;
+  tipo: string;
+  cerrada: boolean;
+  processDate: string;
+  cerradaAt: string | null;
+  creadaPor: string;
+  codigo: string;
+  comoCanastilla: boolean;
+  brutoKg: number;
+  taraKg: number;
+  netoKg: number;
+  at: string;
+  operario: string;
+  arrume: { pesoBrutoKg: number; taraCanastillaKg: number; taraEstibaKg: number; at: string; terminadoAt: string | null; operario: string } | null;
+  preorden: {
+    ocNumero: string | null;
+    tienda: string | null;
+    status: string;
+    creadaPor: string;
+    creadaAt: string;
+    asignadoA: string | null;
+    terminadoAt: string | null;
+    terminadoPor: string | null;
+    codigo: string;
+    alistadoPor: string;
+    alistadoAt: string;
+  } | null;
+  cliente: { razonSocial: string; nit: string | null };
+  destino: { puntoEnvio: boolean; razonSocial: string; nit: string | null; telefono: string | null; direccion: string | null; municipio: string | null; departamento: string | null };
+  guia: GuiaDespacho | null;
+}
+
+export interface TrazabilidadEtiqueta {
+  tipo: 'desposte' | 'acondicionamiento';
+  estado: { clave: EstadoEtiqueta; texto: string };
+  historial: PasoHistorial[];
+  origenes: { etiquetaId: string; etiquetaCodigo: string | null; piezaId: string; eventoId: string; posicion: number; piezaEnCanal: number; piezasPorCanal: number; totalCanales: number }[];
+  origenesSinCanal: number;
+  etiqueta: {
+    id: string;
+    codigo: string | null;
+    productoCodigo: string;
+    productoNombre: string;
+    pieza: number;
+    netoKg: number;
+    brutoKg: number;
+    taraKg: number;
+    tiendaCodigo: string;
+    tiendaNombre: string;
+    empaque: string;
+    conservacion: string;
+    temperatura: string;
+    fechaSacrificio: string;
+    fechaEmpaque: string;
+    fechaVencimiento: string | null;
+    ref: string | null;
+    estacion: string | null;
+    diseno: number | null;
+    sobrante: boolean;
+    bodega: string | null;
+    anulada: boolean;
+    anuladaAt: string | null;
+    anuladaPor: string | null;
+    canastilla: { numero: number; codigo: string | null; netoKg: number | null } | null;
+    operario: string;
+    createdAt: string;
+  };
+  traslado: { otNumber: number; netoKg: number; at: string; operario: string; transformadoOc: number | null } | null;
+  despacho: DespachoEtiqueta | null;
+  acondicionamiento: {
+    ocNumber: number;
+    proceso: string;
+    processDate: string;
+    status: string;
+    creadaPor: string;
+    otNumber: number;
+    otProcessDate: string;
+    entradas: { codigo: string; productoCodigo: string; productoNombre: string; unds: number; netoKg: number; opNumber: number | null }[];
+  } | null;
+  ordenesProduccion: { opNumber: number; processDate: string; status: string; creadaPor: string; odNumber: number; odProcessDate: string; canales: CanalOrigen[] }[];
+}
+
+export function useBuscarEtiqueta(codigo: string) {
+  return useQuery({
+    queryKey: ['embalaje', 'etiquetas', 'buscar', codigo],
+    queryFn: async () => (await api.get<BusquedaEtiqueta>('/embalaje/etiquetas/buscar', { params: { codigo } })).data,
+    enabled: ES_CODIGO_ETIQUETA.test(codigo),
+    retry: false,
+  });
+}
+
+export function useTrazabilidadEtiqueta(id: string | null) {
+  return useQuery({
+    queryKey: ['embalaje', 'etiquetas', id, 'trazabilidad'],
+    queryFn: async () => (await api.get<TrazabilidadEtiqueta>(`/embalaje/etiquetas/${id}/trazabilidad`)).data,
+    enabled: !!id,
+    retry: false,
+  });
+}
+
+/** Elimina la etiqueta del inventario con PIN de supervisor; queda marcada y su hoja de vida se conserva. */
+export function useEliminarEtiqueta(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (pin: string) => (await api.delete<{ ok: true }>(`/embalaje/etiquetas/${id}`, { data: { pin } })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
+  });
+}
+
+export interface FilaPorVencer {
+  id: string;
+  tipo: 'desposte' | 'acondicionamiento';
+  codigo: string | null;
+  lote: string;
+  cliente: string;
+  productoCodigo: string;
+  productoNombre: string;
+  tienda: string;
+  bodega: string | null;
+  canastilla: number | null;
+  pieza: number;
+  empaque: string;
+  netoKg: number;
+  fechaEmpaque: string;
+  fechaVencimiento: string;
+  /** Días hasta el vencimiento; negativo = vencida. */
+  dias: number;
+  estado: 'vencida' | 'por_vencer';
+}
+
+export interface EtiquetasPorVencer {
+  hoy: string;
+  dias: number;
+  cliente: string | null;
+  clientes: string[];
+  filas: FilaPorVencer[];
+  totales: { etiquetas: number; vencidas: number; porVencer: number; kg: number; kgVencidos: number };
+}
+
+export function useEtiquetasPorVencer(dias: string, cliente: string) {
+  return useQuery({
+    queryKey: ['embalaje', 'etiquetas', 'por-vencer', dias, cliente],
+    queryFn: async () => (await api.get<EtiquetasPorVencer>('/embalaje/etiquetas/por-vencer', { params: { dias: dias || undefined, cliente: cliente || undefined } })).data,
+    placeholderData: keepPreviousData,
+  });
+}

@@ -1,0 +1,71 @@
+import { IsIn, IsInt, IsOptional, IsUUID, Min } from 'class-validator';
+
+/** Asignar (o reemplazar) la cantidad de canales de una tienda en la preparación de la OP. */
+export class AsignarTiendaDto {
+  @IsUUID('4')
+  tiendaId!: string;
+
+  @IsInt()
+  @Min(1, { message: 'La cantidad debe ser mayor a cero.' })
+  cantidad!: number;
+}
+
+/** 04.2 Registrar: abre una OP (desposte, desde una OD de Canal Fría) o una OC (acondicionamiento: crea la OT del cliente y la OC ligada).
+ * La fecha de proceso siempre es la de hoy (calendario) y no se cambia después. */
+export class CrearOrdenProduccionDto {
+  @IsIn(['desposte', 'acondicionamiento'], { message: 'El proceso debe ser desposte o acondicionamiento.' })
+  servicio!: 'desposte' | 'acondicionamiento';
+
+  /** Desposte: OD de la que salen las canales. */
+  @IsOptional()
+  @IsUUID('4', { message: 'Selecciona la orden de despacho de Canal Fría.' })
+  trasladoId?: string;
+
+  /** Acondicionamiento: cliente de la OT que se abre junto con la OC. */
+  @IsOptional()
+  @IsUUID('4', { message: 'Selecciona el cliente.' })
+  clienteId?: string;
+
+  @IsOptional()
+  @IsIn(['activo', 'inactivo'])
+  status?: 'activo' | 'inactivo';
+
+  /** Solo acondicionamiento. */
+  @IsOptional()
+  @IsIn(['inyectado', 'porcionado'])
+  proceso?: 'inyectado' | 'porcionado';
+}
+
+/**
+ * 04.5 Editar información. Servicio y cliente solo cambian sin movimientos; el estado siempre;
+ * la fecha de proceso nunca (es la del día en que se creó).
+ * En acondicionamiento también se abre/cierra la OT (cerrada = la OC sale en Operativo).
+ */
+export class EditarOrdenProduccionDto {
+  @IsOptional()
+  @IsIn(['desposte', 'acondicionamiento'])
+  servicio?: 'desposte' | 'acondicionamiento';
+
+  /** Desposte: OD (cambia el cliente con ella). */
+  @IsOptional()
+  @IsUUID('4', { message: 'Selecciona la orden de despacho de Canal Fría.' })
+  trasladoId?: string;
+
+  /** Acondicionamiento: cliente de la OT y la OC. */
+  @IsOptional()
+  @IsUUID('4', { message: 'Selecciona el cliente.' })
+  clienteId?: string;
+
+  @IsOptional()
+  @IsIn(['activo', 'inactivo'])
+  status?: 'activo' | 'inactivo';
+
+  @IsOptional()
+  @IsIn(['inyectado', 'porcionado'])
+  proceso?: 'inyectado' | 'porcionado';
+
+  /** Acondicionamiento: estado de la OT (abierta = activo, cerrada = facturado). */
+  @IsOptional()
+  @IsIn(['activo', 'facturado'])
+  otStatus?: 'activo' | 'facturado';
+}

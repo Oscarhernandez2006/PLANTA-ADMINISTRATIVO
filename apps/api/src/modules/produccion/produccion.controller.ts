@@ -1,0 +1,71 @@
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { CurrentUser } from '../../common/auth/current-user.decorator';
+import type { AuthContext } from '../../common/auth/auth-context';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { AsignarTiendaDto, CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
+import { PreparacionService } from './preparacion.service';
+import { MODULO_EDITAR_OP, OrdenesProduccionService } from './ordenes-produccion.service';
+
+@UseGuards(JwtAuthGuard)
+@Controller('ordenes-produccion')
+export class ProduccionController {
+  constructor(
+    private readonly preparacion: PreparacionService,
+    private readonly ordenes: OrdenesProduccionService,
+  ) {}
+
+  /** 04.1 Listar: OP (desposte) y OC (acondicionamiento) juntas, por fecha de proceso. */
+  @Get()
+  listar(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('servicio') servicio?: string, @Query('cliente') cliente?: string) {
+    return this.ordenes.listar(user, desde, hasta, servicio, cliente);
+  }
+
+  /** 04.2 Registrar: OD/OT con las que se puede abrir una orden y los próximos números. */
+  @Get('candidatos')
+  candidatos(@CurrentUser() user: AuthContext) {
+    return this.ordenes.candidatos(user);
+  }
+
+  @Post()
+  crear(@CurrentUser() user: AuthContext, @Body() dto: CrearOrdenProduccionDto) {
+    return this.ordenes.crear(user, dto);
+  }
+
+  /** 04.5 Editar información: la misma lista (con permiso de editar), la orden con sus opciones y el guardado. */
+  @Get('editar')
+  listarParaEditar(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('servicio') servicio?: string, @Query('cliente') cliente?: string) {
+    return this.ordenes.listar(user, desde, hasta, servicio, cliente, MODULO_EDITAR_OP);
+  }
+
+  @Get('editar/:servicio/:id')
+  paraEditar(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ordenes.paraEditar(user, servicio, id);
+  }
+
+  @Patch('editar/:servicio/:id')
+  editar(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditarOrdenProduccionDto) {
+    return this.ordenes.editar(user, servicio, id, dto);
+  }
+
+  /** Ficha de una orden: servicio = desposte | acondicionamiento. */
+  @Get('ficha/:servicio/:id')
+  ficha(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('id', ParseUUIDPipe) id: string) {
+    return this.ordenes.detalle(user, servicio, id);
+  }
+
+  /** Preparación de la OP: canales por repartir y lo asignado a cada tienda. */
+  @Get(':id/preparacion')
+  verPreparacion(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.preparacion.preparacion(user, id);
+  }
+
+  @Post(':id/preparacion')
+  asignar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AsignarTiendaDto) {
+    return this.preparacion.asignarTienda(user, id, dto);
+  }
+
+  @Delete(':id/preparacion/:filaId')
+  quitar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('filaId', ParseUUIDPipe) filaId: string) {
+    return this.preparacion.quitarTienda(user, id, filaId);
+  }
+}

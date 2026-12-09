@@ -1,0 +1,33 @@
+# Imagen del frontend (React/Vite) de SIGPRO Web servido con nginx, para Dokploy o docker compose.
+# Contexto de build: raíz del monorepo  ->  docker build -f Dockerfile.web .
+#
+# VITE_API_URL se fija al compilar (build arg). Vacío (recomendado) = mismo origen: la web llama a
+# /api y nginx lo reenvía a la API (API_UPSTREAM, variable de entorno en tiempo de ejecución).
+FROM node:20-bookworm-slim AS build
+
+RUN npm install -g pnpm@11.25.0
+WORKDIR /app
+
+COPY pnpm-workspace.yaml pnpm-lock.yaml package.json .npmrc tsconfig.base.json ./
+COPY apps/web/package.json apps/web/
+COPY packages/shared/package.json packages/shared/
+
+RUN pnpm install --frozen-lockfile --filter "@sigpro-web/web..."
+
+COPY packages/shared packages/shared
+COPY apps/web apps/web
+
+ARG VITE_API_URL=
+ENV VITE_API_URL=$VITE_API_URL
+RUN pnpm --filter @sigpro-web/shared build \
+  && pnpm --filter @sigpro-web/web build
+
+FROM nginx:1.27-alpine
+# La imagen oficial procesa /etc/nginx/templates/*.template con envsubst al arrancar.
+COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+# A dónde reenvía nginx /api. En Dokploy: http://<nombre-del-servicio-api>:3002
+ENV API_UPSTREAM=http://sigpro-web-api:3002
+EXPOSE 80
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1

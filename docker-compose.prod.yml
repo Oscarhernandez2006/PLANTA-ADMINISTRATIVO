@@ -1,0 +1,49 @@
+# Despliegue de SIGPRO Web (administrativo) con docker compose: API + web (nginx).
+# La base de datos NO va aquí: es la de producción compartida con PLANTA y el Operativo
+# (DATABASE_URL en .env). Para Dokploy no hace falta este archivo: se crean dos
+# aplicaciones desde el mismo repo (ver deploy/README.md).
+#
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+#
+services:
+  sigpro-web-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: sigpro-web-api:latest
+    container_name: sigpro-web-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      API_PORT: 3002
+      DATABASE_URL: ${DATABASE_URL:?Falta DATABASE_URL en .env}
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
+    expose:
+      - "3002"
+    networks:
+      - sigpro-web
+
+  sigpro-web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+      args:
+        # Vacío = mismo origen (/api lo reenvía nginx a la API).
+        VITE_API_URL: ${VITE_API_URL:-}
+    image: sigpro-web:latest
+    container_name: sigpro-web
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://sigpro-web-api:3002
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      - sigpro-web-api
+    networks:
+      - sigpro-web
+
+networks:
+  sigpro-web:
+    name: sigpro-web

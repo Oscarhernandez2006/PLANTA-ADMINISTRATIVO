@@ -1,0 +1,2269 @@
+// ============================================================================
+// Frigorífico — Esquema de datos (MVP: Ingreso -> Desposte -> Despacho, bovino)
+// PostgreSQL + Prisma
+//
+// Notas de robustez (se aplican vía migraciones SQL personalizadas, no en
+// este schema declarativo):
+//   - Triggers de auditoría AFTER INSERT/UPDATE/DELETE en entidades críticas
+//   - Particionado RANGE (mensual) de trace_event y tablas de históricos
+//   - Constraints CHECK adicionales (ej: quarter_type solo si unit_form=cuarto)
+//   - Validación output+shrink ≈ input al cerrar orden de desposte
+// ============================================================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================ ENUMS ========================================
+
+enum Species {
+  bovino
+}
+
+enum UnitForm {
+  canal_completa
+  media_canal
+  cuarto
+}
+
+enum QuarterType {
+  delantero
+  trasero
+}
+
+enum GoodsReceiptStatus {
+  borrador
+  confirmado
+  en_desposte
+  cerrado
+  anulado
+}
+
+enum GoodsReceiptItemStatus {
+  disponible
+  en_desposte
+  despiezado
+  anulado
+}
+
+enum TraceUnitType {
+  receipt_item
+  cut
+  package
+  shipment
+}
+
+enum TraceUnitStatus {
+  activa
+  bloqueada
+  consumida
+  despachada
+}
+
+enum TraceEventType {
+  ingreso
+  desposte
+  empaque
+  despacho
+}
+
+enum UserRole {
+  desarrollador
+  admin
+  supervisor
+  operario
+}
+
+enum DispatchOrderStatus {
+  activo
+  inactivo
+  facturado
+}
+
+enum DispatchOrderType {
+  mp_a_proceso
+}
+
+enum PickingStatus {
+  en_curso
+  terminado
+}
+
+enum CanalDispatchType {
+  caliente
+  frio
+  posta
+}
+
+// Proceso de la orden de acondicionamiento.
+// inyectado: mismos productos del traslado con más peso (no se eligen productos).
+// porcionado: se elige el producto resultante del catálogo del cliente.
+enum ConditioningProceso {
+  inyectado
+  porcionado
+}
+
+// ===================== CANAL FRÍA / ÓRDENES DE DESPACHO ====================
+
+// Cliente (a futuro se sincroniza desde el ERP; global, no por planta).
+// Un mismo NIT puede tener varias sedes (sucursales): una fila por sede.
+model Client {
+  id        String   @id @default(uuid()) @db.Uuid
+  nit       String
+  name      String
+  sede      String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([nit, sede])
+  @@map("client")
+}
+
+model Procedencia {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      Int      @unique @default(autoincrement())
+  // NIT de la procedencia (se digita en Peso en Camión en lugar del código).
+  nit       String?
+  rspp      String?
+  concepto  String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("procedencia")
+}
+
+model Proveedor {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      Int      @unique @default(autoincrement())
+  // NIT del proveedor (se digita en Peso en Camión en lugar del código).
+  nit       String?
+  concepto  String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("proveedor")
+}
+
+model Cliente {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      Int      @unique @default(autoincrement())
+  concepto  String   @unique
+  nit       String?
+  direccion String?
+  telefono  String?
+  ciudad    String?
+  contacto  String?
+  correo    String?
+  celular   String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  productos                ClienteProducto[]
+  tiendas                  ClienteTienda[]
+  bodegas                  Bodega[]
+  ordenesDespacho          DispatchOrder[]
+  ordenesProduccion        ProductionOrder[]
+  ordenesTraslado          TransferOrder[]
+  ordenesAcondicionamiento ConditioningOrder[]
+  ordenesDespachoCanales   CanalDispatchOrder[]
+  trasladosBodega          BodegaTransfer[]
+  preciosListas            PrecioLista[]
+  tarifasProceso           TarifaProceso[]
+  reglasCorte              ReglaCorte[]
+  recibosCanales           CanalReceiptOrder[]
+  recibosPosta             PostaReceiptOrder[]
+  plus                     ClientePlu[]
+  puntosEnvio              PuntoEnvio[]
+
+  @@map("cliente")
+}
+
+// Punto de envío: cliente del cliente. El despacho se procesa para el cliente pero se
+// envía a uno de sus puntos; la guía de transporte sale con los datos del punto.
+model PuntoEnvio {
+  id           String   @id @default(uuid()) @db.Uuid
+  clienteId    String   @map("cliente_id") @db.Uuid
+  razonSocial  String   @map("razon_social")
+  nit          String?
+  telefono     String?
+  direccion    String?
+  municipio    String?
+  departamento String?
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente   Cliente              @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  despachos CanalDispatchOrder[]
+
+  @@unique([clienteId, razonSocial])
+  @@map("punto_envio")
+}
+
+// Guía de transporte (GM1, GM2…): vehículo y conductor que llevan una o varias
+// órdenes de despacho de canales (caliente, frío o posta).
+model GuiaTransporte {
+  id           String    @id @default(uuid()) @db.Uuid
+  plantId      String    @map("plant_id") @db.Uuid
+  // Consecutivo del año: vuelve a 1 cada año.
+  numero       Int
+  anio         Int       @default(dbgenerated("(EXTRACT(year FROM (now() AT TIME ZONE 'America/Bogota'::text)))::integer"))
+  // Número de la guía de movilización: código INVIMA-consecutivo-año (2 dígitos), p. ej. 466BD-2-26.
+  codigo       String?
+  fecha        DateTime  @db.Date
+  tipoVehiculo String    @map("tipo_vehiculo")
+  placa        String
+  conductor    String
+  cedula       String?
+  observacion  String?
+  createdById  String    @map("created_by") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  plant      Plant                @relation(fields: [plantId], references: [id])
+  createdBy  AppUser              @relation("guiaTransporteCreatedBy", fields: [createdById], references: [id])
+  despachos  CanalDispatchOrder[]
+  // Remisiones por tienda (pre-órdenes) de despachos posta que van en esta guía.
+  remisiones Picking[]
+
+  @@unique([plantId, anio, numero])
+  @@unique([plantId, codigo])
+  @@index([plantId, fecha])
+  @@map("guia_transporte")
+}
+
+// Tiendas (puntos de entrega) de un cliente; el código completo es NIT-codigo.
+model ClienteTienda {
+  id        String   @id @default(uuid()) @db.Uuid
+  clienteId String   @map("cliente_id") @db.Uuid
+  codigo    String
+  nombre    String
+  direccion String?
+  ciudad    String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente                    Cliente                     @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  etiquetas                  RotuladoEtiqueta[]
+  canastillas                RotuladoCanastilla[]
+  ordenesProduccion          ProductionOrderTienda[]
+  etiquetasAcondicionamiento AcondicionamientoEtiqueta[]
+  canastillasAcond           AcondicionamientoCanastilla[]
+  despachos                 CanalDispatchOrder[]
+
+  @@unique([clienteId, codigo])
+  @@unique([clienteId, nombre])
+  @@map("cliente_tienda")
+}
+
+// Bodega interna del software (no es una cava física): donde queda registrado el
+// producto de un cliente. Por defecto cada cliente tiene una con su nombre.
+model Bodega {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      Int      @unique @default(autoincrement())
+  clienteId String   @map("cliente_id") @db.Uuid
+  nombre    String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente                    Cliente                     @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  etiquetas                  RotuladoEtiqueta[]
+  etiquetasAcondicionamiento AcondicionamientoEtiqueta[]
+  transfersSalida            BodegaTransfer[]            @relation("bodegaTransferOrigen")
+  transfersEntrada           BodegaTransfer[]            @relation("bodegaTransferDestino")
+  recibosCanales             CanalReceiptOrder[]
+  canalesRecibidas           CanalReceiptItem[]
+  recibosPosta               PostaReceiptOrder[]
+  ordenesInventario          InventoryOrder[]
+
+  @@unique([clienteId, nombre])
+  @@map("bodega")
+}
+
+// Remisión de Traslado Bodega a Bodega (TBB): mueve posta por canastilla o canales por pieza
+// de una bodega a otra del mismo cliente. Queda guardada para consultar la trazabilidad
+// (quién movió qué, de dónde y a dónde) con el detalle de lo movido.
+model BodegaTransfer {
+  id              String   @id @default(uuid()) @db.Uuid
+  plantId         String   @map("plant_id") @db.Uuid
+  tbbNumber       Int      @map("tbb_number")
+  tipo            String   @default("posta")
+  clienteId       String   @map("cliente_id") @db.Uuid
+  origenBodegaId  String   @map("origen_bodega_id") @db.Uuid
+  destinoBodegaId String   @map("destino_bodega_id") @db.Uuid
+  observaciones   String?
+  createdById     String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  plant         Plant                @relation(fields: [plantId], references: [id])
+  cliente       Cliente              @relation(fields: [clienteId], references: [id])
+  origenBodega  Bodega               @relation("bodegaTransferOrigen", fields: [origenBodegaId], references: [id])
+  destinoBodega Bodega               @relation("bodegaTransferDestino", fields: [destinoBodegaId], references: [id])
+  createdBy     AppUser              @relation("bodegaTransferCreatedBy", fields: [createdById], references: [id])
+  items         BodegaTransferItem[]
+
+  @@unique([plantId, tbbNumber])
+  @@index([plantId, clienteId])
+  @@index([plantId, tipo])
+  @@map("bodega_transfer")
+}
+
+// Ítem movido en una remisión TBB: referencia la etiqueta o pieza de canal
+// y guarda una copia de sus datos para que la remisión sea estable aunque el producto
+// se mueva, transforme o borre después.
+model BodegaTransferItem {
+  id                 String   @id @default(uuid()) @db.Uuid
+  bodegaTransferId   String   @map("bodega_transfer_id") @db.Uuid
+  etiquetaId         String?  @map("etiqueta_id") @db.Uuid
+  acondEtiquetaId    String?  @map("acond_etiqueta_id") @db.Uuid
+  canalPiezaId       String?  @map("canal_pieza_id") @db.Uuid
+  canalReceiptItemId String?  @map("canal_receipt_item_id") @db.Uuid
+  codigo             String?
+  productCodigo      String   @map("product_codigo")
+  productNombre      String   @map("product_nombre")
+  tiendaCodigo       String?  @map("tienda_codigo")
+  tienda             String?
+  pieza              Int
+  netoKg             Decimal  @map("neto_kg") @db.Decimal(12, 2)
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  bodegaTransfer   BodegaTransfer             @relation(fields: [bodegaTransferId], references: [id], onDelete: Cascade)
+  etiqueta         RotuladoEtiqueta?          @relation(fields: [etiquetaId], references: [id])
+  acondEtiqueta    AcondicionamientoEtiqueta? @relation(fields: [acondEtiquetaId], references: [id])
+  canalPieza       CanalPieza?                @relation(fields: [canalPiezaId], references: [id])
+  canalReceiptItem CanalReceiptItem?          @relation(fields: [canalReceiptItemId], references: [id])
+
+  @@index([bodegaTransferId])
+  @@index([etiquetaId])
+  @@index([acondEtiquetaId])
+  @@index([canalPiezaId])
+  @@index([canalReceiptItemId])
+  @@map("bodega_transfer_item")
+}
+
+// Conservación: productos que se le despostan a cada cliente.
+model ClienteProducto {
+  clienteId       String   @map("cliente_id") @db.Uuid
+  productId       String   @map("product_id") @db.Uuid
+  tipo            String   @default("TERMINADO")
+  refPluSku       String?  @map("ref_plu_sku")
+  refrigeradoDias Int      @default(0) @map("refrigerado_dias")
+  refrigeradoTemp String   @default("0°C A 4°C") @map("refrigerado_temp")
+  congeladoDias   Int      @default(0) @map("congelado_dias")
+  congeladoTemp   String   @default("-18°C A -25°C") @map("congelado_temp")
+  // Piezas Desposte: cuántas piezas de este producto salen por canal y cuántas van por caja/canastilla.
+  piezasPorCanal  Int      @default(1) @map("piezas_por_canal")
+  undsPorCaja     Int      @default(1) @map("unds_por_caja")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([clienteId, productId])
+  @@index([productId])
+  @@map("cliente_producto")
+}
+
+model Conductor {
+  id        String   @id @default(uuid()) @db.Uuid
+  code      Int      @unique @default(autoincrement())
+  concepto  String   @unique
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("conductor")
+}
+
+enum PesoCamionStatus {
+  abierta
+  cerrada
+}
+
+model PesoCamion {
+  id              String           @id @default(uuid()) @db.Uuid
+  plantId         String           @map("plant_id") @db.Uuid
+  reference       Int
+  // Referencia del ganado/finca (lote) que digita el usuario para guiar el proceso.
+  // El consecutivo BC (reference) sigue existiendo por debajo, sin mostrarse.
+  referenciaLote  String?          @map("referencia_lote")
+  date            DateTime         @db.Date
+  guia            String?
+  procedencia     String?
+  proveedor       String?
+  cliente         String?
+  placa           String?
+  conductor       String?
+  observaciones   String?
+  cantidad        Int?
+  entrada         Decimal?         @db.Decimal(12, 2)
+  salida          Decimal?         @db.Decimal(12, 2)
+  netoKg          Decimal?         @map("neto_kg") @db.Decimal(12, 2)
+  pesoPromedioKg  Decimal?         @map("peso_promedio_kg") @db.Decimal(12, 2)
+  status          PesoCamionStatus @default(abierta)
+  // Estado de la guía en Peso en Pie: se abre con el camión y se cierra aparte.
+  pieStatus       PesoCamionStatus @default(abierta) @map("pie_status")
+  // Repesaje de la guía ya cerrada en Peso en Pie: número de la última ronda
+  // iniciada y si hay una ronda en curso (los animales se repesan en orden).
+  repesajeRonda   Int              @default(0) @map("repesaje_ronda")
+  repesajeAbierto Boolean          @default(false) @map("repesaje_abierto")
+  createdById     String           @map("created_by") @db.Uuid
+  createdAt       DateTime         @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt       DateTime?        @map("deleted_at") @db.Timestamptz(6)
+
+  @@unique([plantId, date, reference])
+  @@index([plantId, status])
+  @@index([plantId, pieStatus])
+  @@map("peso_camion")
+}
+
+// Orden de Despacho (O.D.): consecutivo propio por planta (OD0000001).
+model DispatchOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  odNumber         Int                 @map("od_number")
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  status           DispatchOrderStatus @default(activo)
+  type             DispatchOrderType   @default(mp_a_proceso)
+  createdById      String              @map("created_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  plant            Plant               @relation(fields: [plantId], references: [id])
+  cliente          Cliente             @relation(fields: [clienteId], references: [id])
+  createdBy        AppUser             @relation("dispatchCreatedBy", fields: [createdById], references: [id])
+  items            DispatchOrderItem[]
+  canalesRecibidas CanalReceiptItem[]
+  productionOrders ProductionOrder[]
+
+  @@unique([plantId, odNumber])
+  @@index([plantId, status])
+  @@map("dispatch_order")
+}
+
+// Orden de Despacho de Canales (D.C.): consecutivo propio por planta (DC0000001);
+// una sola numeración para el despacho en caliente y el despacho en frío.
+model CanalDispatchOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  dcNumber         Int                 @map("dc_number")
+  tipo             CanalDispatchType
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  status           DispatchOrderStatus @default(activo)
+  tiendaId         String?             @map("tienda_id") @db.Uuid
+  // Al cerrar: a dónde se envía (null = al cliente) y en qué guía de transporte va.
+  puntoEnvioId     String?             @map("punto_envio_id") @db.Uuid
+  guiaTransporteId String?             @map("guia_transporte_id") @db.Uuid
+  cerradaAt        DateTime?           @map("cerrada_at") @db.Timestamptz(6)
+  createdById      String              @map("created_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  plant            Plant                    @relation(fields: [plantId], references: [id])
+  cliente          Cliente                  @relation(fields: [clienteId], references: [id])
+  tienda           ClienteTienda?            @relation(fields: [tiendaId], references: [id], onDelete: Restrict)
+  puntoEnvio       PuntoEnvio?              @relation(fields: [puntoEnvioId], references: [id])
+  guiaTransporte   GuiaTransporte?          @relation(fields: [guiaTransporteId], references: [id])
+  createdBy        AppUser                  @relation("canalDispatchCreatedBy", fields: [createdById], references: [id])
+  items            CanalDispatchOrderItem[]
+  productos        DispatchProductItem[]
+  canalesRecibidas CanalReceiptItem[]
+  pickings         Picking[]
+  arrumes          Arrume[]
+
+  @@unique([plantId, dcNumber])
+  @@index([plantId, tipo, status])
+  @@index([guiaTransporteId])
+  @@index([tiendaId])
+  @@map("canal_dispatch_order")
+}
+
+// Canal despachada (caliente o frío) en una orden DC: sale de su cava y del inventario.
+// No puede estar en una orden de despacho a proceso (esas canales se despostan).
+model CanalDispatchOrderItem {
+  id                   String   @id @default(uuid()) @db.Uuid
+  canalDispatchOrderId String   @map("canal_dispatch_order_id") @db.Uuid
+  canalPiezaId         String   @unique @map("canal_pieza_id") @db.Uuid
+  cavaOrigen           String   @map("cava_origen")
+  pesoCalienteKg       Decimal  @map("peso_caliente_kg") @db.Decimal(12, 2)
+  despachoKg           Decimal? @map("despacho_kg") @db.Decimal(12, 2)
+  createdById          String   @map("created_by") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  canalDispatchOrder CanalDispatchOrder @relation(fields: [canalDispatchOrderId], references: [id])
+  canalPieza         CanalPieza         @relation(fields: [canalPiezaId], references: [id])
+  createdBy          AppUser            @relation("canalDispatchItemCreatedBy", fields: [createdById], references: [id])
+
+  @@index([canalDispatchOrderId])
+  @@map("canal_dispatch_order_item")
+}
+
+// Producto rotulado (pieza, canastilla o etiqueta de acondicionamiento) despachado en una
+// orden DC de posta. Se repesa al despachar; sale del inventario al cerrar la orden.
+model DispatchProductItem {
+  id                   String   @id @default(uuid()) @db.Uuid
+  canalDispatchOrderId String   @map("canal_dispatch_order_id") @db.Uuid
+  etiquetaId           String?  @unique @map("etiqueta_id") @db.Uuid
+  canastillaId         String?  @unique @map("canastilla_id") @db.Uuid
+  acondEtiquetaId      String?  @unique @map("acond_etiqueta_id") @db.Uuid
+  acondCanastillaId    String?  @unique @map("acond_canastilla_id") @db.Uuid
+  postaItemId          String?  @unique @map("posta_item_id") @db.Uuid
+  codigo               String
+  productId            String   @map("product_id") @db.Uuid
+  unds                 Int
+  pesoKg               Decimal  @map("peso_kg") @db.Decimal(12, 2)
+  taraKg               Decimal  @map("tara_kg") @db.Decimal(12, 2)
+  netoKg               Decimal  @map("neto_kg") @db.Decimal(12, 2)
+  netoEtiquetaKg       Decimal  @map("neto_etiqueta_kg") @db.Decimal(12, 2)
+  // Lote de la etiqueta y lote escrito en Despacho Posta al registrarla (si difieren, va en rojo).
+  lote                 String?
+  loteEsperado         String?  @map("lote_esperado")
+  // Arrume con que se pesó (neto y tara repartidos al terminarlo).
+  arrumeId             String?  @map("arrume_id") @db.Uuid
+  // Pre-orden (tienda) a la que va: define en qué remisión sale.
+  pickingId            String?  @map("picking_id") @db.Uuid
+  createdById          String   @map("created_by") @db.Uuid
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  canalDispatchOrder CanalDispatchOrder         @relation(fields: [canalDispatchOrderId], references: [id])
+  arrume             Arrume?                    @relation(fields: [arrumeId], references: [id], onDelete: SetNull)
+  picking            Picking?                   @relation(fields: [pickingId], references: [id], onDelete: SetNull)
+  etiqueta           RotuladoEtiqueta?          @relation(fields: [etiquetaId], references: [id])
+  canastilla         RotuladoCanastilla?        @relation(fields: [canastillaId], references: [id])
+  acondEtiqueta      AcondicionamientoEtiqueta? @relation(fields: [acondEtiquetaId], references: [id])
+  acondCanastilla    AcondicionamientoCanastilla? @relation(fields: [acondCanastillaId], references: [id])
+  postaItem          PostaReceiptItem?          @relation(fields: [postaItemId], references: [id])
+  product            Product                    @relation(fields: [productId], references: [id])
+  createdBy          AppUser                    @relation("dispatchProductItemCreatedBy", fields: [createdById], references: [id])
+
+  @@index([canalDispatchOrderId])
+  @@index([pickingId])
+  @@map("dispatch_product_item")
+}
+
+// Orden de Traslado (O.T.): consecutivo propio por planta (OT0000001).
+model TransferOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  otNumber         Int                 @map("ot_number")
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  status           DispatchOrderStatus @default(activo)
+  createdById      String              @map("created_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  closedAt         DateTime?           @map("closed_at") @db.Timestamptz(6)
+  closedById       String?             @map("closed_by") @db.Uuid
+  deletedById      String?             @map("deleted_by") @db.Uuid
+  motivoAnulacion  String?             @map("motivo_anulacion")
+
+  plant              Plant               @relation(fields: [plantId], references: [id])
+  cliente            Cliente             @relation(fields: [clienteId], references: [id])
+  createdBy          AppUser             @relation("transferCreatedBy", fields: [createdById], references: [id])
+  items              TransferOrderItem[]
+  conditioningOrders ConditioningOrder[]
+  serviciosManuales  ServicioManual[]
+  pickings           Picking[]
+  arrumes            Arrume[]
+
+  @@unique([plantId, otNumber])
+  @@index([plantId, status])
+  @@map("transfer_order")
+}
+
+// Orden de Inventario (O.I.): consecutivo propio por planta (OI1). Verifica (punteo)
+// que las canastillas de una orden de producción que siguen en inventario estén
+// físicamente; al crearla se toma la foto de las canastillas esperadas.
+model InventoryOrder {
+  id                String              @id @default(uuid()) @db.Uuid
+  plantId           String              @map("plant_id") @db.Uuid
+  oiNumber          Int                 @map("oi_number")
+  // OI por OP (original) u OI por bodega (punteo de toda la existencia de la bodega).
+  productionOrderId String?             @map("production_order_id") @db.Uuid
+  bodegaId          String?             @map("bodega_id") @db.Uuid
+  processDate       DateTime?           @map("process_date") @db.Date
+  status            DispatchOrderStatus @default(activo)
+  createdById       String              @map("created_by") @db.Uuid
+  createdAt         DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  closedAt          DateTime?           @map("closed_at") @db.Timestamptz(6)
+  closedById        String?             @map("closed_by") @db.Uuid
+  deletedAt         DateTime?           @map("deleted_at") @db.Timestamptz(6)
+  deletedById       String?             @map("deleted_by") @db.Uuid
+  motivoAnulacion   String?             @map("motivo_anulacion")
+
+  plant           Plant                @relation(fields: [plantId], references: [id])
+  productionOrder ProductionOrder?     @relation(fields: [productionOrderId], references: [id])
+  bodega          Bodega?              @relation(fields: [bodegaId], references: [id])
+  createdBy       AppUser              @relation("inventoryCreatedBy", fields: [createdById], references: [id])
+  items           InventoryOrderItem[]
+
+  @@unique([plantId, oiNumber])
+  @@index([plantId, status])
+  @@index([productionOrderId])
+  @@index([bodegaId])
+  @@map("inventory_order")
+}
+
+// Canastilla esperada en una O.I.; punteadaAt queda en null si no se encontró (faltante).
+model InventoryOrderItem {
+  id               String    @id @default(uuid()) @db.Uuid
+  inventoryOrderId String    @map("inventory_order_id") @db.Uuid
+  // Canastilla madre que se puntea: de desposte (rotulado) o de acondicionamiento.
+  canastillaId      String?   @map("canastilla_id") @db.Uuid
+  acondCanastillaId String?   @map("acond_canastilla_id") @db.Uuid
+  punteadaAt       DateTime? @map("punteada_at") @db.Timestamptz(6)
+  punteadaById     String?   @map("punteada_by") @db.Uuid
+
+  inventoryOrder  InventoryOrder               @relation(fields: [inventoryOrderId], references: [id], onDelete: Cascade)
+  canastilla      RotuladoCanastilla?          @relation(fields: [canastillaId], references: [id])
+  acondCanastilla AcondicionamientoCanastilla? @relation(fields: [acondCanastillaId], references: [id])
+
+  @@unique([inventoryOrderId, canastillaId])
+  @@unique([inventoryOrderId, acondCanastillaId])
+  @@index([canastillaId])
+  @@index([acondCanastillaId])
+  @@map("inventory_order_item")
+}
+
+// Orden de Acondicionamiento (O.C.): consecutivo propio por planta (OC0000001),
+// ligada a una orden de traslado cerrada del mismo cliente.
+model ConditioningOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  ocNumber         Int                 @map("oc_number")
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  transferOrderId  String              @map("transfer_order_id") @db.Uuid
+  proceso          ConditioningProceso @default(porcionado)
+  status           DispatchOrderStatus @default(activo)
+  createdById      String              @map("created_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  plant         Plant                       @relation(fields: [plantId], references: [id])
+  cliente       Cliente                     @relation(fields: [clienteId], references: [id])
+  transferOrder TransferOrder               @relation(fields: [transferOrderId], references: [id])
+  createdBy     AppUser                     @relation("conditioningCreatedBy", fields: [createdById], references: [id])
+  etiquetas     AcondicionamientoEtiqueta[]
+  canastillas   AcondicionamientoCanastilla[]
+
+  @@unique([plantId, ocNumber])
+  @@index([plantId, status])
+  @@index([transferOrderId])
+  @@map("conditioning_order")
+}
+
+// Etiqueta de Rotulado Acondicionamiento: producto nuevo que resulta de transformar lo
+// trasladado en la O.T. de la O.C. (trazabilidad: etiqueta → OC → OT → etiquetas de origen → OP).
+model AcondicionamientoEtiqueta {
+  id                  String    @id @default(uuid()) @db.Uuid
+  plantId             String    @map("plant_id") @db.Uuid
+  conditioningOrderId String    @map("conditioning_order_id") @db.Uuid
+  productId           String    @map("product_id") @db.Uuid
+  tiendaId            String    @map("tienda_id") @db.Uuid
+  bodegaId            String?   @map("bodega_id") @db.Uuid
+  pieza               Int
+  // Código de barras único: A + lote (OC, 7 dígitos) + código de producto + pieza (4 dígitos).
+  codigo              String    @unique
+  taraKg              Decimal   @map("tara_kg") @db.Decimal(12, 2)
+  brutoKg             Decimal   @map("bruto_kg") @db.Decimal(12, 2)
+  netoKg              Decimal   @map("neto_kg") @db.Decimal(12, 2)
+  empaque             String
+  conservacion        String
+  temperatura         String
+  fechaSacrificio     DateTime  @map("fecha_sacrificio") @db.Date
+  fechaEmpaque        DateTime  @map("fecha_empaque") @db.Date
+  fechaVencimiento    DateTime? @map("fecha_vencimiento") @db.Date
+  ref                 String?
+  procesadoPara       String?   @map("procesado_para")
+  impresa             Boolean   @default(true)
+  estacion            String?
+  // Diseño con que se imprimió la etiqueta (1 = anterior, 2 = 6x6 de dic-2026).
+  diseno              Int       @default(1)
+  // Canastilla (al vacío) en que va el paquete; a granel no lleva.
+  canastillaId        String?   @map("canastilla_id") @db.Uuid
+  createdById         String    @map("created_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt           DateTime? @map("deleted_at") @db.Timestamptz(6)
+  deletedById         String?   @map("deleted_by") @db.Uuid
+
+  plant             Plant                @relation(fields: [plantId], references: [id])
+  conditioningOrder ConditioningOrder    @relation(fields: [conditioningOrderId], references: [id])
+  canastilla        AcondicionamientoCanastilla? @relation(fields: [canastillaId], references: [id])
+  product           Product              @relation(fields: [productId], references: [id])
+  tienda            ClienteTienda        @relation(fields: [tiendaId], references: [id])
+  bodega            Bodega?              @relation(fields: [bodegaId], references: [id])
+  createdBy         AppUser              @relation("acondEtiquetaCreatedBy", fields: [createdById], references: [id])
+  deletedBy         AppUser?             @relation("acondEtiquetaDeletedBy", fields: [deletedById], references: [id])
+  despacho          DispatchProductItem?
+  bodegaTransfers   BodegaTransferItem[]
+
+  @@unique([conditioningOrderId, productId, pieza], map: "acond_etiqueta_oc_producto_pieza_key")
+  @@index([conditioningOrderId, productId], map: "acond_etiqueta_oc_producto_idx")
+  @@index([bodegaId])
+  @@index([canastillaId])
+  @@map("acondicionamiento_etiqueta")
+}
+
+// Canastilla de Rotulado Acondicionamiento al vacío: agrupa los paquetes de un producto.
+// Mientras cerradaAt es null sigue abierta (máximo una abierta por orden y producto).
+// Al despacharla salen todos sus paquetes.
+model AcondicionamientoCanastilla {
+  id                  String    @id @default(uuid()) @db.Uuid
+  plantId             String    @map("plant_id") @db.Uuid
+  conditioningOrderId String    @map("conditioning_order_id") @db.Uuid
+  productId           String    @map("product_id") @db.Uuid
+  tiendaId            String    @map("tienda_id") @db.Uuid
+  numero              Int
+  codigo              String    @unique
+  taraKg              Decimal?  @map("tara_kg") @db.Decimal(12, 2)
+  brutoKg             Decimal?  @map("bruto_kg") @db.Decimal(12, 2)
+  netoKg              Decimal?  @map("neto_kg") @db.Decimal(12, 2)
+  unds                Int?
+  cerradaAt           DateTime? @map("cerrada_at") @db.Timestamptz(6)
+  cerradaById         String?   @map("cerrada_by") @db.Uuid
+  diseno              Int       @default(1)
+  // Estación dueña: cada estación llena (y cierra) su propia canastilla. Null = anteriores.
+  estacion            String?
+  createdById         String    @map("created_by") @db.Uuid
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  conditioningOrder ConditioningOrder           @relation(fields: [conditioningOrderId], references: [id])
+  tienda            ClienteTienda               @relation(fields: [tiendaId], references: [id])
+  etiquetas         AcondicionamientoEtiqueta[]
+  despacho          DispatchProductItem?
+  inventarios       InventoryOrderItem[]
+
+  @@unique([conditioningOrderId, productId, numero], map: "acond_canastilla_oc_producto_numero_key")
+  @@index([conditioningOrderId, productId, cerradaAt], map: "acond_canastilla_oc_producto_cerrada_idx")
+  @@map("acondicionamiento_canastilla")
+}
+
+// Producto (etiqueta de pieza o canastilla de Rotulado) trasladado a proceso en una O.T.:
+// sigue en el inventario, pero queda marcado "en proceso". Se repesa al trasladar.
+model TransferOrderItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  transferOrderId String   @map("transfer_order_id") @db.Uuid
+  etiquetaId      String?  @unique @map("etiqueta_id") @db.Uuid
+  canastillaId    String?  @unique @map("canastilla_id") @db.Uuid
+  codigo          String
+  productId       String   @map("product_id") @db.Uuid
+  unds            Int
+  pesoKg          Decimal  @map("peso_kg") @db.Decimal(12, 2)
+  taraKg          Decimal  @map("tara_kg") @db.Decimal(12, 2)
+  netoKg          Decimal  @map("neto_kg") @db.Decimal(12, 2)
+  // Neto que traía la etiqueta, para comparar con el repesaje.
+  netoEtiquetaKg  Decimal  @map("neto_etiqueta_kg") @db.Decimal(12, 2)
+  arrumeId        String?  @map("arrume_id") @db.Uuid
+  createdById     String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  transferOrder TransferOrder       @relation(fields: [transferOrderId], references: [id], onDelete: Cascade)
+  arrume        Arrume?             @relation(fields: [arrumeId], references: [id], onDelete: SetNull)
+  etiqueta      RotuladoEtiqueta?   @relation(fields: [etiquetaId], references: [id])
+  canastilla    RotuladoCanastilla? @relation(fields: [canastillaId], references: [id])
+  product       Product             @relation(fields: [productId], references: [id])
+  createdBy     AppUser             @relation("transferItemCreatedBy", fields: [createdById], references: [id])
+
+  @@index([transferOrderId])
+  @@map("transfer_order_item")
+}
+
+// Arrume del despacho posta / traslado: se sube completo a la báscula, se captura el peso y
+// luego se pistolean sus canastillas. Solo se termina si el neto pesado y el de las etiquetas
+// difieren máximo 1 kg; con un arrume sin terminar la orden no se puede cerrar.
+model Arrume {
+  id                   String    @id @default(uuid()) @db.Uuid
+  plantId              String    @map("plant_id") @db.Uuid
+  canalDispatchOrderId String?   @map("canal_dispatch_order_id") @db.Uuid
+  transferOrderId      String?   @map("transfer_order_id") @db.Uuid
+  pesoBrutoKg          Decimal   @map("peso_bruto_kg") @db.Decimal(12, 2)
+  taraCanastillaKg     Decimal   @map("tara_canastilla_kg") @db.Decimal(8, 2)
+  taraEstibaKg         Decimal   @default(0) @map("tara_estiba_kg") @db.Decimal(8, 2)
+  terminadoAt          DateTime? @map("terminado_at") @db.Timestamptz(6)
+  createdById          String    @map("created_by") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  canalDispatchOrder CanalDispatchOrder?   @relation(fields: [canalDispatchOrderId], references: [id], onDelete: Cascade)
+  transferOrder      TransferOrder?        @relation(fields: [transferOrderId], references: [id], onDelete: Cascade)
+  despachoItems      DispatchProductItem[]
+  trasladoItems      TransferOrderItem[]
+
+  @@index([canalDispatchOrderId])
+  @@index([transferOrderId])
+  @@map("arrume")
+}
+
+// Pre-orden (picking) de una orden de despacho posta o de traslado: lo que el alistador
+// pistolea en la terminal. Una orden puede tener varias pre-órdenes (una por tienda / orden
+// de compra del cliente). No mueve inventario; se registra en la orden al pesar el arrume.
+model Picking {
+  id                   String        @id @default(uuid()) @db.Uuid
+  plantId              String        @map("plant_id") @db.Uuid
+  canalDispatchOrderId String?       @map("canal_dispatch_order_id") @db.Uuid
+  transferOrderId      String?       @map("transfer_order_id") @db.Uuid
+  // Orden de compra del cliente (null: pre-orden sin OC) y tienda a la que va.
+  ocNumero             String?       @map("oc_numero")
+  tiendaCodigo         String?       @map("tienda_codigo")
+  tiendaNombre         String?       @map("tienda_nombre")
+  observaciones        String?
+  // Alistador que tiene la pre-orden (desde la terminal); otro no la puede alistar hasta liberarla.
+  asignadoAId          String?       @map("asignado_a") @db.Uuid
+  asignadoAt           DateTime?     @map("asignado_at") @db.Timestamptz(6)
+  status               PickingStatus @default(en_curso)
+  terminadoAt          DateTime?     @map("terminado_at") @db.Timestamptz(6)
+  terminadoById        String?       @map("terminado_by") @db.Uuid
+  // Despacho posta al cliente con tiendas: al cerrar, cada pre-orden es una remisión
+  // (DC#-GM#-T##) y va en la guía de transporte del camión que la lleva.
+  guiaTransporteId     String?       @map("guia_transporte_id") @db.Uuid
+  remisionNumero       Int?          @map("remision_numero")
+  createdById          String        @map("created_by") @db.Uuid
+  createdAt            DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant              Plant                 @relation(fields: [plantId], references: [id])
+  guiaTransporte     GuiaTransporte?       @relation(fields: [guiaTransporteId], references: [id])
+  despachoItems      DispatchProductItem[]
+  canalDispatchOrder CanalDispatchOrder?   @relation(fields: [canalDispatchOrderId], references: [id], onDelete: Cascade)
+  transferOrder      TransferOrder?        @relation(fields: [transferOrderId], references: [id], onDelete: Cascade)
+  createdBy          AppUser               @relation("pickingCreatedBy", fields: [createdById], references: [id])
+  asignadoA          AppUser?              @relation("pickingAsignadoA", fields: [asignadoAId], references: [id], onDelete: SetNull)
+  items              PickingItem[]
+  lineas             PickingLinea[]
+
+  @@unique([canalDispatchOrderId, ocNumero])
+  @@unique([transferOrderId, ocNumero])
+  @@index([plantId, status])
+  @@index([guiaTransporteId])
+  @@map("picking")
+}
+
+// Etiqueta (pieza, canastilla, acondicionamiento o rótulo de posta) alistada en un picking.
+// Queda "pesada" cuando su código ya está registrado en la orden.
+model PickingItem {
+  id             String   @id @default(uuid()) @db.Uuid
+  pickingId      String   @map("picking_id") @db.Uuid
+  codigo         String
+  tipo           String
+  productId      String   @map("product_id") @db.Uuid
+  unds           Int
+  netoEtiquetaKg Decimal  @map("neto_etiqueta_kg") @db.Decimal(12, 2)
+  createdById    String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  picking   Picking @relation(fields: [pickingId], references: [id], onDelete: Cascade)
+  product   Product @relation(fields: [productId], references: [id])
+  createdBy AppUser @relation("pickingItemCreatedBy", fields: [createdById], references: [id])
+
+  @@unique([pickingId, codigo])
+  @@index([codigo])
+  @@map("picking_item")
+}
+
+// Línea de la orden de compra de una pre-orden: kilos pedidos por producto (el cliente pide
+// en kilos, se alista por canastilla).
+model PickingLinea {
+  id              String  @id @default(uuid()) @db.Uuid
+  pickingId       String  @map("picking_id") @db.Uuid
+  productId       String  @map("product_id") @db.Uuid
+  // PLU/SKU y descripción con que lo pidió el cliente.
+  plu             String?
+  productoCliente String? @map("producto_cliente")
+  kgPedidos       Decimal @map("kg_pedidos") @db.Decimal(12, 2)
+
+  picking Picking @relation(fields: [pickingId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+
+  @@unique([pickingId, productId])
+  @@map("picking_linea")
+}
+
+// Equivalencia PLU del cliente → producto propio, aprendida al importar sus órdenes de compra.
+model ClientePlu {
+  clienteId   String   @map("cliente_id") @db.Uuid
+  plu         String
+  productId   String   @map("product_id") @db.Uuid
+  descripcion String?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente Cliente @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@id([clienteId, plu])
+  @@map("cliente_plu")
+}
+
+// Orden de Producción (O.P.): consecutivo propio por planta (OP0000001),
+// ligada a una orden de despacho activa del mismo cliente.
+model ProductionOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  opNumber         Int                 @map("op_number")
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  dispatchOrderId  String              @map("dispatch_order_id") @db.Uuid
+  status           DispatchOrderStatus @default(activo)
+  createdById      String              @map("created_by") @db.Uuid
+  // Cierre explícito: lo autoriza un supervisor con su PIN.
+  cerradaAt        DateTime?           @map("cerrada_at") @db.Timestamptz(6)
+  cerradaById      String?             @map("cerrada_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  plant                        Plant                         @relation(fields: [plantId], references: [id])
+  cliente                      Cliente                       @relation(fields: [clienteId], references: [id])
+  dispatchOrder                DispatchOrder                 @relation(fields: [dispatchOrderId], references: [id])
+  createdBy                    AppUser                       @relation("productionCreatedBy", fields: [createdById], references: [id])
+  rotuladoConsecutivos         RotuladoConsecutivo[]
+  rotuladoConsecutivosEstacion RotuladoConsecutivoEstacion[]
+  etiquetas                    RotuladoEtiqueta[]
+  canastillas                  RotuladoCanastilla[]
+  tiendas                      ProductionOrderTienda[]
+  serviciosManuales            ServicioManual[]
+  ordenesInventario            InventoryOrder[]
+
+  @@unique([plantId, opNumber])
+  @@index([plantId, status])
+  @@index([dispatchOrderId])
+  @@map("production_order")
+}
+
+/// Contador único por planta para los códigos de barras de 8 dígitos de
+/// etiquetas (desposte y acondicionamiento) y canastillas: nunca se repiten.
+model CodigoBarrasSecuencia {
+  plantId String @id @map("plant_id") @db.Uuid
+  ultimo  Int    @default(0)
+
+  @@map("codigo_barras_secuencia")
+}
+
+// Códigos de barras por estación: el código es el número de la estación (1-9) seguido de
+// 7 dígitos de este contador, así el primer dígito dice de qué estación salió la etiqueta.
+model CodigoBarrasSecuenciaEstacion {
+  plantId  String @map("plant_id") @db.Uuid
+  estacion Int
+  ultimo   Int    @default(0)
+
+  @@id([plantId, estacion])
+  @@map("codigo_barras_secuencia_estacion")
+}
+
+// Registro de estaciones de etiquetado: cada equipo (nombre del PC) tiene un número único
+// por planta (1-9). Es la fuente de verdad del número; se asigna desde Parámetros estación.
+model Estacion {
+  id             String    @id @default(uuid()) @db.Uuid
+  plantId        String    @map("plant_id") @db.Uuid
+  numero         Int
+  equipo         String
+  mac            String?
+  ip             String?
+  /** Quién autorizó/asignó el número (nombre y cédula). */
+  asignadoPor    String?   @map("asignado_por")
+  /** Último reporte del equipo: SO, versión de la app, IPs, pantallas, etc. */
+  info           Json?
+  ultimoReporte  DateTime? @map("ultimo_reporte") @db.Timestamptz(6)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([plantId, numero])
+  @@unique([plantId, equipo])
+  @@map("estacion")
+}
+
+model RotuladoConsecutivo {
+  plantId           String   @map("plant_id") @db.Uuid
+  productionOrderId String   @map("production_order_id") @db.Uuid
+  productId         String   @map("product_id") @db.Uuid
+  ultimo            Int      @default(0)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant           Plant           @relation(fields: [plantId], references: [id])
+  productionOrder ProductionOrder @relation(fields: [productionOrderId], references: [id])
+  product         Product         @relation(fields: [productId], references: [id])
+
+  @@id([plantId, productionOrderId, productId])
+  @@map("rotulado_consecutivo")
+}
+
+// Consecutivo de piezas por estación (número sacado del nombre de la estación: DBOVINO3 → 3).
+// Cada estación numera sus propias piezas; la estación va dentro del código de barras, así
+// dos estaciones rotulando a la vez nunca generan el mismo código. La estación 0 (sin número
+// en el nombre) sigue usando RotuladoConsecutivo.
+model RotuladoConsecutivoEstacion {
+  plantId           String   @map("plant_id") @db.Uuid
+  productionOrderId String   @map("production_order_id") @db.Uuid
+  productId         String   @map("product_id") @db.Uuid
+  estacion          Int
+  ultimo            Int      @default(0)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant           Plant           @relation(fields: [plantId], references: [id])
+  productionOrder ProductionOrder @relation(fields: [productionOrderId], references: [id])
+  product         Product         @relation(fields: [productId], references: [id])
+
+  @@id([plantId, productionOrderId, productId, estacion])
+  @@map("rotulado_consecutivo_estacion")
+}
+
+// Preparar orden: cuántas canales de la orden de producción van a cada tienda del cliente.
+model ProductionOrderTienda {
+  id                String   @id @default(uuid()) @db.Uuid
+  productionOrderId String   @map("production_order_id") @db.Uuid
+  tiendaId          String   @map("tienda_id") @db.Uuid
+  cantidad          Int
+  createdById       String   @map("created_by") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  productionOrder ProductionOrder @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+  tienda          ClienteTienda   @relation(fields: [tiendaId], references: [id])
+  createdBy       AppUser         @relation("productionTiendaCreatedBy", fields: [createdById], references: [id])
+
+  @@unique([productionOrderId, tiendaId])
+  @@map("production_order_tienda")
+}
+
+// Etiqueta de producto impresa en Rotulado Desposte, ligada a su orden de producción.
+model RotuladoEtiqueta {
+  id                String    @id @default(uuid()) @db.Uuid
+  plantId           String    @map("plant_id") @db.Uuid
+  productionOrderId String    @map("production_order_id") @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  tiendaId          String    @map("tienda_id") @db.Uuid
+  bodegaId          String?   @map("bodega_id") @db.Uuid
+  pieza             Int
+  // Código de barras único: lote (OP, 7 dígitos) + código de producto + pieza (4 dígitos).
+  codigo            String?   @unique
+  taraKg            Decimal   @map("tara_kg") @db.Decimal(12, 2)
+  brutoKg           Decimal   @map("bruto_kg") @db.Decimal(12, 2)
+  netoKg            Decimal   @map("neto_kg") @db.Decimal(12, 2)
+  empaque           String
+  conservacion      String
+  temperatura       String
+  fechaSacrificio   DateTime  @map("fecha_sacrificio") @db.Date
+  fechaEmpaque      DateTime  @map("fecha_empaque") @db.Date
+  fechaVencimiento  DateTime? @map("fecha_vencimiento") @db.Date
+  ref               String?
+  procesadoPara     String?   @map("procesado_para")
+  impresa           Boolean   @default(true)
+  // Pieza etiquetada cuando la tienda ya tenía completo el producto.
+  sobrante          Boolean   @default(false)
+  canastillaId      String?   @map("canastilla_id") @db.Uuid
+  // Equipo (estación) donde se imprimió la etiqueta.
+  estacion          String?
+  // Diseño con que se imprimió la etiqueta (1 = anterior, 2 = 6x6 de dic-2026).
+  diseno            Int       @default(1)
+  createdById       String    @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+  deletedById       String?   @map("deleted_by") @db.Uuid
+
+  plant           Plant                @relation(fields: [plantId], references: [id])
+  productionOrder ProductionOrder      @relation(fields: [productionOrderId], references: [id])
+  product         Product              @relation(fields: [productId], references: [id])
+  tienda          ClienteTienda        @relation(fields: [tiendaId], references: [id])
+  bodega          Bodega?              @relation(fields: [bodegaId], references: [id])
+  canastilla      RotuladoCanastilla?  @relation(fields: [canastillaId], references: [id])
+  createdBy       AppUser              @relation("rotuladoEtiquetaCreatedBy", fields: [createdById], references: [id])
+  deletedBy       AppUser?             @relation("rotuladoEtiquetaDeletedBy", fields: [deletedById], references: [id])
+  traslado        TransferOrderItem?
+  despacho        DispatchProductItem?
+  bodegaTransfers BodegaTransferItem[]
+
+  @@unique([productionOrderId, productId, pieza])
+  @@index([productionOrderId, productId, tiendaId])
+  @@index([canastillaId])
+  @@map("rotulado_etiqueta")
+}
+
+// Bitácora de reimpresiones de etiquetas de Rotulado Desposte (pieza o canastilla).
+model RotuladoReimpresion {
+  id                String   @id @default(uuid()) @db.Uuid
+  plantId           String   @map("plant_id") @db.Uuid
+  productionOrderId String   @map("production_order_id") @db.Uuid
+  tipo              String
+  codigo            String
+  etiquetaId        String?  @map("etiqueta_id") @db.Uuid
+  canastillaId      String?  @map("canastilla_id") @db.Uuid
+  estacion          String?
+  userId            String   @map("user_id") @db.Uuid
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([productionOrderId])
+  @@map("rotulado_reimpresion")
+}
+
+// Canastilla (caja) de Rotulado Desposte: agrupa piezas de un producto para una tienda.
+// Mientras cerradaAt es null sigue abierta (máximo una abierta por orden y producto).
+model RotuladoCanastilla {
+  id                String    @id @default(uuid()) @db.Uuid
+  plantId           String    @map("plant_id") @db.Uuid
+  productionOrderId String    @map("production_order_id") @db.Uuid
+  productId         String    @map("product_id") @db.Uuid
+  tiendaId          String    @map("tienda_id") @db.Uuid
+  numero            Int
+  // Código de barras único: lote (OP, 7 dígitos) + código de producto + C + canastilla (3 dígitos).
+  codigo            String?   @unique
+  taraKg            Decimal?  @map("tara_kg") @db.Decimal(12, 2)
+  brutoKg           Decimal?  @map("bruto_kg") @db.Decimal(12, 2)
+  netoKg            Decimal?  @map("neto_kg") @db.Decimal(12, 2)
+  unds              Int?
+  cerradaAt         DateTime? @map("cerrada_at") @db.Timestamptz(6)
+  cerradaById       String?   @map("cerrada_by") @db.Uuid
+  // Diseño con que se imprimió la etiqueta (1 = anterior, 2 = 6x6 de dic-2026).
+  diseno            Int       @default(1)
+  // Estación dueña: cada estación llena (y cierra) su propia canastilla. Null = anteriores.
+  estacion          String?
+  createdById       String    @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  productionOrder ProductionOrder      @relation(fields: [productionOrderId], references: [id])
+  tienda          ClienteTienda        @relation(fields: [tiendaId], references: [id])
+  etiquetas       RotuladoEtiqueta[]
+  traslado        TransferOrderItem?
+  despacho        DispatchProductItem?
+  inventarios     InventoryOrderItem[]
+
+  @@unique([productionOrderId, productId, numero])
+  @@index([productionOrderId, productId, cerradaAt])
+  @@map("rotulado_canastilla")
+}
+
+// Salida de una pieza de canal de su cava hacia una orden de despacho. Mientras la
+// orden está activa la pieza sigue en el inventario de su cava de origen (marcada con
+// la orden); queda registrado el peso y quién la despachó (trazabilidad hacia atrás).
+model DispatchOrderItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  dispatchOrderId String   @map("dispatch_order_id") @db.Uuid
+  canalPiezaId    String   @unique @map("canal_pieza_id") @db.Uuid
+  cavaOrigen      String   @map("cava_origen")
+  pesoCalienteKg  Decimal  @map("peso_caliente_kg") @db.Decimal(12, 2)
+  despachoKg      Decimal? @map("despacho_kg") @db.Decimal(12, 2)
+  createdById     String   @map("created_by") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  dispatchOrder DispatchOrder @relation(fields: [dispatchOrderId], references: [id])
+  canalPieza    CanalPieza    @relation(fields: [canalPiezaId], references: [id])
+  createdBy     AppUser       @relation("dispatchItemCreatedBy", fields: [createdById], references: [id])
+
+  @@index([dispatchOrderId])
+  @@map("dispatch_order_item")
+}
+
+// Recibo en Canal: orden de recibo de canales. Solo el registro; luego se
+// consume en otro módulo. Numeración propia por planta.
+model CanalReceiptOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  receiptNumber    Int                 @map("receipt_number")
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  // Bodega del cliente a la que entra lo recibido; se fija al cerrar la orden.
+  bodegaId         String?             @map("bodega_id") @db.Uuid
+  status           DispatchOrderStatus @default(activo)
+  createdById      String              @map("created_by") @db.Uuid
+  // Cierre autorizado con el PIN de un supervisor.
+  cerradaAt        DateTime?           @map("cerrada_at") @db.Timestamptz(6)
+  cerradaById      String?             @map("cerrada_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  plant      Plant                   @relation(fields: [plantId], references: [id])
+  cliente    Cliente                 @relation(fields: [clienteId], references: [id])
+  bodega     Bodega?                 @relation(fields: [bodegaId], references: [id])
+  createdBy  AppUser                 @relation("canalReceiptCreatedBy", fields: [createdById], references: [id])
+  items      CanalReceiptItem[]
+  documentos CanalReceiptDocumento[]
+
+  @@unique([plantId, receiptNumber])
+  @@index([plantId, status])
+  @@map("canal_receipt_order")
+}
+
+// Despacho de canales de otro software cargado desde su Excel; se guarda una vista previa en PDF.
+model CanalReceiptDocumento {
+  id             String   @id @default(uuid()) @db.Uuid
+  plantId        String   @map("plant_id") @db.Uuid
+  receiptOrderId String   @map("receipt_order_id") @db.Uuid
+  numeroDespacho String?  @map("numero_despacho")
+  nombreArchivo  String   @map("nombre_archivo")
+  canales        Int
+  pesoKg         Decimal  @map("peso_kg") @db.Decimal(12, 2)
+  pdf            Bytes
+  excel          Bytes?
+  createdById    String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  receiptOrder CanalReceiptOrder  @relation(fields: [receiptOrderId], references: [id], onDelete: Cascade)
+  items        CanalReceiptItem[]
+
+  @@index([receiptOrderId])
+  @@map("canal_receipt_documento")
+}
+
+// Bitácora de reimpresiones de rótulos de Recibo de Canales.
+model CanalReceiptReimpresion {
+  id             String   @id @default(uuid()) @db.Uuid
+  plantId        String   @map("plant_id") @db.Uuid
+  receiptOrderId String   @map("receipt_order_id") @db.Uuid
+  itemId         String   @map("item_id") @db.Uuid
+  estacion       String?
+  userId         String   @map("user_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([receiptOrderId])
+  @@map("canal_receipt_reimpresion")
+}
+
+// Bitácora de reimpresiones de rótulos de Recibo en Posta.
+model PostaReceiptReimpresion {
+  id             String   @id @default(uuid()) @db.Uuid
+  plantId        String   @map("plant_id") @db.Uuid
+  receiptOrderId String   @map("receipt_order_id") @db.Uuid
+  itemId         String   @map("item_id") @db.Uuid
+  estacion       String?
+  userId         String   @map("user_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([receiptOrderId])
+  @@map("posta_receipt_reimpresion")
+}
+
+// Recibo en Posta: orden de recibo. Numeración propia por planta.
+model PostaReceiptOrder {
+  id               String              @id @default(uuid()) @db.Uuid
+  plantId          String              @map("plant_id") @db.Uuid
+  receiptNumber    Int                 @map("receipt_number")
+  registrationDate DateTime            @map("registration_date") @db.Date
+  processDate      DateTime            @map("process_date") @db.Date
+  clienteId        String              @map("cliente_id") @db.Uuid
+  // Bodega del cliente a la que entra lo recibido; se fija al cerrar la orden.
+  bodegaId         String?             @map("bodega_id") @db.Uuid
+  status           DispatchOrderStatus @default(activo)
+  createdById      String              @map("created_by") @db.Uuid
+  // Cierre autorizado con el PIN de un supervisor.
+  cerradaAt        DateTime?           @map("cerrada_at") @db.Timestamptz(6)
+  cerradaById      String?             @map("cerrada_by") @db.Uuid
+  createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  plant     Plant              @relation(fields: [plantId], references: [id])
+  cliente   Cliente            @relation(fields: [clienteId], references: [id])
+  bodega    Bodega?            @relation(fields: [bodegaId], references: [id])
+  createdBy AppUser            @relation("postaReceiptCreatedBy", fields: [createdById], references: [id])
+  items     PostaReceiptItem[]
+
+  @@unique([plantId, receiptNumber])
+  @@index([plantId, status])
+  @@map("posta_receipt_order")
+}
+
+// Animal/pieza pesado dentro de una orden de recibo en Posta.
+model PostaReceiptItem {
+  id               String    @id @default(uuid()) @db.Uuid
+  receiptOrderId   String    @map("receipt_order_id") @db.Uuid
+  plantId          String    @map("plant_id") @db.Uuid
+  codigo           Int
+  productId        String    @map("product_id") @db.Uuid
+  taraKg           Decimal   @map("tara_kg") @db.Decimal(12, 2)
+  brutoKg          Decimal   @map("bruto_kg") @db.Decimal(12, 2)
+  netoKg           Decimal   @map("neto_kg") @db.Decimal(12, 2)
+  piezas           Int       @default(1)
+  empaques         Int       @default(0)
+  lote             String?
+  // 'refrigerado' | 'congelado'
+  conservacion     String?
+  fechaSacrificio  DateTime? @map("fecha_sacrificio") @db.Date
+  fechaVencimiento DateTime? @map("fecha_vencimiento") @db.Date
+  createdById      String    @map("created_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  receiptOrder PostaReceiptOrder    @relation(fields: [receiptOrderId], references: [id], onDelete: Cascade)
+  plant        Plant                @relation(fields: [plantId], references: [id])
+  product      Product              @relation(fields: [productId], references: [id])
+  createdBy    AppUser              @relation("postaReceiptItemCreatedBy", fields: [createdById], references: [id])
+  despacho     DispatchProductItem?
+
+  @@index([receiptOrderId])
+  @@map("posta_receipt_item")
+}
+
+// Canal pesado dentro de una orden de recibo (Recibo de Canales).
+model CanalReceiptItem {
+  id                   String    @id @default(uuid()) @db.Uuid
+  receiptOrderId       String    @map("receipt_order_id") @db.Uuid
+  // Ubicación actual tras un TBB; nula conserva la bodega original del recibo.
+  bodegaId             String?   @map("bodega_id") @db.Uuid
+  plantId              String    @map("plant_id") @db.Uuid
+  codigo               Int
+  cava                 Int
+  pesoKg               Decimal   @map("peso_kg") @db.Decimal(12, 2)
+  guia                 String?
+  lote                 String?
+  identificacion       String?
+  // Cargada desde el Excel de un despacho externo: se pistolea con su barcode original.
+  documentoId          String?   @map("documento_id") @db.Uuid
+  barcodeExterno       String?   @map("barcode_externo")
+  productoExterno      String?   @map("producto_externo")
+  fechaBeneficio       DateTime? @map("fecha_beneficio") @db.Date
+  createdById          String    @map("created_by") @db.Uuid
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  // Salida: orden de despacho a proceso (OD, Canal Fría) o de despacho de canales (DC caliente/frío).
+  dispatchOrderId      String?   @map("dispatch_order_id") @db.Uuid
+  canalDispatchOrderId String?   @map("canal_dispatch_order_id") @db.Uuid
+  despachoKg           Decimal?  @map("despacho_kg") @db.Decimal(12, 2)
+  despachadoAt         DateTime? @map("despachado_at") @db.Timestamptz(6)
+  despachadoById       String?   @map("despachado_by") @db.Uuid
+
+  receiptOrder       CanalReceiptOrder      @relation(fields: [receiptOrderId], references: [id], onDelete: Cascade)
+  documento          CanalReceiptDocumento? @relation(fields: [documentoId], references: [id], onDelete: SetNull)
+  bodega             Bodega?                @relation(fields: [bodegaId], references: [id])
+  transfers          BodegaTransferItem[]
+  plant              Plant                  @relation(fields: [plantId], references: [id])
+  createdBy          AppUser                @relation("canalReceiptItemCreatedBy", fields: [createdById], references: [id])
+  dispatchOrder      DispatchOrder?         @relation(fields: [dispatchOrderId], references: [id])
+  canalDispatchOrder CanalDispatchOrder?    @relation(fields: [canalDispatchOrderId], references: [id])
+
+  @@index([receiptOrderId])
+  @@index([dispatchOrderId])
+  @@index([canalDispatchOrderId])
+  @@index([bodegaId])
+  @@index([plantId, barcodeExterno])
+  @@index([documentoId])
+  @@map("canal_receipt_item")
+}
+
+// Catálogo simple de productos (consulta en módulos de recibo/etiquetado).
+model Product {
+  id        String   @id @default(uuid()) @db.Uuid
+  plantId   String   @map("plant_id") @db.Uuid
+  codigo    String
+  nombre    String
+  categoria String?
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  plant                        Plant                         @relation(fields: [plantId], references: [id])
+  postaReceiptItems            PostaReceiptItem[]
+  clientes                     ClienteProducto[]
+  rotuladoConsecutivos         RotuladoConsecutivo[]
+  rotuladoConsecutivosEstacion RotuladoConsecutivoEstacion[]
+  rotuladoEtiquetas            RotuladoEtiqueta[]
+  transferItems                TransferOrderItem[]
+  dispatchProductItems         DispatchProductItem[]
+  pickingItems                 PickingItem[]
+  pickingLineas                PickingLinea[]
+  clientePlus                  ClientePlu[]
+  acondicionamientoEtiquetas   AcondicionamientoEtiqueta[]
+  precios                      PrecioListaItem[]
+  reglasCorte                  ReglaCorte[]
+
+  @@unique([plantId, codigo])
+  @@index([plantId])
+  @@map("product")
+}
+
+// Categorías de producto (12. Categorías de FrigoAPP): código y nombre. Product.categoria guarda
+// el NOMBRE (así lo comparan la estación y los informes), por eso al renombrar una categoría se
+// actualiza el texto en sus productos.
+model ProductCategory {
+  id        String   @id @default(uuid()) @db.Uuid
+  plantId   String   @map("plant_id") @db.Uuid
+  codigo    String
+  nombre    String
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant Plant @relation(fields: [plantId], references: [id])
+
+  @@unique([plantId, codigo])
+  @@unique([plantId, nombre])
+  @@map("product_category")
+}
+// ======================= ORGANIZACIÓN / SEGURIDAD ==========================
+
+model Plant {
+  id             String   @id @default(uuid()) @db.Uuid
+  code           String   @unique
+  legalName      String   @map("legal_name")
+  invimaRegistry String?  @map("invima_registry")
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  users                        AppUser[]
+  suppliers                    Supplier[]
+  goodsReceipts                GoodsReceipt[]
+  dispatchOrders               DispatchOrder[]
+  productionOrders             ProductionOrder[]
+  transferOrders               TransferOrder[]
+  inventoryOrders              InventoryOrder[]
+  conditioningOrders           ConditioningOrder[]
+  canalDispatchOrders          CanalDispatchOrder[]
+  pickings                     Picking[]
+  rotuladoConsecutivos         RotuladoConsecutivo[]
+  rotuladoConsecutivosEstacion RotuladoConsecutivoEstacion[]
+  rotuladoEtiquetas            RotuladoEtiqueta[]
+  acondicionamientoEtiquetas   AcondicionamientoEtiqueta[]
+  canalReceipts                CanalReceiptOrder[]
+  canalReceiptItems            CanalReceiptItem[]
+  postaReceipts                PostaReceiptOrder[]
+  postaReceiptItems            PostaReceiptItem[]
+  products                     Product[]
+  productCategories            ProductCategory[]
+  traceUnits                   TraceUnit[]
+  traceEvents                  TraceEvent[]
+  bodegaTransfers              BodegaTransfer[]
+  guiasTransporte              GuiaTransporte[]
+
+  @@map("plant")
+}
+
+model AppUser {
+  id           String    @id @default(uuid()) @db.Uuid
+  plantId      String    @map("plant_id") @db.Uuid
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  pinHash      String?   @map("pin_hash")
+  fullName     String    @map("full_name")
+  documentId   String?   @unique @map("document_id")
+  role         UserRole
+  active       Boolean   @default(true)
+  // Permisos por módulo (Configuración → Permisos), independientes del rol.
+  // accesoTotal = todos los módulos (también los que se agreguen después);
+  // si no, solo las rutas del menú listadas en `modulos`.
+  accesoTotal  Boolean   @default(false) @map("acceso_total")
+  modulos      String[]  @default([])
+  // Autorizador de operaciones: puede autorizar acciones sensibles (cerrar órdenes,
+  // deshacer, borrar…) ingresando su cédula + PIN. Independiente del rol.
+  autorizador  Boolean   @default(false)
+  lastLogin    DateTime? @map("last_login") @db.Timestamptz(6)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant Plant @relation(fields: [plantId], references: [id])
+
+  receiptsReceived          GoodsReceipt[]              @relation("receiptReceivedBy")
+  dispatchOrders            DispatchOrder[]             @relation("dispatchCreatedBy")
+  dispatchItems             DispatchOrderItem[]         @relation("dispatchItemCreatedBy")
+  productionOrders          ProductionOrder[]           @relation("productionCreatedBy")
+  transferOrders            TransferOrder[]             @relation("transferCreatedBy")
+  inventoryOrders           InventoryOrder[]            @relation("inventoryCreatedBy")
+  transferItems             TransferOrderItem[]         @relation("transferItemCreatedBy")
+  dispatchProductItems      DispatchProductItem[]       @relation("dispatchProductItemCreatedBy")
+  pickings                  Picking[]                   @relation("pickingCreatedBy")
+  pickingsAsignados         Picking[]                   @relation("pickingAsignadoA")
+  pickingItems              PickingItem[]               @relation("pickingItemCreatedBy")
+  conditioningOrders        ConditioningOrder[]         @relation("conditioningCreatedBy")
+  canalDispatchOrders       CanalDispatchOrder[]        @relation("canalDispatchCreatedBy")
+  canalDispatchItems        CanalDispatchOrderItem[]    @relation("canalDispatchItemCreatedBy")
+  rotuladoEtiquetas         RotuladoEtiqueta[]          @relation("rotuladoEtiquetaCreatedBy")
+  rotuladoEtiquetasBorradas RotuladoEtiqueta[]          @relation("rotuladoEtiquetaDeletedBy")
+  acondEtiquetas            AcondicionamientoEtiqueta[] @relation("acondEtiquetaCreatedBy")
+  acondEtiquetasBorradas    AcondicionamientoEtiqueta[] @relation("acondEtiquetaDeletedBy")
+  productionTiendas         ProductionOrderTienda[]     @relation("productionTiendaCreatedBy")
+  canalReceipts             CanalReceiptOrder[]         @relation("canalReceiptCreatedBy")
+  canalReceiptItems         CanalReceiptItem[]          @relation("canalReceiptItemCreatedBy")
+  postaReceipts             PostaReceiptOrder[]         @relation("postaReceiptCreatedBy")
+  postaReceiptItems         PostaReceiptItem[]          @relation("postaReceiptItemCreatedBy")
+  traceEvents               TraceEvent[]
+  bodegaTransfers           BodegaTransfer[]            @relation("bodegaTransferCreatedBy")
+  guiasTransporte           GuiaTransporte[]            @relation("guiaTransporteCreatedBy")
+
+  @@index([plantId])
+  @@map("app_user")
+}
+
+model Supplier {
+  id          String   @id @default(uuid()) @db.Uuid
+  plantId     String   @map("plant_id") @db.Uuid
+  name        String
+  icaFarmCode String?  @map("ica_farm_code")
+  documentId  String?  @map("document_id")
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant         Plant          @relation(fields: [plantId], references: [id])
+  goodsReceipts GoodsReceipt[]
+
+  @@index([plantId])
+  @@map("supplier")
+}
+
+// Equipos (PCs) autorizados a acceder al software, identificados por MAC.
+// La MAC la entrega el agente local instalado en cada PC.
+
+// ===================== INGRESO DE MERCANCÍA (frontera) =====================
+
+model GoodsReceipt {
+  id            String             @id @default(uuid()) @db.Uuid
+  plantId       String             @map("plant_id") @db.Uuid
+  receiptNumber String             @map("receipt_number")
+  supplierId    String             @map("supplier_id") @db.Uuid
+  originIcaCode String?            @map("origin_ica_code")
+  receivedDate  DateTime           @map("received_date") @db.Date
+  receivedAt    DateTime           @default(now()) @map("received_at") @db.Timestamptz(6)
+  status        GoodsReceiptStatus @default(borrador)
+  receivedById  String             @map("received_by") @db.Uuid
+  extra         Json?
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime?          @map("deleted_at") @db.Timestamptz(6)
+
+  plant      Plant              @relation(fields: [plantId], references: [id])
+  supplier   Supplier           @relation(fields: [supplierId], references: [id])
+  receivedBy AppUser            @relation("receiptReceivedBy", fields: [receivedById], references: [id])
+  items      GoodsReceiptItem[]
+
+  @@unique([plantId, receiptNumber])
+  @@index([plantId, status])
+  @@map("goods_receipt")
+}
+
+model GoodsReceiptItem {
+  id             String                 @id @default(uuid()) @db.Uuid
+  plantId        String                 @map("plant_id") @db.Uuid
+  goodsReceiptId String                 @map("goods_receipt_id") @db.Uuid
+  itemCode       String                 @map("item_code")
+  unitForm       UnitForm               @map("unit_form")
+  quarterType    QuarterType?           @map("quarter_type")
+  weightKg       Decimal                @map("weight_kg") @db.Decimal(10, 3)
+  species        Species                @default(bovino)
+  status         GoodsReceiptItemStatus @default(disponible)
+  createdAt      DateTime               @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime               @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  goodsReceipt GoodsReceipt @relation(fields: [goodsReceiptId], references: [id])
+
+  @@index([plantId, status])
+  @@index([goodsReceiptId])
+  @@map("goods_receipt_item")
+}
+
+// ---- Tablas de auditoría (escritas por triggers fn_audit; sin FK a propósito
+// ---- para no bloquear operaciones ni borrados de las entidades auditadas) ----
+
+model GoodsReceiptAudit {
+  auditId   BigInt   @id @default(autoincrement()) @map("audit_id")
+  operation String
+  rowId     String?  @map("row_id") @db.Uuid
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+  changedBy String?  @map("changed_by") @db.Uuid
+  oldData   Json?    @map("old_data")
+  newData   Json?    @map("new_data")
+
+  @@index([rowId])
+  @@index([changedAt])
+  @@map("goods_receipt_audit")
+}
+
+model GoodsReceiptItemAudit {
+  auditId   BigInt   @id @default(autoincrement()) @map("audit_id")
+  operation String
+  rowId     String?  @map("row_id") @db.Uuid
+  changedAt DateTime @default(now()) @map("changed_at") @db.Timestamptz(6)
+  changedBy String?  @map("changed_by") @db.Uuid
+  oldData   Json?    @map("old_data")
+  newData   Json?    @map("new_data")
+
+  @@index([rowId])
+  @@index([changedAt])
+  @@map("goods_receipt_item_audit")
+}
+
+// ======================= TRAZABILIDAD (unidad + evento) =====================
+// Nota: TraceLink (DAG de relaciones padre/hijo) se elimino por no usarse;
+// solo se usan TraceUnit/TraceEvent (goods-receipt.service.ts, un evento de
+// ingreso + una unidad raiz por cada item recibido).
+
+model TraceUnit {
+  id         String          @id @default(uuid()) @db.Uuid
+  plantId    String          @map("plant_id") @db.Uuid
+  unitType   TraceUnitType   @map("unit_type")
+  entityId   String          @map("entity_id") @db.Uuid
+  publicCode String          @map("public_code")
+  status     TraceUnitStatus @default(activa)
+  createdAt  DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant Plant @relation(fields: [plantId], references: [id])
+
+  @@unique([unitType, entityId])
+  @@index([plantId, unitType])
+  @@map("trace_unit")
+}
+
+model TraceEvent {
+  id         String         @id @default(uuid()) @db.Uuid
+  plantId    String         @map("plant_id") @db.Uuid
+  eventType  TraceEventType @map("event_type")
+  actorId    String         @map("actor_id") @db.Uuid
+  occurredAt DateTime       @default(now()) @map("occurred_at") @db.Timestamptz(6)
+  payload    Json?
+
+  plant Plant   @relation(fields: [plantId], references: [id])
+  actor AppUser @relation(fields: [actorId], references: [id])
+
+  @@index([plantId, eventType])
+  @@index([occurredAt])
+  @@map("trace_event")
+}
+
+// ==================== PESO EN PIE / INSENSIBILIZACIÓN =====================
+// Peso en Pie reporta los animales que llegaron (guía de movilidad, corral,
+// cantidad, peso individual o promediado). Cada reporte es la "orden" que se
+// procesa en Insensibilización, donde se marca cada animal (1..N) con su hora.
+
+enum PesoEnPieTipoPesaje {
+  individual
+  promediado
+}
+
+enum PesoEnPieStatus {
+  pendiente
+  en_insensibilizacion
+  procesado
+}
+
+enum InsensibilizacionStatus {
+  en_proceso
+  completada
+}
+
+enum OrdenBeneficioStatus {
+  activo
+  inactivo
+  procesado
+}
+
+enum CanalTipo {
+  canal_completa
+  media_canal_con_cola
+  media_canal_sin_cola
+  // Media canal genérica: CIZQ y CDER son piezas independientes que se
+  // pueden pesar en cualquier orden; "con cola"/"sin cola" es una
+  // clasificación aparte (ver OrdenBeneficioEvento.conCola).
+  media_canal
+}
+
+enum CanalPiezaTipo {
+  canal
+  cizq
+  cder
+}
+
+// Tipo/categoría del animal en Canal Caliente (distinto de sexo en Peso en Pie).
+enum CanalAnimalTipo {
+  vaca
+  novilla
+  toro
+  novillo
+  bufala
+  bufalo
+}
+
+// El catálogo de subproductos (códigos SIESA, nombre y unidad) vive en
+// apps/api/src/modules/subproductos/subproducto-items.ts; "tipo" aquí es solo
+// el identificador (slug) de ese catálogo, guardado como texto libre para no
+// depender de una migración de enum cada vez que cambie el listado.
+
+// Destino de TODAS las vísceras (rojas y blancas) de un lote: se quedan como
+// inventario de la empresa, o el firmante/cliente de la orden se las lleva.
+enum SubproductoDestino {
+  empresa
+  firmante
+}
+
+model PesoEnPie {
+  id             String              @id @default(uuid()) @db.Uuid
+  plantId        String              @map("plant_id") @db.Uuid
+  reference      Int
+  bpReference    Int                 @map("bp_reference")
+  bcReference    Int?                @map("bc_reference")
+  date           DateTime            @db.Date
+  guia           String?
+  procedencia    String?
+  proveedor      String?
+  cliente        String?
+  placa          String?
+  conductor      String?
+  corral         String?
+  tipoAnimal     String?             @map("tipo_animal")
+  lote           String?
+  animalNo       String?             @map("animal_no")
+  animalCount    Int                 @map("animal_count")
+  tipoPesaje     PesoEnPieTipoPesaje @default(promediado) @map("tipo_pesaje")
+  pesoTotalKg    Decimal?            @map("peso_total_kg") @db.Decimal(12, 2)
+  pesoPromedioKg Decimal?            @map("peso_promedio_kg") @db.Decimal(12, 2)
+  cantidad       Int?
+  entrada        Decimal?            @db.Decimal(12, 2)
+  salida         Decimal?            @db.Decimal(12, 2)
+  observaciones  String?
+  status         PesoEnPieStatus     @default(pendiente)
+  createdById    String              @map("created_by") @db.Uuid
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt      DateTime?           @map("deleted_at") @db.Timestamptz(6)
+
+  // Orden de Beneficio a la que fue asignado el animal y su número dentro de
+  // ella (1, 2…). Reemplaza la asignación posicional por conteo: permite que
+  // el operario escoja qué animales van a cada lote (p. ej. hembras y machos
+  // de la misma guía en órdenes distintas).
+  ordenBeneficioId String? @map("orden_beneficio_id") @db.Uuid
+  ordenSequence    Int?    @map("orden_sequence")
+
+  ordenBeneficio    OrdenBeneficio?     @relation(fields: [ordenBeneficioId], references: [id], onDelete: SetNull)
+  insensibilizacion Insensibilizacion?
+  repesajes         PesoEnPieRepesaje[]
+
+  @@unique([plantId, bpReference, reference])
+  @@unique([ordenBeneficioId, ordenSequence])
+  @@index([plantId, bpReference])
+  @@index([plantId, status])
+  @@index([ordenBeneficioId])
+  @@map("peso_en_pie")
+}
+
+// Historial de repesajes de un animal de Peso en Pie (guía ya cerrada). El
+// peso vigente queda en PesoEnPie.pesoTotalKg (es el que cuenta para el
+// beneficio); aquí se guarda cada ronda con su peso anterior, el nuevo y la
+// merma (anterior - nuevo). El peso inicial es pesoAnteriorKg de la ronda 1.
+model PesoEnPieRepesaje {
+  id             String   @id @default(uuid()) @db.Uuid
+  plantId        String   @map("plant_id") @db.Uuid
+  pesoEnPieId    String   @map("peso_en_pie_id") @db.Uuid
+  ronda          Int
+  pesoAnteriorKg Decimal  @map("peso_anterior_kg") @db.Decimal(12, 2)
+  pesoNuevoKg    Decimal  @map("peso_nuevo_kg") @db.Decimal(12, 2)
+  mermaKg        Decimal  @map("merma_kg") @db.Decimal(12, 2)
+  operatorId     String   @map("operator_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  pesoEnPie PesoEnPie @relation(fields: [pesoEnPieId], references: [id])
+
+  @@unique([pesoEnPieId, ronda])
+  @@index([plantId, createdAt])
+  @@map("peso_en_pie_repesaje")
+}
+
+model Insensibilizacion {
+  id          String                  @id @default(uuid()) @db.Uuid
+  plantId     String                  @map("plant_id") @db.Uuid
+  pesoEnPieId String                  @unique @map("peso_en_pie_id") @db.Uuid
+  status      InsensibilizacionStatus @default(en_proceso)
+  startedAt   DateTime                @default(now()) @map("started_at") @db.Timestamptz(6)
+  finishedAt  DateTime?               @map("finished_at") @db.Timestamptz(6)
+  createdById String                  @map("created_by") @db.Uuid
+  createdAt   DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt   DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  pesoEnPie PesoEnPie                 @relation(fields: [pesoEnPieId], references: [id])
+  eventos   InsensibilizacionEvento[]
+
+  @@index([plantId, status])
+  @@map("insensibilizacion")
+}
+
+model InsensibilizacionEvento {
+  id                  String   @id @default(uuid()) @db.Uuid
+  insensibilizacionId String   @map("insensibilizacion_id") @db.Uuid
+  sequence            Int
+  stunnedAt           DateTime @default(now()) @map("stunned_at") @db.Timestamptz(6)
+  operatorId          String   @map("operator_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  insensibilizacion Insensibilizacion @relation(fields: [insensibilizacionId], references: [id])
+
+  @@unique([insensibilizacionId, sequence])
+  @@index([insensibilizacionId])
+  @@map("insensibilizacion_evento")
+}
+
+// ===================== ORDEN DE BENEFICIO =================================
+// Agrupa, por cliente y día, los animales validados en Peso en Pie (báscula en
+// pie) cuyas guías coinciden con las registradas en Peso en Camión (báscula en
+// camión). Al crearse alimenta el módulo de Insensibilización.
+
+model OrdenBeneficio {
+  id            String               @id @default(uuid()) @db.Uuid
+  plantId       String               @map("plant_id") @db.Uuid
+  reference     Int
+  date          DateTime             @db.Date
+  cliente       String
+  guias         String[]
+  animalCount   Int                  @map("animal_count")
+  observaciones String?
+  status        OrdenBeneficioStatus @default(activo)
+  createdById   String               @map("created_by") @db.Uuid
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt     DateTime?            @map("deleted_at") @db.Timestamptz(6)
+
+  // Destino de las vísceras del lote y constancia de su retiro por el
+  // firmante (cuando no se quedan como inventario de la empresa).
+  subproductoDestino             SubproductoDestino @default(empresa) @map("subproducto_destino")
+  subproductoRetiroAt            DateTime?          @map("subproducto_retiro_at") @db.Timestamptz(6)
+  subproductoRetiroById          String?            @map("subproducto_retiro_by") @db.Uuid
+  subproductoRetiroObservaciones String?            @map("subproducto_retiro_observaciones")
+
+  // Si el lote requiere tiquete de cabeza y patas por animal: al insensibilizar
+  // cada animal se imprime un tiquete con su info + las 4 patas.
+  cabezasPatas Boolean @default(false) @map("cabezas_patas")
+
+  // Cierre por módulo: cuando el operario termina el lote en Pieles o en
+  // Canal Caliente lo cierra y deja de aparecer en la bandeja de ese módulo.
+  pielesCerradaAt          DateTime? @map("pieles_cerrada_at") @db.Timestamptz(6)
+  pielesCerradaById        String?   @map("pieles_cerrada_by") @db.Uuid
+  canalCalienteCerradaAt   DateTime? @map("canal_caliente_cerrada_at") @db.Timestamptz(6)
+  canalCalienteCerradaById String?   @map("canal_caliente_cerrada_by") @db.Uuid
+
+  // Trazabilidad hacia atrás: consecutivos de Peso en Camión (BC) y
+  // Peso en Pie (BP) de donde provienen los animales de este lote,
+  // resueltos por guía al momento de crear la orden.
+  pcReference Int? @map("pc_reference")
+  bpReference Int? @map("bp_reference")
+
+  eventos     OrdenBeneficioEvento[]
+  animales    PesoEnPie[]
+  costoGanado CostoGanado?
+
+  @@unique([plantId, reference])
+  @@index([plantId, status])
+  @@map("orden_beneficio")
+}
+
+model OrdenBeneficioEvento {
+  id               String   @id @default(uuid()) @db.Uuid
+  ordenBeneficioId String   @map("orden_beneficio_id") @db.Uuid
+  sequence         Int
+  stunnedAt        DateTime @default(now()) @map("stunned_at") @db.Timestamptz(6)
+  operatorId       String   @map("operator_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  // Peso de la piel del animal caído (módulo Pieles).
+  pesoPielKg     Decimal?  @map("peso_piel_kg") @db.Decimal(12, 2)
+  pieladoAt      DateTime? @map("pielado_at") @db.Timestamptz(6)
+  pielOperatorId String?   @map("piel_operator_id") @db.Uuid
+
+  // Clasificación del animal en Canal Caliente (especie/categoría).
+  canalAnimalTipo CanalAnimalTipo? @map("canal_animal_tipo")
+  // Tipo de pesaje en Canal Caliente, elegido por animal.
+  canalTipo       CanalTipo?       @map("canal_tipo")
+  // Si la media canal se dejó con cola o sin cola (independiente de si se
+  // pesó primero CIZQ o CDER).
+  conCola         Boolean?         @map("con_cola")
+  // Expendio del animal (para el presinto/etiqueta de Canal Caliente).
+  expendio        String?
+
+  ordenBeneficio OrdenBeneficio    @relation(fields: [ordenBeneficioId], references: [id])
+  canalPiezas    CanalPieza[]
+  subproductos   SubproductoItem[]
+  pielEdiciones  PielEdicion[]
+
+  @@unique([ordenBeneficioId, sequence])
+  @@index([ordenBeneficioId])
+  @@map("orden_beneficio_evento")
+}
+
+// Corrección del peso de la piel desde el módulo Pieles: peso antes y después, quién y cuándo.
+model PielEdicion {
+  id             String   @id @default(uuid()) @db.Uuid
+  eventoId       String   @map("evento_id") @db.Uuid
+  pesoAnteriorKg Decimal  @map("peso_anterior_kg") @db.Decimal(12, 2)
+  pesoNuevoKg    Decimal  @map("peso_nuevo_kg") @db.Decimal(12, 2)
+  editedById     String   @map("edited_by") @db.Uuid
+  editedAt       DateTime @default(now()) @map("edited_at") @db.Timestamptz(6)
+
+  evento OrdenBeneficioEvento @relation(fields: [eventoId], references: [id])
+
+  @@index([eventoId])
+  @@map("piel_edicion")
+}
+
+// Traslado de una PIEZA de canal entre cavas: deja constancia de quién lo
+// hizo, cuándo, de dónde a dónde y por qué motivo, para trazabilidad real
+// del inventario. Es por pieza (no por animal) porque CIZQ y CDER de una
+// misma media canal pueden estar en cavas distintas.
+model CanalTraslado {
+  id          String   @id @default(uuid()) @db.Uuid
+  plantId     String   @map("plant_id") @db.Uuid
+  piezaId     String   @map("canal_pieza_id") @db.Uuid
+  cavaOrigen  String?  @map("cava_origen")
+  cavaDestino String   @map("cava_destino")
+  motivo      String
+  operatorId  String   @map("operator_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  pieza CanalPieza @relation(fields: [piezaId], references: [id])
+
+  @@index([piezaId])
+  @@index([plantId, createdAt])
+  @@map("canal_traslado")
+}
+
+// Checklist de subproductos generado automáticamente al caer cada animal:
+// una fila por cada producto del catálogo (ver subproducto-items.ts). Se
+// marca por unidad, o se pesa en kilos, según el producto.
+model SubproductoItem {
+  id           String    @id @default(uuid()) @db.Uuid
+  eventoId     String    @map("orden_beneficio_evento_id") @db.Uuid
+  tipo         String    @db.VarChar(60)
+  marcado      Boolean   @default(false)
+  pesoKg       Decimal?  @map("peso_kg") @db.Decimal(12, 2)
+  cava         String?
+  registradoAt DateTime? @map("registrado_at") @db.Timestamptz(6)
+  operatorId   String?   @map("operator_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  evento OrdenBeneficioEvento @relation(fields: [eventoId], references: [id], onDelete: Cascade)
+
+  @@unique([eventoId, tipo])
+  @@index([eventoId])
+  @@map("subproducto_item")
+}
+
+// Peso del canal caliente por PIEZA de cada animal. Canal completa = 1 pieza
+// (canal); media canal = 2 piezas (cizq izquierda, cder derecha). El tipo de
+// canal vive en OrdenBeneficioEvento.canalTipo (por animal). La bodega/cava/
+// destino/observaciones son por PIEZA: CIZQ y CDER pueden ir a cavas distintas.
+model CanalPieza {
+  id         String         @id @default(uuid()) @db.Uuid
+  eventoId   String         @map("orden_beneficio_evento_id") @db.Uuid
+  pieza      CanalPiezaTipo
+  pesoKg     Decimal        @map("peso_kg") @db.Decimal(12, 2)
+  // Consecutivo diario del animal al momento de pesar (mismo orden en que se
+  // tumbó/pesó): ya no se elige a mano, viaja automáticamente con el animal.
+  turno      Int?
+  weighedAt  DateTime       @default(now()) @map("weighed_at") @db.Timestamptz(6)
+  operatorId String         @map("operator_id") @db.Uuid
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  bodega        String?
+  // Dueño tras un traslado a la bodega de otro cliente (null = el cliente de la orden de beneficio).
+  cliente       String?
+  cava          String?
+  destino       String?
+  observaciones String?
+
+  evento        OrdenBeneficioEvento    @relation(fields: [eventoId], references: [id])
+  trasladosCava CanalTraslado[]
+  despacho      DispatchOrderItem?
+  despachoCanal CanalDispatchOrderItem?
+  ediciones     CanalPiezaEdicion[]
+  transfers     BodegaTransferItem[]
+
+  @@unique([eventoId, pieza])
+  @@index([eventoId])
+  @@map("canal_pieza")
+}
+
+// Corrección de una pieza ya pesada (peso, destino, pieza, tipo del animal u observaciones):
+// guarda cómo estaba antes, cómo quedó, quién y cuándo.
+model CanalPiezaEdicion {
+  id                    String   @id @default(uuid()) @db.Uuid
+  piezaId               String   @map("canal_pieza_id") @db.Uuid
+  pesoAnteriorKg        Decimal  @map("peso_anterior_kg") @db.Decimal(12, 2)
+  pesoNuevoKg           Decimal  @map("peso_nuevo_kg") @db.Decimal(12, 2)
+  destinoAnterior       String?  @map("destino_anterior")
+  destinoNuevo          String?  @map("destino_nuevo")
+  piezaAnterior         String?  @map("pieza_anterior")
+  piezaNueva            String?  @map("pieza_nueva")
+  tipoAnterior          String?  @map("tipo_anterior")
+  tipoNuevo             String?  @map("tipo_nuevo")
+  observacionesAnterior String?  @map("observaciones_anterior")
+  observacionesNueva    String?  @map("observaciones_nueva")
+  editedById            String   @map("edited_by") @db.Uuid
+  editedAt              DateTime @default(now()) @map("edited_at") @db.Timestamptz(6)
+
+  pieza CanalPieza @relation(fields: [piezaId], references: [id], onDelete: Cascade)
+
+  @@index([piezaId])
+  @@map("canal_pieza_edicion")
+}
+
+// ====================== HISTÓRICO SACRIFICIO ======================
+
+// Hoja BENEFICIO del Excel "BENEFICIO BOVINOS": una fila por guía/lote
+// beneficiado. Semana, total reses, promedio, rendimiento y total sacrificio
+// se calculan; la tarifa queda guardada en la fila (la vigente al registrarla).
+model HistoricoBeneficio {
+  id               String    @id @default(uuid()) @db.Uuid
+  plantId          String    @map("plant_id") @db.Uuid
+  fecha            DateTime  @db.Date
+  proveedor        String?
+  firmador         String?
+  cliente          String?
+  granja           String?
+  municipio        String?
+  guiaIca          String?   @map("guia_ica")
+  lote             Int?
+  novillo          Int       @default(0)
+  novilla          Int       @default(0)
+  vaca             Int       @default(0)
+  toro             Int       @default(0)
+  bufalo           Int       @default(0)
+  pieles           Int?
+  pesoPieKg        Decimal?  @map("peso_pie_kg") @db.Decimal(12, 2)
+  pesoCalienteKg   Decimal?  @map("peso_caliente_kg") @db.Decimal(12, 2)
+  tarifa           Decimal?  @db.Decimal(14, 2)
+  // Orden de beneficio de la que se generó la fila automáticamente al
+  // terminar Canal Caliente (null = fila importada del Excel o digitada).
+  ordenBeneficioId String?   @unique @map("orden_beneficio_id") @db.Uuid
+  createdById      String?   @map("created_by") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([plantId, fecha])
+  @@map("historico_beneficio")
+}
+
+// Hoja TARIFAS (tabla CLIENTE / VALOR BASE): tarifa de sacrificio por firmador.
+model HistoricoTarifa {
+  id        String   @id @default(uuid()) @db.Uuid
+  plantId   String   @map("plant_id") @db.Uuid
+  cliente   String
+  valorBase Decimal  @map("valor_base") @db.Decimal(14, 2)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([plantId, cliente])
+  @@map("historico_tarifa")
+}
+
+// Hoja RETOMAS: subproductos que se retoman por firmador y fecha. Los valores
+// unitarios se guardan en la fila (salen de la tarifa del firmador, pero en
+// la hoja a veces se digitaban a mano); los totales se calculan.
+model HistoricoRetoma {
+  id                 String    @id @default(uuid()) @db.Uuid
+  plantId            String    @map("plant_id") @db.Uuid
+  fecha              DateTime  @db.Date
+  firmador           String?
+  reses              Int       @default(0)
+  cabezas            Int?
+  despojos           Int?
+  libros             Int?
+  pielesKg           Decimal?  @map("pieles_kg") @db.Decimal(12, 2)
+  viscerasRojas      Int?      @map("visceras_rojas")
+  seboKg             Decimal?  @map("sebo_kg") @db.Decimal(12, 2)
+  valorCabezas       Decimal   @default(0) @map("valor_cabezas") @db.Decimal(14, 2)
+  valorDespojos      Decimal   @default(0) @map("valor_despojos") @db.Decimal(14, 2)
+  valorLibros        Decimal   @default(0) @map("valor_libros") @db.Decimal(14, 2)
+  valorPieles        Decimal   @default(0) @map("valor_pieles") @db.Decimal(14, 2)
+  valorViscerasRojas Decimal   @default(0) @map("valor_visceras_rojas") @db.Decimal(14, 2)
+  valorSebo          Decimal   @default(0) @map("valor_sebo") @db.Decimal(14, 2)
+  createdById        String?   @map("created_by") @db.Uuid
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  @@index([plantId, fecha])
+  @@map("historico_retoma")
+}
+
+// Hoja TARIFAS (tabla CLIENTES / CABEZAS / DESPOJOS / LIBROS / PIELES / SEBO /
+// VISCERA ROJA): valor unitario de cada subproducto retomado por firmador.
+model HistoricoTarifaSubproducto {
+  id            String   @id @default(uuid()) @db.Uuid
+  plantId       String   @map("plant_id") @db.Uuid
+  cliente       String
+  cabezas       Decimal  @default(0) @db.Decimal(14, 2)
+  despojos      Decimal  @default(0) @db.Decimal(14, 2)
+  libros        Decimal  @default(0) @db.Decimal(14, 2)
+  pieles        Decimal  @default(0) @db.Decimal(14, 2)
+  sebo          Decimal  @default(0) @db.Decimal(14, 2)
+  viscerasRojas Decimal  @default(0) @map("visceras_rojas") @db.Decimal(14, 2)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([plantId, cliente])
+  @@map("historico_tarifa_subproducto")
+}
+
+// ==================== TALLERES: PRECIOS, TARIFAS Y COSTOS ====================
+
+// Lista de precios de venta por kg. Rige desde su fecha hasta que empiece otra del
+// mismo alcance; la de un cliente prima sobre la general para ese cliente.
+model PrecioLista {
+  id            String   @id @default(uuid()) @db.Uuid
+  plantId       String   @map("plant_id") @db.Uuid
+  clienteId     String?  @map("cliente_id") @db.Uuid
+  nombre        String
+  vigenteDesde  DateTime @map("vigente_desde") @db.Date
+  observaciones String?
+  createdById   String   @map("created_by") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente Cliente?          @relation(fields: [clienteId], references: [id])
+  items   PrecioListaItem[]
+
+  @@index([plantId, vigenteDesde])
+  @@map("precio_lista")
+}
+
+model PrecioListaItem {
+  id        String  @id @default(uuid()) @db.Uuid
+  listaId   String  @map("lista_id") @db.Uuid
+  productId String  @map("product_id") @db.Uuid
+  precioKg  Decimal @default(0) @map("precio_kg") @db.Decimal(14, 2)
+
+  lista   PrecioLista @relation(fields: [listaId], references: [id], onDelete: Cascade)
+  product Product     @relation(fields: [productId], references: [id])
+
+  @@unique([listaId, productId])
+  @@map("precio_lista_item")
+}
+
+// Cantidad sobre la que se cobra una tarifa.
+enum TarifaBase {
+  kg_frio
+  kg_entrada
+  kg
+  kg_empacado
+  unidad
+  canal
+}
+
+// Tarifa de un concepto de proceso (desposte, inyección, porcionado, cajas, bolsas…).
+// Un cambio de valor es una fila nueva con su fecha de vigencia: queda el historial.
+model TarifaProceso {
+  id           String     @id @default(uuid()) @db.Uuid
+  plantId      String     @map("plant_id") @db.Uuid
+  clienteId    String?    @map("cliente_id") @db.Uuid
+  categoria    String
+  concepto     String
+  base         TarifaBase
+  valor        Decimal    @db.Decimal(14, 2)
+  vigenteDesde DateTime   @map("vigente_desde") @db.Date
+  activo       Boolean    @default(true)
+  createdById  String     @map("created_by") @db.Uuid
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente Cliente? @relation(fields: [clienteId], references: [id])
+
+  @@index([plantId, concepto, vigenteDesde])
+  @@map("tarifa_proceso")
+}
+
+// Reglas de un corte (general o por cliente): retoma (resta del TCA), piking y congelación.
+model ReglaCorte {
+  id           String   @id @default(uuid()) @db.Uuid
+  plantId      String   @map("plant_id") @db.Uuid
+  clienteId    String?  @map("cliente_id") @db.Uuid
+  productId    String   @map("product_id") @db.Uuid
+  retoma       Boolean  @default(false)
+  piking       Boolean  @default(false)
+  congelacion  Boolean  @default(false)
+  // Kilos que se congelan habitualmente; null = todo el corte.
+  kgCongelados Decimal? @map("kg_congelados") @db.Decimal(12, 2)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  cliente Cliente? @relation(fields: [clienteId], references: [id], onDelete: Cascade)
+  product Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([plantId, productId])
+  @@map("regla_corte")
+}
+
+// Forma en que se liquida el ganado de un lote.
+enum CostoGanadoMetodo {
+  kg_pie
+  kg_finca
+  kg_canal
+  por_animal
+  valor_total
+}
+
+// Costo del ganado de una orden de beneficio. valorUnitario es $/kg, $/animal o el
+// valor total, según el método; se reparte entre los animales por su peso.
+model CostoGanado {
+  id               String            @id @default(uuid()) @db.Uuid
+  plantId          String            @map("plant_id") @db.Uuid
+  ordenBeneficioId String            @unique @map("orden_beneficio_id") @db.Uuid
+  metodo           CostoGanadoMetodo
+  valorUnitario    Decimal           @map("valor_unitario") @db.Decimal(16, 2)
+  pesoFincaKg      Decimal?          @map("peso_finca_kg") @db.Decimal(12, 2)
+  proveedor        String?
+  referencia       String?
+  observaciones    String?
+  createdById      String            @map("created_by") @db.Uuid
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  ordenBeneficio OrdenBeneficio @relation(fields: [ordenBeneficioId], references: [id], onDelete: Cascade)
+
+  @@index([plantId])
+  @@map("costo_ganado")
+}
+
+// Cantidad digitada de un concepto con tarifa (cajas, bolsas, termoformados…) en un lote
+// de desposte (OP) o un proceso de acondicionamiento (OT). Reemplaza la cantidad
+// calculada; el valor sale de la tarifa vigente salvo que se fije uno propio.
+model ServicioManual {
+  id                String   @id @default(uuid()) @db.Uuid
+  plantId           String   @map("plant_id") @db.Uuid
+  productionOrderId String?  @map("production_order_id") @db.Uuid
+  transferOrderId   String?  @map("transfer_order_id") @db.Uuid
+  concepto          String
+  cantidad          Decimal  @db.Decimal(12, 2)
+  valorUnitario     Decimal? @map("valor_unitario") @db.Decimal(14, 2)
+  createdById       String   @map("created_by") @db.Uuid
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  productionOrder ProductionOrder? @relation(fields: [productionOrderId], references: [id], onDelete: Cascade)
+  transferOrder   TransferOrder?   @relation(fields: [transferOrderId], references: [id], onDelete: Cascade)
+
+  @@index([productionOrderId])
+  @@index([transferOrderId])
+  @@map("servicio_manual")
+}
+
+// Bitácora de cambios en los maestros y valores de los talleres (precios, tarifas,
+// reglas, costo de ganado, cantidades): quién, cuándo, qué y con qué valores.
+model TallerActividad {
+  id         String   @id @default(uuid()) @db.Uuid
+  plantId    String   @map("plant_id") @db.Uuid
+  userId     String   @map("user_id") @db.Uuid
+  accion     String
+  entidad    String
+  referencia String?
+  detalle    Json?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([plantId, createdAt])
+  @@map("taller_actividad")
+}
