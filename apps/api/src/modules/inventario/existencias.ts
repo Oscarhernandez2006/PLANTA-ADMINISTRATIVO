@@ -40,7 +40,7 @@ export interface Existencia {
  * muestran en ningún nivel del inventario.
  */
 export const rotuladoLibre = { despacho: { is: null }, traslado: { is: null }, canastilla: { is: { cerradaAt: { not: null }, despacho: { is: null }, traslado: { is: null } } } } satisfies Prisma.RotuladoEtiquetaWhereInput;
-export const acondLibre = { despacho: { is: null }, canastilla: { is: { cerradaAt: { not: null }, despacho: { is: null } } } } satisfies Prisma.AcondicionamientoEtiquetaWhereInput;
+export const acondLibre = { despacho: { is: null }, traslado: { is: null }, canastilla: { is: { cerradaAt: { not: null }, despacho: { is: null }, traslado: { is: null } } } } satisfies Prisma.AcondicionamientoEtiquetaWhereInput;
 const reciboEnInventario = { deletedAt: null, status: DispatchOrderStatus.facturado, bodegaId: { not: null } };
 
 export const r2 = (n: number) => Math.round(n * 100) / 100;

@@ -220,7 +220,8 @@ export class EtiquetasService {
           tienda: { select: { codigo: true, nombre: true } },
           bodega: { select: { code: true, nombre: true } },
           despacho: dcInclude,
-          canastilla: { select: { numero: true, codigo: true, netoKg: true, cerradaAt: true, cerradaById: true, despacho: dcInclude } },
+          traslado: { include: { transferOrder: { select: { otNumber: true } } } },
+          canastilla: { select: { numero: true, codigo: true, netoKg: true, cerradaAt: true, cerradaById: true, traslado: { include: { transferOrder: { select: { otNumber: true } } } }, despacho: dcInclude } },
           conditioningOrder: {
             include: {
               transferOrder: {
@@ -298,7 +299,8 @@ export class EtiquetasService {
           },
         })
       : null;
-    const traslado = des ? (des.traslado ?? des.canastilla?.traslado ?? null) : null;
+    // Re-acondicionamiento: un paquete acondicionado también puede estar en una OT.
+    const traslado = des ? (des.traslado ?? des.canastilla?.traslado ?? null) : (acond!.traslado ?? acond!.canastilla?.traslado ?? null);
     const otNumber = traslado?.transferOrder.otNumber ?? null;
     const transformada = otNumber
       ? await this.prisma.conditioningOrder.findFirst({
@@ -568,7 +570,7 @@ export class EtiquetasService {
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.acondicionamientoEtiqueta.findMany({
-        where: { plantId: ctx.plantId, deletedAt: null, despacho: null, OR: [{ canastillaId: null }, { canastilla: { cerradaAt: null } }] },
+        where: { plantId: ctx.plantId, deletedAt: null, despacho: null, traslado: null, OR: [{ canastillaId: null }, { canastilla: { cerradaAt: null } }] },
         select: { ...select, conditioningOrder: { select: { id: true, ocNumber: true, status: true, cliente: { select: { concepto: true } } } } },
         orderBy: { createdAt: 'asc' },
       }),
@@ -621,7 +623,7 @@ export class EtiquetasService {
       }),
       this.prisma.acondicionamientoEtiqueta.findFirst({
         where: { id, plantId: ctx.plantId },
-        select: { id: true, codigo: true, deletedAt: true, despacho: dcSel, canastilla: { select: { id: true, codigo: true, cerradaAt: true, taraKg: true, despacho: dcSel } } },
+        select: { id: true, codigo: true, deletedAt: true, traslado: otSel, despacho: dcSel, canastilla: { select: { id: true, codigo: true, cerradaAt: true, taraKg: true, traslado: otSel, despacho: dcSel } } },
       }),
     ]);
     const e = des ?? acond;
@@ -629,7 +631,7 @@ export class EtiquetasService {
     if (e.deletedAt) throw new BadRequestException('La etiqueta ya fue eliminada.');
     const despacho = des ? (des.despacho ?? des.canastilla?.despacho) : (acond!.despacho ?? acond!.canastilla?.despacho);
     if (despacho) throw new BadRequestException(`La etiqueta está en el despacho DC${despacho.canalDispatchOrder.dcNumber}. Quítala del despacho antes de eliminarla.`);
-    const traslado = des ? (des.traslado ?? des.canastilla?.traslado) : null;
+    const traslado = e.traslado ?? e.canastilla?.traslado;
     if (traslado) throw new BadRequestException(`La etiqueta ya se trasladó a proceso (OT${traslado.transferOrder.otNumber}): no se puede eliminar.`);
     const codigos = [e.codigo, e.canastilla?.codigo].filter((c): c is string => !!c);
     const enPicking = codigos.length
@@ -688,7 +690,7 @@ export class EtiquetasService {
         orderBy: { fechaVencimiento: 'asc' },
       }),
       this.prisma.acondicionamientoEtiqueta.findMany({
-        where: { plantId: ctx.plantId, ...enInventario, OR: [{ canastillaId: null }, { canastilla: { despacho: null } }] },
+        where: { plantId: ctx.plantId, ...enInventario, traslado: null, OR: [{ canastillaId: null }, { canastilla: { despacho: null, traslado: null } }] },
         select: { ...select, conditioningOrder: { select: { ocNumber: true, cliente: { select: { concepto: true } } } }, canastilla: { select: { numero: true } } },
         orderBy: { fechaVencimiento: 'asc' },
       }),

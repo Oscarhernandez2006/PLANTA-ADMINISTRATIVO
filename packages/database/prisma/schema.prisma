@@ -724,6 +724,7 @@ model AcondicionamientoEtiqueta {
   createdBy         AppUser              @relation("acondEtiquetaCreatedBy", fields: [createdById], references: [id])
   deletedBy         AppUser?             @relation("acondEtiquetaDeletedBy", fields: [deletedById], references: [id])
   despacho          DispatchProductItem?
+  traslado          TransferOrderItem?
   bodegaTransfers   BodegaTransferItem[]
 
   @@unique([conditioningOrderId, productId, pieza], map: "acond_etiqueta_oc_producto_pieza_key")
@@ -760,6 +761,7 @@ model AcondicionamientoCanastilla {
   tienda            ClienteTienda               @relation(fields: [tiendaId], references: [id])
   etiquetas         AcondicionamientoEtiqueta[]
   despacho          DispatchProductItem?
+  traslado          TransferOrderItem?
   inventarios       InventoryOrderItem[]
 
   @@unique([conditioningOrderId, productId, numero], map: "acond_canastilla_oc_producto_numero_key")
@@ -774,6 +776,9 @@ model TransferOrderItem {
   transferOrderId String   @map("transfer_order_id") @db.Uuid
   etiquetaId      String?  @unique @map("etiqueta_id") @db.Uuid
   canastillaId    String?  @unique @map("canastilla_id") @db.Uuid
+  // Re-acondicionamiento: etiqueta o canastilla de Acondicionamiento que vuelve a proceso.
+  acondEtiquetaId   String? @unique @map("acond_etiqueta_id") @db.Uuid
+  acondCanastillaId String? @unique @map("acond_canastilla_id") @db.Uuid
   codigo          String
   productId       String   @map("product_id") @db.Uuid
   unds            Int
@@ -790,6 +795,8 @@ model TransferOrderItem {
   arrume        Arrume?             @relation(fields: [arrumeId], references: [id], onDelete: SetNull)
   etiqueta      RotuladoEtiqueta?   @relation(fields: [etiquetaId], references: [id])
   canastilla    RotuladoCanastilla? @relation(fields: [canastillaId], references: [id])
+  acondEtiqueta   AcondicionamientoEtiqueta?   @relation(fields: [acondEtiquetaId], references: [id])
+  acondCanastilla AcondicionamientoCanastilla? @relation(fields: [acondCanastillaId], references: [id])
   product       Product             @relation(fields: [productId], references: [id])
   createdBy     AppUser             @relation("transferItemCreatedBy", fields: [createdById], references: [id])
 

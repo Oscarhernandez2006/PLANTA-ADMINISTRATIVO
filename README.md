@@ -297,7 +297,11 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   bodegas) una etiqueta solo cuenta si está en una **canastilla cerrada** que no ha salido por
   despacho ni traslado a proceso; el nivel 4 es una fila por canastilla (barcode de la
   canastilla). En **Consultar etiqueta**, pistolear un paquete muestra su canastilla completa con
-  ese paquete preseleccionado (igual que pistolear la canastilla).
+  ese paquete preseleccionado (igual que pistolear la canastilla). **Re-acondicionamiento**: un
+  paquete o canastilla cerrada de acondicionamiento también se puede pistolear a una OT en la
+  estación (`transfer_order_item.acond_etiqueta_id / acond_canastilla_id`, migración
+  `20261212060000`); mientras esté en la OT sale del inventario y no se despacha, igual que las de
+  desposte, y la nueva OC conserva su fecha de sacrificio.
 - **Código de barras de etiquetas** (estación, `apps/api/src/common/codigo-barras.ts` del
   Operativo): desde la versión 1.1.6 las etiquetas nuevas llevan `OP{orden}{estación}{pesada}`
   (p. ej. `OP110001` = OP1, estación 1, pesada 1; `OC…` en acondicionamiento) y las canastillas
