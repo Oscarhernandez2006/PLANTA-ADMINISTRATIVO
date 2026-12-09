@@ -705,6 +705,7 @@ model AcondicionamientoEtiqueta {
   ref                 String?
   procesadoPara       String?   @map("procesado_para")
   impresa             Boolean   @default(true)
+  retoma              Boolean   @default(false)
   estacion            String?
   // Diseño con que se imprimió la etiqueta (1 = anterior, 2 = 6x6 de dic-2026).
   diseno              Int       @default(1)
@@ -1099,6 +1100,8 @@ model RotuladoEtiqueta {
   ref               String?
   procesadoPara     String?   @map("procesado_para")
   impresa           Boolean   @default(true)
+  // RETOMA: fue a la bodega de retoma de Agropecuaria (17) aunque la orden sea de otro cliente.
+  retoma              Boolean   @default(false)
   // Pieza etiquetada cuando la tienda ya tenía completo el producto.
   sobrante          Boolean   @default(false)
   canastillaId      String?   @map("canastilla_id") @db.Uuid
