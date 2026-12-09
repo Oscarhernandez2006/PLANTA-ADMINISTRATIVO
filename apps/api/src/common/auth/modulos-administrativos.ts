@@ -22,6 +22,7 @@ export const MODULOS_ADMINISTRATIVOS = [
   // 07. Embalaje
   '/embalaje/consultar-etiqueta',
   '/embalaje/etiquetas-por-vencer',
+  '/embalaje/etiquetas-pendientes',
   // 07B. Logística
   '/logistica/listar',
   '/logistica/registrar',

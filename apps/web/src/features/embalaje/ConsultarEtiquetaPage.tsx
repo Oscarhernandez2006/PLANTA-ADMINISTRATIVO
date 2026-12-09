@@ -47,10 +47,13 @@ export function ConsultarEtiquetaPage() {
   const valido = ES_CODIGO_ETIQUETA.test(texto.replace(/\s/g, ''));
 
   useEffect(() => setTexto(codigo), [codigo]);
-  // Etiqueta suelta: se abre de una vez; canastilla: se elige la pieza.
+  // Etiqueta suelta: se abre de una vez. Paquete en canastilla: se muestra la canastilla con ese
+  // paquete ya elegido. Canastilla pistoleada: se elige la pieza.
   useEffect(() => {
     const b = busqueda.data;
-    if (b && b.codigo === codigo && b.tipo !== 'canastilla' && b.piezas.length === 1 && id !== b.piezas[0].id) setParams({ codigo, id: b.piezas[0].id }, { replace: true });
+    if (!b || b.codigo !== codigo || id) return;
+    const abrir = b.piezaId ?? (b.tipo !== 'canastilla' && b.piezas.length === 1 ? b.piezas[0].id : null);
+    if (abrir) setParams({ codigo, id: abrir }, { replace: true });
   }, [busqueda.data, codigo, id, setParams]);
 
   const buscar = (e: React.FormEvent) => {
@@ -117,7 +120,8 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
           Canastilla {c.numero} · {c.orden} · {c.productoCodigo} - {c.productoNombre}
         </h2>
         <p className="text-xs text-muted-foreground">
-          Código {b.codigo} · {activas} piezas en inventario de {b.piezas.length}.{' '}
+          {c.codigo && c.codigo !== b.codigo ? <>Canastilla {c.codigo} (pistoleaste el paquete {b.codigo})</> : <>Código {b.codigo}</>}
+          {!c.cerrada && <span className="font-semibold text-amber-700"> · canastilla abierta (no cuenta en inventario)</span>} · {activas} piezas en inventario de {b.piezas.length}.{' '}
           {elegida ? `Viendo la pieza ${formatPieza(elegida.pieza)} (${elegida.codigo ?? '—'}).` : 'Elige la pieza que quieres ver.'}
         </p>
         {elegida && (

@@ -1,5 +1,5 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
-import { IsString, Length } from 'class-validator';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Post, Query, UseGuards } from '@nestjs/common';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsString, IsUUID, Length } from 'class-validator';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -11,7 +11,15 @@ class EliminarEtiquetaDto {
   pin!: string;
 }
 
-/** 07 Embalaje → 07.2 Consultar etiqueta (con eliminación) y 07.4 Etiquetas por vencer. */
+class EliminarPendientesDto extends EliminarEtiquetaDto {
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Selecciona al menos una etiqueta.' })
+  @ArrayMaxSize(2000)
+  @IsUUID('4', { each: true })
+  ids!: string[];
+}
+
+/** 07 Embalaje → 07.2 Consultar etiqueta (con eliminación), 07.4 Etiquetas por vencer y 07.5 Etiquetas pendientes. */
 @UseGuards(JwtAuthGuard)
 @Controller('embalaje/etiquetas')
 export class EmbalajeController {
@@ -27,6 +35,18 @@ export class EmbalajeController {
   @Get('por-vencer')
   porVencer(@CurrentUser() user: AuthContext, @Query('dias') dias?: string, @Query('cliente') cliente?: string) {
     return this.service.porVencer(user, dias, cliente);
+  }
+
+  /** Paquetes que no quedaron en canastilla cerrada, por orden. */
+  @Get('pendientes')
+  pendientes(@CurrentUser() user: AuthContext) {
+    return this.service.pendientes(user);
+  }
+
+  /** Elimina varias etiquetas pendientes con un solo PIN (POST porque DELETE con cuerpo grande no es portable). */
+  @Post('pendientes/eliminar')
+  eliminarPendientes(@CurrentUser() user: AuthContext, @Body() dto: EliminarPendientesDto) {
+    return this.service.eliminarPendientes(user, dto.ids, dto.pin);
   }
 
   /** Hoja de vida completa de la etiqueta. */

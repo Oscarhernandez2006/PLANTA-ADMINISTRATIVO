@@ -18,6 +18,7 @@ import { RegistrarOIPage } from './features/logistica/RegistrarOIPage';
 import { EditarOIPage } from './features/logistica/EditarOIPage';
 import { ConsultarEtiquetaPage } from './features/embalaje/ConsultarEtiquetaPage';
 import { EtiquetasPorVencerPage } from './features/embalaje/EtiquetasPorVencerPage';
+import { EtiquetasPendientesPage } from './features/embalaje/EtiquetasPendientesPage';
 import { InformeCanalCalientePage, InformeCanalFriaPage } from './features/despacho/InformeCanalesPage';
 import { InformeCanalCalienteDetallePage, InformeCanalFriaDetallePage } from './features/despacho/InformeCanalDetallePage';
 import { InformeProductosPage } from './features/despacho/InformeProductosPage';
@@ -90,6 +91,7 @@ const router = createBrowserRouter([
       { path: 'logistica/editar/:id', element: <EditarOIPage /> },
       { path: 'embalaje/consultar-etiqueta', element: <ConsultarEtiquetaPage /> },
       { path: 'embalaje/etiquetas-por-vencer', element: <EtiquetasPorVencerPage /> },
+      { path: 'embalaje/etiquetas-pendientes', element: <EtiquetasPendientesPage /> },
       { path: 'despacho/informe-canal-caliente', element: <InformeCanalCalientePage /> },
       { path: 'despacho/informe-canal-caliente/:id', element: <InformeCanalCalienteDetallePage /> },
       { path: 'despacho/informe-canal-fria', element: <InformeCanalFriaPage /> },

@@ -67,6 +67,7 @@ const ordenProduccion: NavItem[] = [
 const embalaje: NavItem[] = [
   { codigo: '07.2', to: '/embalaje/consultar-etiqueta', label: 'Consultar etiqueta', icon: Search, disponible: true },
   { codigo: '07.4', to: '/embalaje/etiquetas-por-vencer', label: 'Etiquetas por vencer', icon: Recycle, disponible: true },
+  { codigo: '07.5', to: '/embalaje/etiquetas-pendientes', label: 'Etiquetas pendientes', icon: PackageOpen, disponible: true },
 ];
 
 /** 08A. Despacho: informes primero; luego órdenes de despacho (listar, registrar, editar) y guías. */

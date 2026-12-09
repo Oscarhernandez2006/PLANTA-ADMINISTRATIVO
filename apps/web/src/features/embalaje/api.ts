@@ -21,7 +21,10 @@ export interface PiezaEncontrada {
 export interface BusquedaEtiqueta {
   tipo: 'pieza' | 'acondicionamiento' | 'canastilla';
   codigo: string;
-  canastilla: { numero: number; orden: string; productoCodigo: string; productoNombre: string } | null;
+  /** Al pistolear un paquete que está en canastilla, la API devuelve la canastilla completa. */
+  canastilla: { id: string; codigo: string | null; numero: number; cerrada: boolean; orden: string; productoCodigo: string; productoNombre: string } | null;
+  /** Pieza pistoleada (para abrirla de una vez); null si se pistoleó la canastilla. */
+  piezaId: string | null;
   piezas: PiezaEncontrada[];
 }
 
@@ -215,5 +218,59 @@ export function useEtiquetasPorVencer(dias: string, cliente: string) {
     queryKey: ['embalaje', 'etiquetas', 'por-vencer', dias, cliente],
     queryFn: async () => (await api.get<EtiquetasPorVencer>('/embalaje/etiquetas/por-vencer', { params: { dias: dias || undefined, cliente: cliente || undefined } })).data,
     placeholderData: keepPreviousData,
+  });
+}
+
+/* 07.5 Etiquetas pendientes: paquetes impresos que no quedaron en una canastilla cerrada. */
+export interface EtiquetaPendiente {
+  id: string;
+  tipo: 'desposte' | 'acondicionamiento';
+  codigo: string | null;
+  pieza: number;
+  productoCodigo: string;
+  productoNombre: string;
+  tienda: string;
+  empaque: string;
+  netoKg: number;
+  estacion: string | null;
+  impresa: boolean;
+  /** Número de la canastilla abierta en que quedó; null = suelta. */
+  canastilla: number | null;
+  usuario: string;
+  fecha: string;
+}
+
+export interface OrdenPendiente {
+  ordenId: string;
+  orden: string;
+  tipo: 'desposte' | 'acondicionamiento';
+  cliente: string;
+  activa: boolean;
+  unds: number;
+  kg: number;
+  sinCanastilla: number;
+  canastillasAbiertas: number;
+  etiquetas: EtiquetaPendiente[];
+}
+
+export interface EtiquetasPendientes {
+  ordenes: OrdenPendiente[];
+  totales: { ordenes: number; etiquetas: number; kg: number };
+}
+
+export function useEtiquetasPendientes() {
+  return useQuery({
+    queryKey: ['embalaje', 'etiquetas', 'pendientes'],
+    queryFn: async () => (await api.get<EtiquetasPendientes>('/embalaje/etiquetas/pendientes')).data,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Elimina varias etiquetas pendientes con un solo PIN. */
+export function useEliminarPendientes() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { ids: string[]; pin: string }) => (await api.post<{ eliminadas: number; errores: { id: string; error: string }[] }>('/embalaje/etiquetas/pendientes/eliminar', input)).data,
+    onSuccess: () => void Promise.all([qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }), qc.invalidateQueries({ queryKey: ['inventario'] })]),
   });
 }

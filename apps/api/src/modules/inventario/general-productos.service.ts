@@ -89,15 +89,26 @@ export class GeneralProductosService {
     return { generadoAt: new Date().toISOString(), fecha: hoy, cliente, producto, ordenes, totales: { ordenes: ordenes.length, unidades: ordenes.reduce((s, o) => s + o.unidades, 0), kg: r2(ordenes.reduce((s, o) => s + o.kg, 0)) } };
   }
 
-  /** Nivel 4: los códigos de barras (empaques) de un producto del cliente en una orden. */
+  /** Nivel 4: las canastillas cerradas (código QR) de un producto del cliente en una orden; en posta, cada ítem del recibo. */
   async empaques(ctx: AuthContext, clienteId: string, codigo: string, orden: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_GENERAL_PRODUCTOS);
     const cliente = await this.cliente(clienteId);
     const filas = (await existenciasProductos(this.prisma, ctx, { clienteId })).filter((f) => f.producto.codigo === codigo && f.orden === orden.toUpperCase());
     const hoy = plantToday();
-    const empaques = filas
-      .map((f) => ({ id: f.id, tipo: f.tipo, codigo: f.codigo, canastilla: f.canastilla, bodega: f.bodega.nombre, unidades: f.unidades, kg: r2(f.kg), fechaSacrificio: dia(f.fechaSacrificio), fechaProduccion: dia(f.fechaProduccion), fechaVencimiento: dia(f.fechaVencimiento), dias: f.fechaVencimiento ? diasEntre(hoy, dia(f.fechaVencimiento)!) : null }))
-      .sort((a, b) => (a.canastilla ?? '').localeCompare(b.canastilla ?? '', 'es', { numeric: true }) || (a.codigo ?? '').localeCompare(b.codigo ?? '', 'es', { numeric: true }));
+    const m = new Map<string, { id: string; tipo: Existencia['tipo']; codigo: string | null; canastilla: string | null; bodega: string; unidades: number; kg: number; fechaSacrificio: string | null; fechaProduccion: string | null; fechaVencimiento: string | null }>();
+    for (const f of filas) {
+      const k = f.canastillaId ?? f.id;
+      const e = m.get(k) ?? { id: k, tipo: f.tipo, codigo: f.canastillaId ? f.canastilla : f.codigo, canastilla: f.canastillaId ? f.canastilla : null, bodega: f.bodega.nombre, unidades: 0, kg: 0, fechaSacrificio: null, fechaProduccion: null, fechaVencimiento: null };
+      e.unidades += f.unidades;
+      e.kg += f.kg;
+      e.fechaSacrificio = masAntigua(e.fechaSacrificio, dia(f.fechaSacrificio));
+      e.fechaProduccion = masAntigua(e.fechaProduccion, dia(f.fechaProduccion));
+      e.fechaVencimiento = masAntigua(e.fechaVencimiento, dia(f.fechaVencimiento));
+      m.set(k, e);
+    }
+    const empaques = [...m.values()]
+      .map((e) => ({ ...e, kg: r2(e.kg), dias: e.fechaVencimiento ? diasEntre(hoy, e.fechaVencimiento) : null }))
+      .sort((a, b) => (a.codigo ?? '').localeCompare(b.codigo ?? '', 'es', { numeric: true }));
     return { generadoAt: new Date().toISOString(), fecha: hoy, cliente, producto: filas[0]?.producto ?? { codigo, nombre: '', categoria: null }, orden: orden.toUpperCase(), empaques, totales: { empaques: empaques.length, unidades: empaques.reduce((s, e) => s + e.unidades, 0), kg: r2(empaques.reduce((s, e) => s + e.kg, 0)) } };
   }
 }

@@ -269,7 +269,7 @@ function Ordenes({ d }: { d: NivelOrdenes }) {
               <tr key={o.orden} className={cn(tr, o.dias != null && o.dias < 0 && 'bg-red-50/70', o.dias != null && o.dias >= 0 && o.dias <= 3 && 'bg-amber-50/70')}>
                 <td className="text-muted-foreground">{pad(k + 1, d.ordenes.length)}</td>
                 <td className="font-semibold">
-                  <Link to={`${RUTA_GENERAL_PRODUCTOS}/${d.cliente.id}/${encodeURIComponent(d.producto.codigo)}/${o.orden}`} className={cn(filtro, 'mr-2')} title={`Empaques de la ${o.orden}`} aria-label={`Ver empaques de la ${o.orden}`}>
+                  <Link to={`${RUTA_GENERAL_PRODUCTOS}/${d.cliente.id}/${encodeURIComponent(d.producto.codigo)}/${o.orden}`} className={cn(filtro, 'mr-2')} title={`Canastillas de la ${o.orden}`} aria-label={`Ver canastillas de la ${o.orden}`}>
                     <Filter className="size-4" />
                   </Link>
                   {o.orden}
@@ -307,8 +307,9 @@ function Ordenes({ d }: { d: NivelOrdenes }) {
 }
 
 function Empaques({ d }: { d: NonNullable<ReturnType<typeof useInvEmpaques>['data']> }) {
-  if (!d.empaques.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">La {d.orden} ya no tiene empaques de {d.producto.nombre} en existencia.</p>;
-  const conCanastilla = d.empaques.some((e) => e.canastilla);
+  if (!d.empaques.length) return <p className="px-5 py-10 text-center text-sm text-muted-foreground">La {d.orden} ya no tiene canastillas de {d.producto.nombre} en existencia.</p>;
+  // Inventario = canastillas cerradas: el barcode de la fila es el de la canastilla (en posta, el del ítem del recibo).
+  const conCanastilla = false;
   return (
     <div className="scrollbar-app overflow-x-auto">
       <table className="w-full text-sm">
@@ -316,7 +317,7 @@ function Empaques({ d }: { d: NonNullable<ReturnType<typeof useInvEmpaques>['dat
           <tr>
             <th>No.</th>
             <th>Orden No.</th>
-            <th>Barcode</th>
+            <th>Barcode canastilla</th>
             {conCanastilla && <th>Canastilla</th>}
             <th>Bodega</th>
             <th className="text-right">Piezas</th>
@@ -334,7 +335,7 @@ function Empaques({ d }: { d: NonNullable<ReturnType<typeof useInvEmpaques>['dat
                 <td>{d.orden}</td>
                 <td className="font-mono font-semibold">
                   {e.codigo && e.tipo !== 'posta' ? (
-                    <Link to={`/embalaje/consultar-etiqueta?codigo=${encodeURIComponent(e.codigo)}`} className="text-primary underline-offset-2 hover:underline" title="Ver la hoja de vida de la etiqueta">
+                    <Link to={`/embalaje/consultar-etiqueta?codigo=${encodeURIComponent(e.codigo)}`} className="text-primary underline-offset-2 hover:underline" title="Ver la canastilla en Consultar etiqueta">
                       {e.codigo}
                     </Link>
                   ) : (
@@ -356,7 +357,7 @@ function Empaques({ d }: { d: NonNullable<ReturnType<typeof useInvEmpaques>['dat
         <tfoot className={tfoot}>
           <tr>
             <td colSpan={conCanastilla ? 5 : 4} className="text-right">
-              Totales · {fmtEntero(d.totales.empaques)} empaques
+              Totales · {fmtEntero(d.totales.empaques)} {d.totales.empaques === 1 ? 'canastilla' : 'canastillas'}
             </td>
             <td className="text-right tabular-nums">{fmtEntero(d.totales.unidades)}</td>
             <td className="text-right tabular-nums text-sm">{kg2.format(d.totales.kg)}</td>

@@ -33,8 +33,14 @@ export interface Existencia {
   kg: number;
 }
 
-export const rotuladoLibre = { despacho: { is: null }, traslado: { is: null }, OR: [{ canastillaId: null }, { canastilla: { despacho: { is: null }, traslado: { is: null } } }] } satisfies Prisma.RotuladoEtiquetaWhereInput;
-export const acondLibre = { despacho: { is: null }, OR: [{ canastillaId: null }, { canastilla: { despacho: { is: null } } }] } satisfies Prisma.AcondicionamientoEtiquetaWhereInput;
+/*
+ * Inventario = canastillas cerradas. Una etiqueta (paquete) solo cuenta cuando está en una
+ * canastilla cerrada que no ha salido por despacho ni por traslado a proceso; las que siguen
+ * sueltas o en canastilla abierta son "pendientes" (Embalaje → Etiquetas pendientes) y no se
+ * muestran en ningún nivel del inventario.
+ */
+export const rotuladoLibre = { despacho: { is: null }, traslado: { is: null }, canastilla: { is: { cerradaAt: { not: null }, despacho: { is: null }, traslado: { is: null } } } } satisfies Prisma.RotuladoEtiquetaWhereInput;
+export const acondLibre = { despacho: { is: null }, canastilla: { is: { cerradaAt: { not: null }, despacho: { is: null } } } } satisfies Prisma.AcondicionamientoEtiquetaWhereInput;
 const reciboEnInventario = { deletedAt: null, status: DispatchOrderStatus.facturado, bodegaId: { not: null } };
 
 export const r2 = (n: number) => Math.round(n * 100) / 100;
