@@ -477,6 +477,21 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   corte). Código único por planta. Eliminar borra si el producto no tiene etiquetas, órdenes,
   precios ni clientes; con registros lo inactiva. API `GET/POST /api/configuracion/productos`,
   `GET /siguiente-codigo?categoria=<id>`, `PATCH/DELETE /:id`. Permiso `/configuracion/productos`.
+  **Productos por cliente** (`?cliente=<id>`, combobox "Cliente" en los filtros): la lista pasa a
+  ser los productos del cliente (`ClienteProducto`, los que la estación le deja etiquetar) con su
+  **PLU** y **nombre para el cliente**. Esos dos datos son los que imprimen las etiquetas ZPL de
+  desposte y acondicionamiento y los que muestran los informes del cliente (desposte/embalaje,
+  acondicionamiento, despacho posta, inventario por bodega); vacíos ⇒ código y nombre globales
+  (Agropecuaria Santacruz: PLU = código). Botones: **Agregar del catálogo** (marcar varios y
+  escribir PLU/nombre), **Registrar producto** (lo crea y lo deja en el cliente con su PLU),
+  lápiz (editar PLU/nombre) y desvincular (quitar del cliente). Un PLU es único dentro del
+  cliente. Columna `cliente_producto.plu` (migración `20261212040000_cliente_producto_plu`, que
+  además asignó a Santacruz los productos que no tenían cliente). El `ref_plu_sku` de FrigoAPP
+  es el "nombre para el cliente". API `GET /clientes`, `GET/POST /clientes/:clienteId`,
+  `PATCH/DELETE /clientes/:clienteId/:productId`; `POST /` acepta `clienteId`, `plu`,
+  `nombreCliente`. Regla compartida en `common/producto-cliente.ts` (también en la API de la
+  estación) y en los informes SQL como
+  `coalesce(nullif(cp.plu,''), p.codigo)` / `coalesce(nullif(cp.ref_plu_sku,''), p.nombre)`.
 - **Configuración → 16. Piezas desposte y 16. Conservación** (`/configuracion/piezas-desposte[/:clienteId]`,
   `/configuracion/conservacion[/:clienteId]`, `features/configuracion/ClienteProductoPage.tsx`, API
   `apps/api/src/modules/categorias/cliente-producto.controller.ts`): dos vistas de la misma
@@ -486,7 +501,8 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   (producto de los que aún no tiene; el tipo MATERIA PRIMA / EN PROCESO / TERMINADO /
   SUBPRODUCTO se sugiere por la categoría y se puede cambiar), lápiz para editar (el producto no
   se cambia) y quitar (confirmación; las etiquetas ya impresas no cambian). **Piezas desposte**
-  muestra/edita piezas por canal y unidades por caja; **Conservación** REF/PLU/SKU, caducidad y
+  muestra/edita piezas por canal y unidades por caja; **Conservación** nombre para el cliente
+  (el antiguo REF/PLU/SKU), PLU (solo lectura: se edita en 13. Productos), caducidad y
   temperatura en refrigerado y congelado, y marca en ámbar la alerta de la estación (refrigerado
   en 0 días o congelado menor que refrigerado). Agregar desde una vista deja los campos de la
   otra con sus valores por defecto; un botón pasa a la otra vista del mismo cliente. Basta tener

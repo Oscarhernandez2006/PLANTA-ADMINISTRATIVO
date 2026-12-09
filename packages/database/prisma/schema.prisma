@@ -359,6 +359,8 @@ model ClienteProducto {
   productId       String   @map("product_id") @db.Uuid
   tipo            String   @default("TERMINADO")
   refPluSku       String?  @map("ref_plu_sku")
+  // PLU propio del cliente: lo imprimen etiquetas e informes del cliente; NULL = codigo global del producto.
+  plu             String?
   refrigeradoDias Int      @default(0) @map("refrigerado_dias")
   refrigeradoTemp String   @default("0°C A 4°C") @map("refrigerado_temp")
   congeladoDias   Int      @default(0) @map("congelado_dias")

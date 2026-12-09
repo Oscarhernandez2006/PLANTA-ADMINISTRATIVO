@@ -1,12 +1,14 @@
 import { DispatchOrderStatus, type Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
+import { vistaPorCliente } from '../../common/producto-cliente';
 
 /*
  * Existencias de productos empacados en planta (misma regla que la estación, PLANTA
  * `inventarios.existenciasProductos`): etiquetas de desposte y de acondicionamiento que están en
  * una bodega y no han salido (ni ellas ni su canastilla) por despacho o traslado a proceso, y los
- * ítems de recibos en posta cerrados que no se han despachado. El dueño es el cliente de la bodega.
+ * ítems de recibos en posta cerrados que no se han despachado. El dueño es el cliente de la bodega,
+ * y el producto se muestra como lo ve ese cliente (su PLU y nombre; si no, los globales).
  */
 
 export type TipoExistencia = 'desposte' | 'acondicionamiento' | 'posta';
@@ -19,7 +21,7 @@ export interface Existencia {
   canastilla: string | null;
   cliente: { id: string; nit: string | null; concepto: string };
   bodega: { id: string; code: number; nombre: string };
-  producto: { codigo: string; nombre: string; categoria: string | null };
+  producto: { id: string; codigo: string; nombre: string; categoria: string | null };
   orden: string;
   /** Cliente para el que se hizo la orden (columna "Desposte" de FrigoAPP). */
   ordenCliente: string;
@@ -46,7 +48,7 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
   const enBodegaRecibo = filtro.bodegaId ? { bodegaId: filtro.bodegaId } : filtro.clienteId ? { bodega: { clienteId: filtro.clienteId } } : {};
   const sel = {
     id: true, codigo: true, netoKg: true, ref: true, fechaSacrificio: true, fechaEmpaque: true, fechaVencimiento: true,
-    product: { select: { codigo: true, nombre: true, categoria: true } },
+    product: { select: { id: true, codigo: true, nombre: true, categoria: true } },
     bodega: { select: { id: true, code: true, nombre: true, cliente: { select: { id: true, nit: true, concepto: true } } } },
     canastilla: { select: { id: true, numero: true, codigo: true } },
   } as const;
@@ -57,7 +59,7 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
       where: { plantId: ctx.plantId, receiptOrder: { ...reciboEnInventario, ...enBodegaRecibo }, despacho: { is: null } },
       select: {
         id: true, codigo: true, netoKg: true, piezas: true, lote: true, fechaSacrificio: true, fechaVencimiento: true,
-        product: { select: { codigo: true, nombre: true, categoria: true } },
+        product: { select: { id: true, codigo: true, nombre: true, categoria: true } },
         receiptOrder: { select: { receiptNumber: true, processDate: true, cliente: { select: { concepto: true } }, bodega: { select: { id: true, code: true, nombre: true, cliente: { select: { id: true, nit: true, concepto: true } } } } } },
       },
     }),
@@ -76,5 +78,7 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
     if (!p.receiptOrder.bodega) continue;
     filas.push({ id: p.id, tipo: 'posta', codigo: String(p.codigo), canastillaId: null, canastilla: null, cliente: p.receiptOrder.bodega.cliente, bodega: p.receiptOrder.bodega, producto: p.product, orden: `RP${p.receiptOrder.receiptNumber}`, ordenCliente: p.receiptOrder.cliente.concepto, ref: p.lote, fechaSacrificio: p.fechaSacrificio, fechaProduccion: p.receiptOrder.processDate, fechaVencimiento: p.fechaVencimiento, unidades: p.piezas, kg: Number(p.netoKg) });
   }
-  return filas;
+  // El dueño ve el producto con su PLU y nombre propios.
+  const ver = await vistaPorCliente(prisma, filas.map((f) => ({ clienteId: f.cliente.id, productId: f.producto.id })));
+  return filas.map((f) => ({ ...f, producto: { ...f.producto, ...ver(f.cliente.id, f.producto) } }));
 }

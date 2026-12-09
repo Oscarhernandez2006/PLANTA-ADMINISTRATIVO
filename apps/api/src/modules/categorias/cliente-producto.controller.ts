@@ -95,7 +95,7 @@ function tipoPorCategoria(categoria: string | null): (typeof TIPOS)[number] {
   }
 }
 
-const asignacionSelect = { tipo: true, refPluSku: true, refrigeradoDias: true, refrigeradoTemp: true, congeladoDias: true, congeladoTemp: true, piezasPorCanal: true, undsPorCaja: true, createdAt: true, product: { select: { id: true, codigo: true, nombre: true, categoria: true, active: true } } } as const;
+const asignacionSelect = { tipo: true, refPluSku: true, plu: true, refrigeradoDias: true, refrigeradoTemp: true, congeladoDias: true, congeladoTemp: true, piezasPorCanal: true, undsPorCaja: true, createdAt: true, product: { select: { id: true, codigo: true, nombre: true, categoria: true, active: true } } } as const;
 const ordenCodigo = (a: string, b: string) => a.localeCompare(b, 'es', { numeric: true });
 
 @Injectable()

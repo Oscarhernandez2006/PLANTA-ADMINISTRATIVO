@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { vistaProductosCliente } from '../../common/producto-cliente';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
@@ -74,6 +75,7 @@ export class InformesProductosService {
       where: { id, plantId: ctx.plantId, deletedAt: null, tipo: 'posta' },
       select: {
         id: true, dcNumber: true, registrationDate: true, processDate: true, status: true, cerradaAt: true, createdAt: true,
+        clienteId: true,
         cliente: { select: { concepto: true, nit: true, direccion: true, ciudad: true, telefono: true, celular: true } },
         puntoEnvio: { select: { razonSocial: true, nit: true, direccion: true, municipio: true, departamento: true, telefono: true } },
         tienda: { select: { codigo: true, nombre: true } },
@@ -85,7 +87,7 @@ export class InformesProductosService {
           select: {
             id: true, codigo: true, unds: true, pesoKg: true, taraKg: true, netoKg: true, netoEtiquetaKg: true, lote: true, createdAt: true,
             etiquetaId: true, canastillaId: true, acondEtiquetaId: true, acondCanastillaId: true, postaItemId: true,
-            product: { select: { codigo: true, nombre: true } },
+            product: { select: { id: true, codigo: true, nombre: true } },
             picking: { select: { ocNumero: true, tiendaCodigo: true, tiendaNombre: true } },
             createdBy: { select: { fullName: true } },
           },
@@ -95,14 +97,15 @@ export class InformesProductosService {
     if (!o) throw new NotFoundException('La orden de despacho no existe.');
     const nombreTienda = (t: { tiendaCodigo: string | null; tiendaNombre: string | null } | null | undefined) => (t ? [t.tiendaCodigo, t.tiendaNombre].filter(Boolean).join(' - ') || null : null);
     const tiendaDC = o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : null;
+    const ver = await vistaProductosCliente(this.prisma, o.clienteId, o.productos.map((p) => p.product.id));
 
     const items = o.productos.map((p, k) => ({
       no: k + 1,
       id: p.id,
       codigo: p.codigo,
       tipo: p.canastillaId || p.acondCanastillaId ? ('canastilla' as const) : p.postaItemId ? ('posta' as const) : p.acondEtiquetaId ? ('acondicionamiento' as const) : ('pieza' as const),
-      productoCodigo: p.product.codigo,
-      producto: p.product.nombre,
+      productoCodigo: ver(p.product).codigo,
+      producto: ver(p.product).nombre,
       unds: p.unds,
       brutoKg: Number(p.pesoKg),
       taraKg: Number(p.taraKg),

@@ -50,6 +50,8 @@ interface Asignacion {
   active: boolean;
   tipo: string;
   refPluSku: string | null;
+  /** PLU propio del cliente (se edita en Configuración → Productos); null = código global. */
+  plu: string | null;
   refrigeradoDias: number;
   refrigeradoTemp: string;
   congeladoDias: number;
@@ -355,7 +357,8 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
                   <th rowSpan={2}>Tipo</th>
                   <th rowSpan={2}>Código</th>
                   <th rowSpan={2}>Producto</th>
-                  <th rowSpan={2}>REF / PLU / SKU</th>
+                  <th rowSpan={2}>PLU</th>
+                  <th rowSpan={2}>Nombre para el cliente</th>
                   <th colSpan={2} className="border-l border-border text-center">
                     Refrigerado
                   </th>
@@ -382,6 +385,7 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
                       {p.nombre}
                       {!p.active && <span className="ml-2 text-xs">(inactivo)</span>}
                     </td>
+                    <td className="font-semibold" title="Se edita en Configuración → Productos">{p.plu ?? <span className="font-normal text-muted-foreground">{p.codigo}</span>}</td>
                     <td>{p.refPluSku ?? CELDA_VACIA}</td>
                     <td className={cn('border-l border-border text-right', p.refrigeradoDias === 0 && 'font-semibold text-amber-700')}>{fmtEntero(p.refrigeradoDias)}</td>
                     <td>{p.refrigeradoTemp}</td>
@@ -395,7 +399,7 @@ function ProductosCPPage({ vista }: { vista: Vista }) {
               </tbody>
               <tfoot className="bg-muted/30 text-xs font-semibold">
                 <tr className="[&>td]:px-3 [&>td]:py-2">
-                  <td colSpan={10}>
+                  <td colSpan={11}>
                     {fmtEntero(filtrados.length)} {filtrados.length === 1 ? 'producto' : 'productos'}
                   </td>
                 </tr>
@@ -553,7 +557,7 @@ function AsignacionDialog({ abierto, vista, clienteId, cliente, asignacion, disp
             </>
           ) : (
             <>
-              <Campo etiqueta="REF / PLU / SKU" htmlFor="cp-ref" className="sm:col-span-4">
+              <Campo etiqueta="Nombre para el cliente (etiqueta)" htmlFor="cp-ref" className="sm:col-span-4">
                 <Input id="cp-ref" value={ref} onChange={(e) => setRef(e.target.value)} placeholder="Referencia del producto en el sistema del cliente (opcional)" autoComplete="off" maxLength={60} />
               </Campo>
               {campoNum('cp-ref-dias', 'Refrigerado: caducidad (días)', refDias, setRefDias, 0, 'sm:col-span-2')}

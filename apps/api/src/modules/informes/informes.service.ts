@@ -191,12 +191,14 @@ export class InformesService {
         select coalesce(r.producto_externo, 'CANAL RECIBIDA') producto, count(*)::int piezas, coalesce(sum(coalesce(r.despacho_kg, r.peso_kg)), 0)::float kg
         from canal_receipt_item r where r.dispatch_order_id = ${odId}::uuid group by 1 order by 1`,
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-        select p.codigo, p.nombre, p.categoria, e.empaque,
+        select coalesce(nullif(cp.plu, ''), p.codigo) codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) nombre, p.categoria, e.empaque,
                count(*)::int unds,
                count(distinct case when c.cerrada_at is not null then e.canastilla_id end)::int canastillas,
                coalesce(sum(e.neto_kg), 0)::float kg
         from rotulado_etiqueta e
+        join production_order op on op.id = e.production_order_id
         join product p on p.id = e.product_id
+        left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = op.cliente_id
         left join rotulado_canastilla c on c.id = e.canastilla_id
         where e.production_order_id = ${op.id}::uuid and e.deleted_at is null
         group by 1, 2, 3, 4 order by 1`,
@@ -264,14 +266,17 @@ export class InformesService {
     const detalle = await this.desposteDetalle(ctx, id);
     const [filas, asignacion] = await Promise.all([
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-      select e.id, e.codigo, e.pieza, p.codigo producto_codigo, p.nombre producto, e.empaque,
+      select e.id, e.codigo, e.pieza,
+             coalesce(nullif(cp.plu, ''), p.codigo) producto_codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) producto, e.empaque,
              e.neto_kg::float neto_kg, e.bruto_kg::float bruto_kg, e.tara_kg::float tara_kg,
              e.created_at, e.estacion, e.sobrante,
              u.document_id operario_documento, u.full_name operario,
              t.codigo tienda_codigo, t.nombre tienda,
              c.numero canastilla, c.codigo canastilla_codigo, c.cerrada_at canastilla_cerrada
       from rotulado_etiqueta e
+      join production_order op on op.id = e.production_order_id
       join product p on p.id = e.product_id
+      left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = op.cliente_id
       join app_user u on u.id = e.created_by
       join cliente_tienda t on t.id = e.tienda_id
       left join rotulado_canastilla c on c.id = e.canastilla_id

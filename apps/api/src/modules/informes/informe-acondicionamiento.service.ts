@@ -93,16 +93,21 @@ export class InformeAcondicionamientoService {
     const otId = oc.transferOrder.id;
     const [entrada, salida, fechas, canastillas] = await Promise.all([
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-        select p.codigo, p.nombre, coalesce(sum(i.unds), 0)::int piezas, coalesce(sum(i.neto_kg), 0)::float kg
-        from transfer_order_item i join product p on p.id = i.product_id
+        select coalesce(nullif(cp.plu, ''), p.codigo) codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) nombre, coalesce(sum(i.unds), 0)::int piezas, coalesce(sum(i.neto_kg), 0)::float kg
+        from transfer_order_item i
+        join transfer_order ot on ot.id = i.transfer_order_id
+        join product p on p.id = i.product_id
+        left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = ot.cliente_id
         where i.transfer_order_id = ${otId}::uuid group by 1, 2 order by 1`,
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-        select p.codigo, p.nombre, p.categoria, e.empaque,
+        select coalesce(nullif(cp.plu, ''), p.codigo) codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) nombre, p.categoria, e.empaque,
                count(*)::int unds,
                count(distinct case when c.cerrada_at is not null then e.canastilla_id end)::int canastillas,
                coalesce(sum(e.neto_kg), 0)::float kg
         from acondicionamiento_etiqueta e
+        join conditioning_order oc on oc.id = e.conditioning_order_id
         join product p on p.id = e.product_id
+        left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = oc.cliente_id
         left join acondicionamiento_canastilla c on c.id = e.canastilla_id
         where e.conditioning_order_id = ${oc.id}::uuid and e.deleted_at is null
         group by 1, 2, 3, 4 order by 1`,
@@ -159,14 +164,17 @@ export class InformeAcondicionamientoService {
   async embalaje(ctx: AuthContext, id: string) {
     const detalle = await this.detalle(ctx, id);
     const filas = await this.prisma.$queryRaw<Record<string, unknown>[]>`
-      select e.id, e.codigo, e.pieza, p.codigo producto_codigo, p.nombre producto, e.empaque,
+      select e.id, e.codigo, e.pieza,
+             coalesce(nullif(cp.plu, ''), p.codigo) producto_codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) producto, e.empaque,
              e.neto_kg::float neto_kg, e.bruto_kg::float bruto_kg, e.tara_kg::float tara_kg,
              e.created_at, e.estacion,
              u.document_id operario_documento, u.full_name operario,
              t.codigo tienda_codigo, t.nombre tienda,
              c.numero canastilla, c.codigo canastilla_codigo, c.cerrada_at canastilla_cerrada
       from acondicionamiento_etiqueta e
+      join conditioning_order oc on oc.id = e.conditioning_order_id
       join product p on p.id = e.product_id
+      left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = oc.cliente_id
       join app_user u on u.id = e.created_by
       join cliente_tienda t on t.id = e.tienda_id
       left join acondicionamiento_canastilla c on c.id = e.canastilla_id
