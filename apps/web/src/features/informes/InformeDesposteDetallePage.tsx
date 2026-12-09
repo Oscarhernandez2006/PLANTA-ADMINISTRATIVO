@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CircleX, FileText, LoaderCircle, Lock, LockOpen, Paperclip, RefreshCw } from 'lucide-react';
+import { CircleX, FileText, LoaderCircle, Lock, LockOpen, Paperclip, RefreshCw, Truck } from 'lucide-react';
 import { IconoArchivo } from '@/components/icons/IconoArchivo';
 import { Card } from '@/components/ui/card';
 import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
@@ -14,6 +14,7 @@ import { generarInformeProduccionExcel, generarInformeProduccionPdf } from './in
 import type { HojaSacrificio } from './sacrificio-excel';
 import { VistaHoja } from './VistaHoja';
 import { PreparacionTiendas } from './PreparacionTiendas';
+import { TrasladoCanalesDialog } from './TrasladoCanalesDialog';
 
 /* Informe de producción de una OP (icono de la hoja en Informe desposte): lo que entró por la
  * orden de traslado de M.P. a sala y el consolidado de lo que salió del desposte por producto,
@@ -125,15 +126,17 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
       )}
       {isError && <Card className="px-5 py-6 text-sm text-destructive">No se encontró la orden de producción o no se pudo cargar.</Card>}
       {data && id && c.preparacion && <PreparacionTiendas opId={id} abierto={preparacion} onCerrar={() => setPreparacion(false)} />}
-      {data && <Cuerpo r={data} />}
+      {data && <Cuerpo r={data} tipo={tipo} />}
     </div>
   );
 }
 
-function Cuerpo({ r }: { r: InformeProduccion }) {
+function Cuerpo({ r, tipo }: { r: InformeProduccion; tipo: TipoInforme }) {
   const t = r.totales;
+  const [verTraslado, setVerTraslado] = useState(false);
   return (
     <>
+      {tipo === 'desposte' && <TrasladoCanalesDialog opId={r.id} abierto={verTraslado} onCerrar={() => setVerTraslado(false)} />}
       <Card className="overflow-hidden">
         <dl className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
           <Dato etiqueta="Cliente" valor={r.clienteNit ? `${r.clienteNit} - ${r.cliente}` : r.cliente} />
@@ -159,7 +162,13 @@ function Cuerpo({ r }: { r: InformeProduccion }) {
       </Card>
 
       <Card className="overflow-hidden">
-        <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold">Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}</h2>
+        {tipo === 'desposte' ? (
+          <button type="button" onClick={() => setVerTraslado(true)} title="Ver la orden de traslado canal por canal (como en Canal Fría)" className="flex w-full items-center justify-center gap-2 border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold text-primary underline-offset-4 hover:bg-muted hover:underline">
+            <Truck className="size-4" /> Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}
+          </button>
+        ) : (
+          <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold">Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}</h2>
+        )}
         <div className="scrollbar-app overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="text-center text-xs text-muted-foreground">

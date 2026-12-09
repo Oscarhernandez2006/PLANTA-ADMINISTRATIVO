@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
-import type { CanalPiezaTipo, CanalTipo } from '@prisma/client';
+import type { CanalPiezaTipo } from '@prisma/client';
+import { precintoDe } from '../../common/precinto';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
@@ -27,12 +28,7 @@ const num = (v: unknown) => (v == null ? null : Number(v));
 const kg = (v: unknown, dec = 1) => (v == null ? '—' : `${Number(v).toLocaleString('es-CO', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
 const NOMBRE_PIEZA: Record<CanalPiezaTipo, string> = { canal: 'Canal completa', cizq: 'Media canal izquierda (con cola)', cder: 'Media canal derecha (sin cola)' };
 
-/** Código de barras del precinto: {lote}-{turno}{1 completa | 2 izq. | 3 der.}{I|D}. */
-export function precintoDe(lote: number, turno: number, canalTipo: CanalTipo | null, pieza: CanalPiezaTipo) {
-  const digito = canalTipo === 'canal_completa' ? 1 : pieza === 'cizq' ? 2 : 3;
-  const lado = pieza === 'cizq' ? 'I' : pieza === 'cder' ? 'D' : '';
-  return `${lote}-${turno}${digito}${lado}`;
-}
+export { precintoDe };
 
 const minutos = (a: Date | string | null | undefined, b: Date | string | null | undefined) => (a && b ? Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000) : null);
 

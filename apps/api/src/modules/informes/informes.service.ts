@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
+import { precintoDe } from '../../common/precinto';
 import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana } from '../../common/turno-semanal';
 
 export const MODULO_INFORME_SACRIFICIO = '/recibo-materia-prima/informe-sacrificio';
@@ -254,6 +255,102 @@ export class InformesService {
         mermaKg: kgSalida - kgEntrada,
         mermaPct: kgEntrada > 0 ? ((kgSalida - kgEntrada) / kgEntrada) * 100 : null,
       },
+    };
+  }
+
+  /**
+   * La orden de traslado de canales a sala (OD) de la OP tal como la ve la estación en Canal
+   * Fría: cabecera y una fila por canal pistoleada (lote, fecha de sacrificio, turno, precinto,
+   * tipo de pieza, peso caliente y de despacho, cava, operario y hora), más las canales recibidas
+   * de otras plantas que entraron por la misma OD.
+   */
+  async desposteTraslado(ctx: AuthContext, id: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
+    const op = await this.prisma.productionOrder.findFirst({
+      where: { id, plantId: ctx.plantId, deletedAt: null },
+      select: {
+        opNumber: true,
+        dispatchOrder: {
+          select: {
+            id: true, odNumber: true, registrationDate: true, processDate: true, status: true, createdAt: true,
+            cliente: { select: { concepto: true, nit: true } },
+            createdBy: { select: { fullName: true } },
+            productionOrders: { where: { deletedAt: null }, select: { id: true, opNumber: true }, orderBy: { opNumber: 'asc' } },
+            items: {
+              orderBy: { createdAt: 'asc' },
+              select: {
+                id: true, cavaOrigen: true, pesoCalienteKg: true, despachoKg: true, createdAt: true,
+                createdBy: { select: { fullName: true } },
+                canalPieza: { select: { pieza: true, turno: true, evento: { select: { sequence: true, canalTipo: true, ordenBeneficio: { select: { reference: true, date: true } } } } } },
+              },
+            },
+            canalesRecibidas: {
+              orderBy: { codigo: 'asc' },
+              select: { id: true, codigo: true, barcodeExterno: true, productoExterno: true, pesoKg: true, despachoKg: true, fechaBeneficio: true, cava: true, receiptOrder: { select: { receiptNumber: true, cliente: { select: { concepto: true } } } } },
+            },
+          },
+        },
+      },
+    });
+    if (!op) throw new NotFoundException('La orden de producción no existe.');
+    const od = op.dispatchOrder;
+    const NOMBRE: Record<string, { codigo: string; nombre: string }> = {
+      canal: { codigo: '10001', nombre: 'CANAL COMPLETA DE RES' },
+      cizq: { codigo: '10002', nombre: 'MEDIA CANAL CON COLA DE RES' },
+      cder: { codigo: '10003', nombre: 'MEDIA CANAL SR DE RES' },
+    };
+    const d = (x: Date) => x.toISOString().slice(0, 10);
+    const canales = od.items.map((i, k) => {
+      const ev = i.canalPieza.evento;
+      const turno = i.canalPieza.turno ?? ev.sequence;
+      const caliente = Number(i.pesoCalienteKg);
+      const despacho = i.despachoKg == null ? null : Number(i.despachoKg);
+      return {
+        no: k + 1,
+        id: i.id,
+        lote: ev.ordenBeneficio.reference,
+        fechaSacrificio: d(ev.ordenBeneficio.date),
+        turno,
+        precinto: ev.canalTipo ? precintoDe(ev.ordenBeneficio.reference, turno, ev.canalTipo, i.canalPieza.pieza) : null,
+        pieza: i.canalPieza.pieza,
+        productoCodigo: NOMBRE[i.canalPieza.pieza]?.codigo ?? '—',
+        producto: NOMBRE[i.canalPieza.pieza]?.nombre ?? i.canalPieza.pieza,
+        calienteKg: caliente,
+        kg: despacho ?? caliente,
+        cava: i.cavaOrigen,
+        operario: i.createdBy.fullName,
+        at: i.createdAt.toISOString(),
+      };
+    });
+    const recibidas = od.canalesRecibidas.map((r, k) => ({
+      no: canales.length + k + 1,
+      id: r.id,
+      codigo: r.barcodeExterno ?? `RC${r.receiptOrder.receiptNumber}-${String(r.codigo).padStart(2, '0')}`,
+      recibo: `RC${r.receiptOrder.receiptNumber}`,
+      origen: r.receiptOrder.cliente.concepto,
+      producto: r.productoExterno?.toUpperCase() ?? 'CANAL RECIBIDA',
+      fechaSacrificio: r.fechaBeneficio ? d(r.fechaBeneficio) : null,
+      kg: Number(r.despachoKg ?? r.pesoKg),
+      cava: r.cava == null ? null : `CAVA ${r.cava}`,
+    }));
+    const kgCanales = canales.reduce((s, c) => s + c.kg, 0);
+    const kgRecibidas = recibidas.reduce((s, c) => s + c.kg, 0);
+    return {
+      id: od.id,
+      od: od.odNumber,
+      op: op.opNumber,
+      ordenes: od.productionOrders.map((o) => ({ id: o.id, op: o.opNumber })),
+      cliente: od.cliente.concepto,
+      clienteNit: od.cliente.nit,
+      fechaRegistro: d(od.registrationDate),
+      fecha: d(od.processDate),
+      estado: od.status,
+      abierta: od.status === 'activo',
+      creadaPor: od.createdBy.fullName,
+      creadaAt: od.createdAt.toISOString(),
+      canales,
+      recibidas,
+      totales: { canales: canales.length + recibidas.length, kg: Math.round((kgCanales + kgRecibidas) * 100) / 100, calienteKg: Math.round(canales.reduce((s, c) => s + c.calienteKg, 0) * 100) / 100 },
     };
   }
 

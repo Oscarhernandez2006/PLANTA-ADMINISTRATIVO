@@ -51,6 +51,12 @@ export class InformesController {
     return this.service.desposteEmbalaje(user, id);
   }
 
+  /** La orden de traslado de canales a sala (OD) de la OP, canal por canal (lo que muestra la estación en Canal Fría). */
+  @Get('desposte/:id/traslado')
+  desposteTraslado(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.desposteTraslado(user, id);
+  }
+
   /** 01.6 Informe acondicionamiento: órdenes de acondicionamiento (OC) con su OT, mismas formas que el desposte. */
   @Get('acondicionamiento')
   acondicionamiento(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
