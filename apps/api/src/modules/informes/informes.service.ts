@@ -3,7 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
-import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana } from '../../common/turno-semanal';
+import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
 
 export const MODULO_INFORME_SACRIFICIO = '/recibo-materia-prima/informe-sacrificio';
 export const MODULO_CONSULTAR_ANIMAL = '/recibo-materia-prima/consultar-animal';
@@ -501,7 +501,7 @@ export class InformesService {
       const pecKg = piezas.length ? r1(piezas.reduce((s, p) => s + Number(p.pesoKg), 0)) : null;
       const piezasFrio = piezas.filter((p) => p.despacho?.despachoKg != null || p.despachoCanal?.despachoKg != null);
       const pecfKg = piezasFrio.length ? r1(piezasFrio.reduce((s, p) => s + Number(p.despacho?.despachoKg ?? p.despachoCanal?.despachoKg ?? 0), 0)) : null;
-      const turno = piezas.find((p) => p.turno != null)?.turno ?? turnoBase + e.sequence;
+      const turno = piezas.find((p) => p.turno != null)?.turno ?? turnoDiario(e, turnoBase);
       return {
         sequence: e.sequence,
         eventoId: e.id,

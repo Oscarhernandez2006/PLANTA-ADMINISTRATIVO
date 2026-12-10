@@ -1898,6 +1898,10 @@ model OrdenBeneficioEvento {
   id               String   @id @default(uuid()) @db.Uuid
   ordenBeneficioId String   @map("orden_beneficio_id") @db.Uuid
   sequence         Int
+  // Turno diario del animal, asignado por el Box en el orden en que se tumban
+  // (1, 2, 3… por fecha de la orden); lo usan Pieles, Canal Caliente, precinto
+  // e informes. Null en eventos anteriores: se calcula base del día + sequence.
+  turnoDia         Int?     @map("turno_dia")
   stunnedAt        DateTime @default(now()) @map("stunned_at") @db.Timestamptz(6)
   operatorId       String   @map("operator_id") @db.Uuid
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

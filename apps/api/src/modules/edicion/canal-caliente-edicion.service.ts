@@ -3,7 +3,7 @@ import { CanalAnimalTipo, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
-import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana } from '../../common/turno-semanal';
+import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
 import { EditarCanalCalienteDto } from './dto/edicion.dto';
 
 export const MODULO_EDITAR_CANAL_CALIENTE = '/recibo-materia-prima/editar-canal-caliente';
@@ -68,7 +68,7 @@ export class CanalCalienteEdicionService {
           eventoId: e.id,
           sequence: e.sequence,
           codigo: codigoAnimal(o.date, semanaBase + e.sequence),
-          turno: piezas.find((p) => p.turno != null)?.turno ?? turnoBase + e.sequence,
+          turno: piezas.find((p) => p.turno != null)?.turno ?? turnoDiario(e, turnoBase),
           pieId: pie?.id ?? null,
           pepKg: dec(pie?.pesoTotalKg),
           corral: pie?.corral ?? null,

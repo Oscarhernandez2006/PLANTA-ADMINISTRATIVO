@@ -66,3 +66,15 @@ export function consecutivoBasesDia(db: Db, plantId: string, dates: Date[]) {
 export function consecutivoBasesSemana(db: Db, plantId: string, dates: Date[]) {
   return bases(db, plantId, dates, true);
 }
+
+/**
+ * Turno diario de un animal tumbado: el que asignó el Box al tumbarlo
+ * (`turnoDia`, orden real de sacrificio en el día). Eventos anteriores a esa
+ * columna no lo tienen: se usa base del día + secuencia, como antes.
+ */
+export function turnoDiario(
+  evento: { turnoDia?: number | null; sequence: number },
+  baseDia: number | undefined,
+) {
+  return evento.turnoDia ?? (baseDia ?? 0) + evento.sequence;
+}
