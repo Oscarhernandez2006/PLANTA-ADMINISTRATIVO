@@ -304,11 +304,12 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   `20261212060000`); mientras esté en la OT sale del inventario y no se despacha, igual que las de
   desposte, y la nueva OC conserva su fecha de sacrificio.
 - **Código de barras de etiquetas** (estación, `apps/api/src/common/codigo-barras.ts` del
-  Operativo): desde la versión 1.1.6 las etiquetas nuevas llevan `OP{orden}{estación}{pesada}`
-  (p. ej. `OP110001` = OP1, estación 1, pesada 1; `OC…` en acondicionamiento) y las canastillas
-  `OP{orden}{estación}C{n}`. La pesada es un consecutivo por **orden y estación** (tabla
-  `codigo_barras_secuencia_orden`, migración `20261212050000`), sin importar el producto. Los
-  códigos anteriores de 8 dígitos se siguen leyendo en todas las pantallas (`ES_CODIGO_ETIQUETA`).
+  Operativo): las etiquetas nuevas llevan `OP{orden}{estación}{n}` (p. ej. `OP4130004` = OP41,
+  estación 3, n.º 4; `OC…` en acondicionamiento). El consecutivo es **uno solo por orden y
+  estación** para piezas y canastillas (tabla `codigo_barras_secuencia_orden`, migración
+  `20261212050000`), sin importar el producto; qué es cada código lo dice la tabla donde está.
+  Se siguen leyendo en todas las pantallas (`ES_CODIGO_ETIQUETA`) los formatos anteriores: las
+  canastillas con letra (`OP41C0003`, versiones 1.1.6–1.1.14) y los 8 dígitos.
 - **08A. Despacho → 08.1 Listar / 08.2 Registrar / 08.3 Editar información**
   (`/despacho/listar[/:id]`, `/despacho/registrar`, `/despacho/editar[/:id]`,
   `features/despacho/ListarDCPage.tsx`, `DetalleDCPage.tsx`, `RegistrarDCPage.tsx`,

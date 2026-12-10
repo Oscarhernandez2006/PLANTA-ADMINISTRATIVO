@@ -5,7 +5,7 @@ import type { CanalPiezaTipo, CanalTipo } from '@/features/informes/api';
 /* 07 Embalaje → 07.2 Consultar etiqueta: búsqueda por código de barras/QR y hoja de vida
  * completa de la etiqueta (la misma información del modal de trazabilidad de la estación). */
 
-/** Código de etiqueta o canastilla: OP{orden}{estación}{pesada} / …C{n} (vigente; el consecutivo se puede digitar sin ceros) o 8 dígitos (anteriores). */
+/** Código de etiqueta o canastilla: OP{orden}{estación}{n} (vigente; el consecutivo se puede digitar sin ceros), …C{n} (canastillas anteriores) o 8 dígitos. */
 export const ES_CODIGO_ETIQUETA = /^(?:\d{4,12}|O[PC]\d{1,7}[1-9]C?\d{1,4})$/i;
 
 export interface PiezaEncontrada {
