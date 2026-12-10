@@ -39,8 +39,9 @@ export class EtiquetasService {
   async buscar(ctx: AuthContext, codigoRaw: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ETIQUETA);
     // Formatos: OP{orden}{estación}{pesada} / …C{n} (vigente) y 8 dígitos (anteriores).
-    const codigo = (codigoRaw ?? '').replace(/\s/g, '').toUpperCase();
-    if (!/^(?:\d{4,12}|O[PC]\d{1,7}[1-9]C?\d{4})$/.test(codigo)) throw new BadRequestException('Escanea o digita el código de barras de la etiqueta.');
+    const digitado = (codigoRaw ?? '').replace(/\s/g, '').toUpperCase();
+    if (!/^(?:\d{4,12}|O[PC]\d{1,7}[1-9]C?\d{1,4})$/.test(digitado)) throw new BadRequestException('Escanea o digita el código de barras de la etiqueta.');
+    const codigo = await this.completarCodigo(ctx, digitado);
     const piezaSelect = {
       id: true,
       codigo: true,
@@ -95,6 +96,45 @@ export class EtiquetasService {
     const c = canastillaAcond ?? canastilla;
     if (!c) throw new NotFoundException(`No existe ninguna etiqueta ni canastilla con el código ${codigo}.`);
     return this.canastillaEncontrada(codigo, c, canastilla && !canastillaAcond ? canastilla.productionOrder.opNumber : null, canastillaAcond ? canastillaAcond.conditioningOrder.ocNumber : null, fila, null);
+  }
+
+  /**
+   * Completa un código digitado a mano al formato impreso: el consecutivo va con 4 dígitos
+   * (OP41C3 → OP41C0003). Sin la C el corte orden/estación/consecutivo puede ser ambiguo
+   * (OP4123 = OP4·1·0023 u OP41·2·0003), así que se prueban los cortes válidos y se toma el
+   * único que existe; si existe más de uno o ninguno, se deja tal cual y la búsqueda lo dirá.
+   */
+  private async completarCodigo(ctx: AuthContext, codigo: string) {
+    const m = /^(OP|OC)(\d+?)(C?)(\d{1,4})$/.exec(codigo);
+    if (!m || /^(OP|OC)\d{1,7}[1-9]C?\d{4}$/.test(codigo)) return codigo;
+    const prefijo = m[1];
+    const cuerpo = codigo.slice(2);
+    const candidatos = new Set<string>();
+    if (cuerpo.includes('C')) {
+      const [izq, n] = cuerpo.split('C');
+      if (/^\d{2,8}$/.test(izq) && /^[1-9]$/.test(izq.slice(-1)) && /^\d{1,4}$/.test(n)) candidatos.add(`${prefijo}${izq}C${n.padStart(4, '0')}`);
+    } else {
+      // Consecutivo de 1 a 4 dígitos, estación 1-9 y lo que queda es la orden (sin cero inicial).
+      for (let largo = 1; largo <= 4; largo++) {
+        const orden = cuerpo.slice(0, -largo - 1);
+        const estacion = cuerpo.slice(-largo - 1, -largo);
+        const n = cuerpo.slice(-largo);
+        if (/^[1-9]\d{0,6}$/.test(orden) && /^[1-9]$/.test(estacion)) candidatos.add(`${prefijo}${orden}${estacion}${n.padStart(4, '0')}`);
+      }
+    }
+    if (!candidatos.size) return codigo;
+    const existentes: string[] = [];
+    for (const c of candidatos) {
+      const [a, b, d, e] = await Promise.all([
+        this.prisma.rotuladoEtiqueta.findFirst({ where: { codigo: c, plantId: ctx.plantId }, select: { id: true } }),
+        this.prisma.rotuladoCanastilla.findFirst({ where: { codigo: c, plantId: ctx.plantId }, select: { id: true } }),
+        this.prisma.acondicionamientoEtiqueta.findFirst({ where: { codigo: c, plantId: ctx.plantId }, select: { id: true } }),
+        this.prisma.acondicionamientoCanastilla.findFirst({ where: { codigo: c, plantId: ctx.plantId }, select: { id: true } }),
+      ]);
+      if (a || b || d || e) existentes.push(c);
+    }
+    if (existentes.length > 1) throw new BadRequestException(`El código ${codigo} puede ser ${existentes.join(' o ')}: escríbelo completo, con los 4 dígitos del consecutivo.`);
+    return existentes[0] ?? codigo;
   }
 
   private async canastillaEncontrada<P, R>(

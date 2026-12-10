@@ -51,7 +51,9 @@ export function ConsultarEtiquetaPage() {
   // paquete ya elegido. Canastilla pistoleada: se elige la pieza.
   useEffect(() => {
     const b = busqueda.data;
-    if (!b || b.codigo !== codigo || id) return;
+    if (!b || id) return;
+    // La API completa un código digitado corto (OP41C3 → OP41C0003): la URL queda con el completo.
+    if (b.codigo !== codigo) return setParams({ codigo: b.codigo }, { replace: true });
     const abrir = b.piezaId ?? (b.tipo !== 'canastilla' && b.piezas.length === 1 ? b.piezas[0].id : null);
     if (abrir) setParams({ codigo, id: abrir }, { replace: true });
   }, [busqueda.data, codigo, id, setParams]);
