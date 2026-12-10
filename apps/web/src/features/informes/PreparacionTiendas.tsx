@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { LoaderCircle, Paperclip, Plus, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -12,7 +12,8 @@ import { useAsignarTienda, usePreparacionOP, useQuitarTienda } from './api';
 /* Preparación de la OP (el clip de FrigoAPP): repartir las canales que entraron a sala entre las
  * tiendas del cliente para que Rotulado sepa cuántas piezas de cada producto le tocan a cada una.
  * Igual que en PLANTA: medias izq+der del mismo animal cuentan como una canal y la suma no puede
- * pasarse del total; una tienda con etiquetas impresas ya no se puede quitar. */
+ * pasarse del total. Una tienda con etiquetas impresas se puede quitar pasando sus etiquetas a otra
+ * tienda del reparto. */
 
 export function PreparacionTiendas({ opId, abierto, onCerrar }: { opId: string; abierto: boolean; onCerrar: () => void }) {
   const { data, isLoading, isError } = usePreparacionOP(opId, abierto);
@@ -21,6 +22,8 @@ export function PreparacionTiendas({ opId, abierto, onCerrar }: { opId: string; 
   const [tienda, setTienda] = useState('');
   const [cantidad, setCantidad] = useState('');
   const [error, setError] = useState<string | null>(null);
+  // Tienda que se está quitando y aún tiene etiquetas: hay que decir a cuál pasan.
+  const [quitando, setQuitando] = useState<{ filaId: string; moverA: string } | null>(null);
 
   const opciones = useMemo(() => (data?.tiendasCliente ?? []).map((t) => ({ value: t.id, label: `${t.codigo} · ${t.nombre}${t.ciudad ? ` · ${t.ciudad}` : ''}` })), [data]);
   const yaAsignada = data?.tiendas.find((t) => t.tiendaId === tienda);
@@ -40,13 +43,20 @@ export function PreparacionTiendas({ opId, abierto, onCerrar }: { opId: string; 
       setError(mensajeError(err, 'No se pudo asignar la tienda.'));
     }
   };
-  const borrar = async (filaId: string) => {
+  const borrar = async (filaId: string, moverA?: string) => {
     setError(null);
     try {
-      await quitar.mutateAsync(filaId);
+      await quitar.mutateAsync({ filaId, moverA });
+      setQuitando(null);
     } catch (err) {
       setError(mensajeError(err, 'No se pudo quitar la tienda.'));
     }
+  };
+  const quitarFila = (t: { id: string; etiquetas: number }) => {
+    if (t.etiquetas === 0) return void borrar(t.id);
+    const otras = (data?.tiendas ?? []).filter((x) => x.id !== t.id);
+    setError(null);
+    setQuitando({ filaId: t.id, moverA: otras.length === 1 ? otras[0].tiendaId : '' });
   };
 
   if (!abierto) return null;
@@ -101,29 +111,73 @@ export function PreparacionTiendas({ opId, abierto, onCerrar }: { opId: string; 
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
-                {data.tiendas.map((t) => (
-                  <tr key={t.id} className="tabular-nums [&>td]:px-2 [&>td]:py-1.5">
-                    <td>{t.codigo}</td>
-                    <td>
-                      {t.nombre}
-                      {t.ciudad && <span className="ml-1 text-xs text-muted-foreground">· {t.ciudad}</span>}
-                    </td>
-                    <td className="text-right font-semibold">{fmtEntero(t.cantidad)}</td>
-                    <td className="text-right text-muted-foreground">{fmtEntero(t.etiquetas)}</td>
-                    <td className="text-right">
-                      <button
-                        type="button"
-                        onClick={() => void borrar(t.id)}
-                        disabled={data.cerrada || t.etiquetas > 0 || quitar.isPending}
-                        title={t.etiquetas > 0 ? 'Ya tiene etiquetas impresas; no se puede quitar' : 'Quitar tienda'}
-                        aria-label={`Quitar ${t.nombre}`}
-                        className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground"
-                      >
-                        <Trash2 className="size-4" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                {data.tiendas.map((t) => {
+                  const enQuite = quitando?.filaId === t.id;
+                  const otras = data.tiendas.filter((x) => x.id !== t.id);
+                  return (
+                    <Fragment key={t.id}>
+                      <tr className="tabular-nums [&>td]:px-2 [&>td]:py-1.5">
+                        <td>{t.codigo}</td>
+                        <td>
+                          {t.nombre}
+                          {t.ciudad && <span className="ml-1 text-xs text-muted-foreground">· {t.ciudad}</span>}
+                        </td>
+                        <td className="text-right font-semibold">{fmtEntero(t.cantidad)}</td>
+                        <td className="text-right text-muted-foreground">{fmtEntero(t.etiquetas)}</td>
+                        <td className="text-right">
+                          <button
+                            type="button"
+                            onClick={() => (enQuite ? setQuitando(null) : quitarFila(t))}
+                            disabled={data.cerrada || quitar.isPending || (t.etiquetas > 0 && otras.length === 0)}
+                            title={
+                              t.etiquetas > 0
+                                ? otras.length
+                                  ? 'Quitar tienda y pasar sus etiquetas a otra del reparto'
+                                  : 'Tiene etiquetas impresas y no hay otra tienda en el reparto que las reciba'
+                                : 'Quitar tienda'
+                            }
+                            aria-label={`Quitar ${t.nombre}`}
+                            className={cn(
+                              'flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-destructive disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted-foreground',
+                              enQuite && 'bg-accent text-destructive',
+                            )}
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
+                        </td>
+                      </tr>
+                      {enQuite && (
+                        <tr className="bg-muted/40">
+                          <td colSpan={5} className="px-2 py-2">
+                            <div className="flex flex-wrap items-end gap-3">
+                              <p className="basis-full text-xs text-muted-foreground">
+                                {t.nombre} ya tiene {fmtEntero(t.etiquetas)} {t.etiquetas === 1 ? 'etiqueta impresa' : 'etiquetas impresas'}. Al quitarla, esas etiquetas y sus canastillas pasan a la tienda que elijas y sus {fmtEntero(t.cantidad)} canales quedan por repartir. Las etiquetas ya impresas siguen diciendo {t.nombre}.
+                              </p>
+                              <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1 text-xs font-medium text-muted-foreground">
+                                <label htmlFor="prep-mover">Pasar las etiquetas a</label>
+                                <Combobox
+                                  id="prep-mover"
+                                  value={quitando.moverA}
+                                  onChange={(v) => setQuitando({ filaId: t.id, moverA: v })}
+                                  options={otras.map((o) => ({ value: o.tiendaId, label: `${o.codigo} · ${o.nombre}${o.ciudad ? ` · ${o.ciudad}` : ''}` }))}
+                                  placeholder="Tienda del reparto"
+                                  emptyText="Ninguna tienda coincide"
+                                />
+                              </div>
+                              <Button type="button" variant="destructive" className="h-9" disabled={!quitando.moverA || quitar.isPending} onClick={() => void borrar(t.id, quitando.moverA)}>
+                                {quitar.isPending ? <LoaderCircle className="animate-spin" /> : <Trash2 />}
+                                Quitar y pasar etiquetas
+                              </Button>
+                              <Button type="button" variant="ghost" className="h-9" onClick={() => setQuitando(null)}>
+                                Cancelar
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
           )}

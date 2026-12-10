@@ -64,8 +64,14 @@ export class ProduccionController {
     return this.preparacion.asignarTienda(user, id, dto);
   }
 
+  /** Quita una tienda del reparto; `moverA` = tienda del reparto a la que pasan sus etiquetas ya impresas. */
   @Delete(':id/preparacion/:filaId')
-  quitar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('filaId', ParseUUIDPipe) filaId: string) {
-    return this.preparacion.quitarTienda(user, id, filaId);
+  quitar(
+    @CurrentUser() user: AuthContext,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('filaId', ParseUUIDPipe) filaId: string,
+    @Query('moverA', new ParseUUIDPipe({ optional: true })) moverA?: string,
+  ) {
+    return this.preparacion.quitarTienda(user, id, filaId, moverA);
   }
 }

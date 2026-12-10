@@ -306,10 +306,12 @@ export function useAsignarTienda(id: string | undefined) {
   });
 }
 
+/** Quita una tienda del reparto; si ya tiene etiquetas impresas, `moverA` es la tienda del reparto que las recibe. */
 export function useQuitarTienda(id: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (filaId: string) => (await api.delete<PreparacionOP>(`/ordenes-produccion/${id}/preparacion/${filaId}`)).data,
+    mutationFn: async ({ filaId, moverA }: { filaId: string; moverA?: string }) =>
+      (await api.delete<PreparacionOP>(`/ordenes-produccion/${id}/preparacion/${filaId}`, { params: moverA ? { moverA } : undefined })).data,
     onSuccess: (data) => qc.setQueryData(['produccion', 'preparacion', id], data),
   });
 }

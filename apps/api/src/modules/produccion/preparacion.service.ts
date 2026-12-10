@@ -93,13 +93,41 @@ export class PreparacionService {
     return this.preparacion(ctx, id);
   }
 
-  async quitarTienda(ctx: AuthContext, id: string, filaId: string) {
+  /**
+   * Quita una tienda del reparto. Si ya tiene etiquetas impresas, estas (y sus canastillas) pasan a
+   * otra tienda del reparto (`moverA`) siempre que ninguna haya salido ya en despacho o traslado;
+   * las canales de la tienda quedan por repartir.
+   */
+  async quitarTienda(ctx: AuthContext, id: string, filaId: string, moverA?: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE_PREP);
-    const fila = await this.prisma.productionOrderTienda.findFirst({ where: { id: filaId, productionOrderId: id, productionOrder: { plantId: ctx.plantId } }, select: { id: true, tiendaId: true } });
+    const fila = await this.prisma.productionOrderTienda.findFirst({
+      where: { id: filaId, productionOrderId: id, productionOrder: { plantId: ctx.plantId } },
+      select: { id: true, tiendaId: true, tienda: { select: { nombre: true } } },
+    });
     if (!fila) throw new NotFoundException('Distribución no encontrada.');
-    const etiquetas = await this.prisma.rotuladoEtiqueta.count({ where: { productionOrderId: id, tiendaId: fila.tiendaId, deletedAt: null } });
-    if (etiquetas) throw new BadRequestException(`La tienda ya tiene ${etiquetas} ${etiquetas === 1 ? 'etiqueta impresa' : 'etiquetas impresas'} en esta orden; no se puede quitar.`);
-    await this.prisma.productionOrderTienda.delete({ where: { id: fila.id } });
+    const deTienda = { productionOrderId: id, tiendaId: fila.tiendaId };
+    const etiquetas = await this.prisma.rotuladoEtiqueta.count({ where: { ...deTienda, deletedAt: null } });
+    if (!etiquetas) {
+      await this.prisma.productionOrderTienda.delete({ where: { id: fila.id } });
+      return this.preparacion(ctx, id);
+    }
+    const texto = `${etiquetas} ${etiquetas === 1 ? 'etiqueta impresa' : 'etiquetas impresas'}`;
+    if (!moverA) throw new BadRequestException(`${fila.tienda.nombre} ya tiene ${texto} en esta orden; elige a qué tienda del reparto pasan.`);
+    const destino = await this.prisma.productionOrderTienda.findFirst({
+      where: { productionOrderId: id, tiendaId: moverA, NOT: { tiendaId: fila.tiendaId } },
+      select: { tienda: { select: { nombre: true } } },
+    });
+    if (!destino) throw new BadRequestException('La tienda a la que pasan las etiquetas debe estar en el reparto de la orden.');
+    const salidas = await this.prisma.rotuladoEtiqueta.count({
+      where: { ...deTienda, deletedAt: null, OR: [{ despacho: { isNot: null } }, { traslado: { isNot: null } }] },
+    });
+    if (salidas) throw new BadRequestException(`${salidas} de las etiquetas de ${fila.tienda.nombre} ya salieron en despacho o traslado; no se pueden pasar a otra tienda.`);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`prep:${id}`}))`;
+      await tx.rotuladoEtiqueta.updateMany({ where: deTienda, data: { tiendaId: moverA } });
+      await tx.rotuladoCanastilla.updateMany({ where: deTienda, data: { tiendaId: moverA } });
+      await tx.productionOrderTienda.delete({ where: { id: fila.id } });
+    });
     return this.preparacion(ctx, id);
   }
 }
