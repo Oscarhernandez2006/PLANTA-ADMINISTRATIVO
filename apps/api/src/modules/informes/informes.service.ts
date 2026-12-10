@@ -6,6 +6,7 @@ import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
 
 export const MODULO_INFORME_SACRIFICIO = '/recibo-materia-prima/informe-sacrificio';
+export const MODULO_CONSOLIDADO_HISTORICO = '/recibo-materia-prima/consolidado-historico';
 export const MODULO_CONSULTAR_ANIMAL = '/recibo-materia-prima/consultar-animal';
 export const MODULO_INFORME_DESPOSTE = '/orden-produccion/informe-desposte';
 
@@ -82,6 +83,73 @@ export class InformesService {
           estado: String(f.status),
           cerrada: !!f.canal_caliente_cerrada_at,
           observaciones: f.observaciones ? String(f.observaciones) : null,
+        };
+      }),
+    };
+  }
+
+  /**
+   * 02.0 Informe consolidado histórico: una fila por lote de sacrificio (histórico de beneficio:
+   * el Excel de la planta más las OB que ya terminaron Canal Caliente) entre `desde` y `hasta`,
+   * opcionalmente de un firmador. Reses por tipo, piel, peso en pie, peso en caliente y promedio.
+   */
+  async consolidadoHistorico(ctx: AuthContext, desdeParam?: string, hastaParam?: string, firmador?: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_CONSOLIDADO_HISTORICO);
+    const hoy = plantToday();
+    if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) {
+      throw new BadRequestException('Las fechas deben tener el formato AAAA-MM-DD.');
+    }
+    const desde = desdeParam ?? hoy;
+    const hasta = hastaParam ?? desde;
+    if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
+    const plantId = ctx.plantId;
+    const filtroFirmador = firmador?.trim() ? firmador.trim() : null;
+
+    const [filas, firmadores] = await Promise.all([
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select h.id, h.fecha, h.proveedor, h.firmador, h.cliente, h.granja, h.municipio, h.guia_ica, h.lote,
+               h.novillo, h.novilla, h.vaca, h.toro, h.bufalo, h.pieles,
+               h.peso_pie_kg::float peso_pie_kg, h.peso_caliente_kg::float peso_caliente_kg,
+               (h.orden_beneficio_id is not null) de_orden
+        from historico_beneficio h
+        where h.plant_id = ${plantId}::uuid and h.deleted_at is null
+          and h.fecha between ${plantDateOnly(desde)} and ${plantDateOnly(hasta)}
+          and (${filtroFirmador}::text is null or h.firmador = ${filtroFirmador})
+        order by h.fecha asc, h.lote asc nulls last, h.created_at asc`,
+      this.prisma.$queryRaw<{ firmador: string }[]>`
+        select distinct firmador from historico_beneficio
+        where plant_id = ${plantId}::uuid and deleted_at is null and firmador is not null and firmador <> ''
+        order by 1`,
+    ]);
+
+    const r1 = (n: number) => Math.round(n * 10) / 10;
+    const texto = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+    return {
+      desde,
+      hasta,
+      firmador: filtroFirmador,
+      firmadores: firmadores.map((f) => f.firmador),
+      filas: filas.map((f) => {
+        const reses = { novillo: num(f.novillo), novilla: num(f.novilla), vaca: num(f.vaca), toro: num(f.toro), bufalo: num(f.bufalo) };
+        const totales = reses.novillo + reses.novilla + reses.vaca + reses.toro + reses.bufalo;
+        const pecKg = f.peso_caliente_kg == null ? null : num(f.peso_caliente_kg);
+        return {
+          id: f.id as string,
+          fecha: (f.fecha as Date).toISOString().slice(0, 10),
+          proveedor: texto(f.proveedor),
+          firmador: texto(f.firmador),
+          cliente: texto(f.cliente),
+          procedencia: texto(f.granja),
+          municipio: texto(f.municipio),
+          guia: texto(f.guia_ica),
+          lote: f.lote == null ? null : num(f.lote),
+          ...reses,
+          totales,
+          pielKg: f.pieles == null ? null : num(f.pieles),
+          pepKg: f.peso_pie_kg == null ? null : num(f.peso_pie_kg),
+          pecKg,
+          promKg: pecKg != null && totales > 0 ? r1(pecKg / totales) : null,
+          deOrden: Boolean(f.de_orden),
         };
       }),
     };

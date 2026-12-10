@@ -27,6 +27,12 @@ export class InformesController {
     return this.service.sacrificioDetalle(user, ob);
   }
 
+  /** 02.0 Informe consolidado histórico: lotes del histórico de beneficio entre `desde` y `hasta`, opcionalmente de un firmador. */
+  @Get('consolidado-historico')
+  consolidadoHistorico(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('firmador') firmador?: string) {
+    return this.service.consolidadoHistorico(user, desde, hasta, firmador);
+  }
+
   /** Consultar por número de animal: código AASSTTTT → trazabilidad completa del animal. */
   @Get('animal/:codigo')
   animal(@CurrentUser() user: AuthContext, @Param('codigo') codigo: string) {

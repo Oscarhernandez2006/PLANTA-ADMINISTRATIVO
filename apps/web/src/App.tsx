@@ -6,6 +6,7 @@ import { LoginPage } from './features/auth/LoginPage';
 import { WelcomeScreen } from './features/auth/WelcomeScreen';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { InformeSacrificioPage } from './features/informes/InformeSacrificioPage';
+import { InformeConsolidadoHistoricoPage } from './features/informes/InformeConsolidadoHistoricoPage';
 import { InformeSacrificioDetallePage } from './features/informes/InformeSacrificioDetallePage';
 import { ConsultarAnimalPage } from './features/informes/ConsultarAnimalPage';
 import { InformeAcondicionamientoPage, InformeDespostePage } from './features/informes/InformeDespostePage';
@@ -64,6 +65,7 @@ const router = createBrowserRouter([
       // 02. Recibo de materia prima
       { path: 'recibo-materia-prima/informe-sacrificio', element: <InformeSacrificioPage /> },
       { path: 'recibo-materia-prima/informe-sacrificio/:ob', element: <InformeSacrificioDetallePage /> },
+      { path: 'recibo-materia-prima/consolidado-historico', element: <InformeConsolidadoHistoricoPage /> },
       { path: 'recibo-materia-prima/registrar', element: <RegistrarOrdenPage /> },
       { path: 'recibo-materia-prima/editar', element: <EditarOrdenesPage /> },
       { path: 'recibo-materia-prima/editar/:id', element: <EditarOrdenPage /> },

@@ -129,6 +129,59 @@ export function useInformeSacrificio(filtro: FiltroSacrificio) {
   });
 }
 
+/* 02.0 Informe consolidado histórico: una fila por lote de sacrificio (histórico de beneficio). */
+
+export interface FilaConsolidado {
+  id: string;
+  fecha: string;
+  proveedor: string | null;
+  firmador: string | null;
+  cliente: string | null;
+  procedencia: string | null;
+  municipio: string | null;
+  guia: string | null;
+  lote: number | null;
+  novillo: number;
+  novilla: number;
+  vaca: number;
+  toro: number;
+  bufalo: number;
+  totales: number;
+  pielKg: number | null;
+  pepKg: number | null;
+  pecKg: number | null;
+  promKg: number | null;
+  /** Generada desde una orden de beneficio de SIGPRO (no importada del Excel). */
+  deOrden: boolean;
+}
+
+export interface FiltroConsolidado {
+  desde: string;
+  hasta: string;
+  firmador: string;
+}
+
+export interface InformeConsolidado {
+  desde: string;
+  hasta: string;
+  firmador: string | null;
+  firmadores: string[];
+  filas: FilaConsolidado[];
+}
+
+export function useInformeConsolidado(filtro: FiltroConsolidado) {
+  return useQuery({
+    queryKey: ['informes', 'consolidado-historico', filtro],
+    queryFn: async () => {
+      const { data } = await api.get<InformeConsolidado>('/informes/consolidado-historico', {
+        params: { desde: filtro.desde, hasta: filtro.hasta, firmador: filtro.firmador || undefined },
+      });
+      return data;
+    },
+    staleTime: 30_000,
+  });
+}
+
 /* Consultar por número de animal → trazabilidad completa del animal (código AASSTTTT). */
 
 export interface PasoTrazabilidad {

@@ -7,6 +7,7 @@
 export const MODULOS_ADMINISTRATIVOS = [
   // 02. Recibo de materia prima
   '/recibo-materia-prima/informe-sacrificio',
+  '/recibo-materia-prima/consolidado-historico',
   '/recibo-materia-prima/registrar',
   '/recibo-materia-prima/editar',
   '/recibo-materia-prima/consultar-animal',

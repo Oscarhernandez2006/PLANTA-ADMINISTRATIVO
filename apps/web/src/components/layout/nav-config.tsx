@@ -5,6 +5,7 @@ import {
   Factory,
   FileSignature,
   FileText,
+  History,
   Layers,
   ListOrdered,
   Package,
@@ -46,6 +47,7 @@ export interface NavGroup {
  */
 const reciboMateriaPrima: NavItem[] = [
   { codigo: '02.0', to: '/recibo-materia-prima/informe-sacrificio', label: 'Informe sacrificio', icon: FileText, disponible: true },
+  { codigo: '02.0', to: '/recibo-materia-prima/consolidado-historico', label: 'Informe consolidado histórico', icon: History, disponible: true },
   { codigo: '02.1', to: '/recibo-materia-prima/registrar', label: 'Registrar', icon: Pencil, disponible: true },
   { codigo: '02.2', to: '/recibo-materia-prima/editar', label: 'Editar información', icon: SquarePen, disponible: true },
   { codigo: '04.4', to: '/recibo-materia-prima/consultar-animal', label: 'Consultar por número de animal', icon: Search, disponible: true },
