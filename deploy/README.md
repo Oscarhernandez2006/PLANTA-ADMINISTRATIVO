@@ -91,3 +91,7 @@ está en verde, Dokploy va a poder construirlas.
 La base la respalda el servidor Dokploy de PLANTA (`ops/` en el repo PLANTA: réplica en nube,
 archivo WAL de 15 días y `restaurar-momento.sh`). SIGPRO Web no guarda archivos propios: todo
 está en esa base.
+
+## Acceso desde fuera de la planta
+
+Ver `ops/cloudflare-tunnel/README.md`: un túnel de Cloudflare publica `sigpro.grupo-santacruz.com` en internet sin abrir puertos.

@@ -1,0 +1,23 @@
+# Cloudflare Tunnel: acceso a SIGPRO Web desde fuera de la planta sin abrir puertos.
+#
+# cloudflared abre una conexión SALIENTE hacia Cloudflare; Cloudflare recibe
+# https://sigpro.grupo-santacruz.com y la entrega por el túnel a Traefik (puerto 80
+# interno de Dokploy), que la enruta como cualquier visita local. El HTTPS público lo
+# pone Cloudflare; dentro de la planta todo sigue igual. Ver README.md.
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: sigpro-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      # Token del túnel (Cloudflare Zero Trust → Networks → Tunnels → el túnel → Install connector).
+      # En Dokploy se define en Environment; nunca se guarda en el repositorio.
+      - TUNNEL_TOKEN=${TUNNEL_TOKEN}
+    networks:
+      - dokploy-network
+
+networks:
+  # Red de Dokploy donde vive dokploy-traefik: así cloudflared le llega por su nombre.
+  dokploy-network:
+    external: true
