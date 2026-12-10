@@ -56,7 +56,7 @@ export function RegistrarOIPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [clienteId]);
 
-  const puedeGuardar = !!bodega && bodega.canastillas > 0 && !bodega.oiAbierta && !crear.isPending;
+  const puedeGuardar = !!bodega && bodega.canastillas > 0 && !crear.isPending;
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -127,12 +127,10 @@ export function RegistrarOIPage() {
             </Select>
           </Campo>
           {bodega && (
-            <p className={cn('text-xs sm:col-span-2', bodega.oiAbierta || !bodega.canastillas ? 'text-destructive' : 'text-muted-foreground')}>
-              {bodega.oiAbierta
-                ? `La bodega ${nombreBodega(bodega)} ya tiene la OI${bodega.oiAbierta} abierta: ciérrala o edítala antes de abrir otra.`
-                : !bodega.canastillas
-                  ? `La bodega ${nombreBodega(bodega)} no tiene canastillas en inventario.`
-                  : `Se van a puntear ${fmtEntero(bodega.canastillas)} canastillas (${kg0.format(bodega.kg)} kg) que hoy están en ${nombreBodega(bodega)}. En la terminal se pistolea la canastilla madre o cualquiera de sus empaques.`}
+            <p className={cn('text-xs sm:col-span-2', !bodega.canastillas ? 'text-destructive' : 'text-muted-foreground')}>
+              {!bodega.canastillas
+                ? `La bodega ${nombreBodega(bodega)} no tiene canastillas en inventario.`
+                : `Se van a puntear ${fmtEntero(bodega.canastillas)} canastillas (${kg0.format(bodega.kg)} kg) que hoy están en ${nombreBodega(bodega)}. En la terminal se pistolea la canastilla madre o cualquiera de sus empaques.${bodega.oiAbierta ? ` La bodega ya tiene la OI${bodega.oiAbierta} abierta; esta será otra OI independiente.` : ''}`}
             </p>
           )}
           {error && (

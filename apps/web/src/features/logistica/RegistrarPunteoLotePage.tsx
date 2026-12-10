@@ -36,7 +36,7 @@ export function RegistrarPunteoLotePage() {
   const hoy = candidatos.data?.fecha ?? '';
   const ops = candidatos.data?.ops ?? [];
   const op = ops.find((o) => o.id === opId) ?? null;
-  const puedeGuardar = !!op && op.canastillas > 0 && !op.oiAbierta && !crear.isPending;
+  const puedeGuardar = !!op && op.canastillas > 0 && !crear.isPending;
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,12 +95,10 @@ export function RegistrarPunteoLotePage() {
             </Select>
           </Campo>
           {op && (
-            <p className={cn('text-xs sm:col-span-2', op.oiAbierta || !op.canastillas ? 'text-destructive' : 'text-muted-foreground')}>
-              {op.oiAbierta
-                ? `La OP${op.numero} ya tiene la OI${op.oiAbierta} abierta: ciérrala o edítala antes de abrir otra.`
-                : !op.canastillas
-                  ? `La OP${op.numero} no tiene canastillas en inventario.`
-                  : `Se van a puntear las ${fmtEntero(op.canastillas)} canastillas (${kg0.format(op.kg)} kg) que salieron de la OP${op.numero}${op.od ? ` (OD${op.od})` : ''} de ${op.cliente} y siguen en inventario, en la bodega que estén. En la terminal se pistolea la canastilla madre o cualquiera de sus empaques.`}
+            <p className={cn('text-xs sm:col-span-2', !op.canastillas ? 'text-destructive' : 'text-muted-foreground')}>
+              {!op.canastillas
+                ? `La OP${op.numero} no tiene canastillas en inventario.`
+                : `Se van a puntear las ${fmtEntero(op.canastillas)} canastillas (${kg0.format(op.kg)} kg) que salieron de la OP${op.numero}${op.od ? ` (OD${op.od})` : ''} de ${op.cliente} y siguen en inventario, en la bodega que estén. En la terminal se pistolea la canastilla madre o cualquiera de sus empaques.${op.oiAbierta ? ` El lote ya tiene la OI${op.oiAbierta} abierta; esta será otra OI independiente.` : ''}`}
             </p>
           )}
           {error && (

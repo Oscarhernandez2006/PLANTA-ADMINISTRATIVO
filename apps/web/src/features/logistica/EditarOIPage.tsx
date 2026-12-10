@@ -80,12 +80,12 @@ function Formulario({ o, variante }: { o: OIParaEditar; variante: VarianteOI }) 
   const bodegasCliente = o.bodegas.filter((b) => b.clienteId === clienteId);
   const bodegaSel = o.bodegas.find((b) => b.id === bodegaId) ?? null;
   const cambiaBodega = !!o.bodega && bodegaId !== o.bodega.id;
-  const bodegaInvalida = cambiaBodega && (!bodegaSel || !bodegaSel.canastillas || !!bodegaSel.oiAbierta);
+  const bodegaInvalida = cambiaBodega && (!bodegaSel || !bodegaSel.canastillas);
   // Punteo por lote: la OP actual puede no estar entre las candidatas (ya no le queda inventario); se agrega para mostrarla.
   const opsOpciones = useMemo(() => (o.op && !o.ops.some((x) => x.id === o.op!.id) ? [{ id: o.op.id, numero: o.op.numero, fecha: o.op.fecha, od: null, clienteId: o.cliente?.id ?? '', cliente: o.cliente?.concepto ?? '', nit: o.cliente?.nit ?? null, canastillas: o.totales.canastillas, kg: o.totales.existenciaKg, oiAbierta: null }, ...o.ops] : o.ops), [o]);
   const opSel = opsOpciones.find((x) => x.id === opId) ?? null;
   const cambiaOP = !!o.op && opId !== o.op.id;
-  const opInvalida = cambiaOP && (!opSel || !opSel.canastillas || !!opSel.oiAbierta);
+  const opInvalida = cambiaOP && (!opSel || !opSel.canastillas);
 
   const cambios = {
     ...(estado !== estadoInicial ? { status: estado } : {}),
@@ -191,7 +191,7 @@ function Formulario({ o, variante }: { o: OIParaEditar; variante: VarianteOI }) 
             </p>
           )}
           {cambiaBodega && bodegaSel && bodegaInvalida && (
-            <p className="mt-1 text-destructive">{bodegaSel.oiAbierta ? `La bodega ${nombreBodega(bodegaSel)} ya tiene la OI${bodegaSel.oiAbierta} abierta.` : `La bodega ${nombreBodega(bodegaSel)} no tiene canastillas en inventario.`}</p>
+            <p className="mt-1 text-destructive">{`La bodega ${nombreBodega(bodegaSel)} no tiene canastillas en inventario.`}</p>
           )}
           {cambiaOP && opSel && !opInvalida && (
             <p className="mt-1 text-amber-800">
@@ -199,7 +199,7 @@ function Formulario({ o, variante }: { o: OIParaEditar; variante: VarianteOI }) 
             </p>
           )}
           {cambiaOP && opSel && opInvalida && (
-            <p className="mt-1 text-destructive">{opSel.oiAbierta ? `La OP${opSel.numero} ya tiene la OI${opSel.oiAbierta} abierta.` : `La OP${opSel.numero} no tiene canastillas en inventario.`}</p>
+            <p className="mt-1 text-destructive">{`La OP${opSel.numero} no tiene canastillas en inventario.`}</p>
           )}
         </div>
         {error && (

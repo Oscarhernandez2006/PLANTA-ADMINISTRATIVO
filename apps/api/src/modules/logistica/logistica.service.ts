@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
@@ -295,7 +295,6 @@ export class LogisticaService {
     const status = dto.status ?? 'activo';
     const r = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oi`}))`;
-      await this.exigirSinAbierta(tx, bodega, null);
       const items = await this.fotoBodega(tx, ctx, bodega.id);
       if (!items.length) throw new BadRequestException(`La bodega ${bodega.code} - ${bodega.nombre} no tiene canastillas en inventario.`);
       const agg = await tx.inventoryOrder.aggregate({ _max: { oiNumber: true }, where: { plantId: ctx.plantId } });
@@ -314,7 +313,6 @@ export class LogisticaService {
     const processDate = plantDateOnly(plantToday());
     const r = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oi`}))`;
-      await this.exigirSinAbiertaOP(tx, op, null);
       const items = await this.fotoOP(tx, op.id);
       if (!items.length) throw new BadRequestException(`La OP${op.opNumber} no tiene canastillas en inventario.`);
       const agg = await tx.inventoryOrder.aggregate({ _max: { oiNumber: true }, where: { plantId: ctx.plantId } });
@@ -361,7 +359,6 @@ export class LogisticaService {
         if (!oi.bodegaId) throw new BadRequestException('Esta OI es de una orden de producción: no se le cambia la bodega.');
         if (punteadas) throw new BadRequestException(`No se puede cambiar la bodega: la OI${oi.oiNumber} ya tiene ${punteadas} canastilla(s) punteada(s).`);
         const bodega = await this.bodegaActiva(dto.bodegaId);
-        await this.exigirSinAbierta(tx, bodega, oi.id);
         const items = await this.fotoBodega(tx, ctx, bodega.id);
         if (!items.length) throw new BadRequestException(`La bodega ${bodega.code} - ${bodega.nombre} no tiene canastillas en inventario.`);
         await tx.inventoryOrderItem.deleteMany({ where: { inventoryOrderId: oi.id, punteadaAt: null } });
@@ -373,7 +370,6 @@ export class LogisticaService {
         if (!oi.productionOrderId) throw new BadRequestException('Esta OI es de una bodega: no se le cambia la orden de producción.');
         if (punteadas) throw new BadRequestException(`No se puede cambiar el lote: la OI${oi.oiNumber} ya tiene ${punteadas} canastilla(s) punteada(s).`);
         const op = await this.opCerrada(ctx, dto.productionOrderId);
-        await this.exigirSinAbiertaOP(tx, op, oi.id);
         const items = await this.fotoOP(tx, op.id);
         if (!items.length) throw new BadRequestException(`La OP${op.opNumber} no tiene canastillas en inventario.`);
         await tx.inventoryOrderItem.deleteMany({ where: { inventoryOrderId: oi.id, punteadaAt: null } });
@@ -382,13 +378,6 @@ export class LogisticaService {
         productionOrderId = op.id;
       }
       if (dto.status && dto.status !== oi.status) {
-        if (dto.status === 'activo') {
-          const otra = await tx.inventoryOrder.findFirst({
-            where: { ...(bodegaId ? { bodegaId } : { productionOrderId }), id: { not: oi.id }, deletedAt: null, status: { not: 'facturado' } },
-            select: { oiNumber: true },
-          });
-          if (otra) throw new ConflictException(`${bodegaId ? 'La bodega' : 'El lote'} ya tiene la OI${otra.oiNumber} abierta.`);
-        }
         data.status = dto.status;
         // Volver a activarla deshace el cierre hecho desde la terminal.
         if (oi.status === 'facturado') {
@@ -411,14 +400,6 @@ export class LogisticaService {
     return op;
   }
 
-  private async exigirSinAbiertaOP(tx: Prisma.TransactionClient, op: { id: string; opNumber: number }, exceptoId: string | null) {
-    const abierta = await tx.inventoryOrder.findFirst({
-      where: { productionOrderId: op.id, deletedAt: null, status: { not: 'facturado' }, ...(exceptoId ? { id: { not: exceptoId } } : {}) },
-      select: { oiNumber: true },
-    });
-    if (abierta) throw new ConflictException(`La OP${op.opNumber} ya tiene la orden de inventario OI${abierta.oiNumber} abierta.`);
-  }
-
   /** Canastillas de desposte de la OP que siguen en inventario, estén en la bodega que estén. */
   private async fotoOP(tx: Prisma.TransactionClient, productionOrderId: string) {
     const canastillas = await tx.rotuladoCanastilla.findMany({ where: { productionOrderId, ...canastillaEnInventario }, select: { id: true } });
@@ -430,14 +411,6 @@ export class LogisticaService {
     if (!bodega) throw new BadRequestException('La bodega no existe o está inactiva.');
     if (!bodega.cliente.active) throw new BadRequestException('El cliente de la bodega está inactivo.');
     return bodega;
-  }
-
-  private async exigirSinAbierta(tx: Prisma.TransactionClient, bodega: { id: string; code: number; nombre: string }, exceptoId: string | null) {
-    const abierta = await tx.inventoryOrder.findFirst({
-      where: { bodegaId: bodega.id, deletedAt: null, status: { not: 'facturado' }, ...(exceptoId ? { id: { not: exceptoId } } : {}) },
-      select: { oiNumber: true },
-    });
-    if (abierta) throw new ConflictException(`La bodega ${bodega.code} - ${bodega.nombre} ya tiene la orden de inventario OI${abierta.oiNumber} abierta.`);
   }
 
   /** Canastillas madre (desposte y acondicionamiento) que hoy están en la bodega. */
