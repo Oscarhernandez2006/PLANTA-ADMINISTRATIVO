@@ -3,6 +3,7 @@ import { DispatchOrderStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
+import { asegurarAccion } from '../../common/auth/acciones';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { CrearOrdenDespachoDto, EditarOrdenDespachoDto } from './dto/despacho.dto';
 
@@ -203,22 +204,49 @@ export class OrdenesDespachoService {
   async paraEditar(ctx: AuthContext, id: string) {
     const [det, cand] = await Promise.all([this.detalle(ctx, id, MODULO_DESPACHO_EDITAR), this.candidatos(ctx, MODULO_DESPACHO_EDITAR)]);
     const sinRegistros = det.registrado.empaques === 0 && det.registrado.preordenes === 0;
-    return { ...det, puedeCambiarCliente: !det.alistada && sinRegistros, puedeCambiarEstado: !det.alistada, clientes: cand.clientes };
+    // Una orden alistada se puede volver a abrir mientras ninguna de sus remisiones tenga guía de transporte.
+    const guias = det.remisiones.filter((r) => r.guia).length;
+    return {
+      ...det,
+      puedeCambiarCliente: !det.alistada && sinRegistros,
+      puedeCambiarEstado: !det.alistada,
+      puedeReabrir: det.alistada && guias === 0,
+      remisionesConGuia: guias,
+      clientes: cand.clientes,
+    };
   }
 
   /**
    * Guarda Editar información. Tipo, cliente y tienda solo mientras la orden no tenga nada
    * registrado (ni canales, ni productos, ni pre-órdenes); estado activo/inactivo mientras no esté
-   * alistada. Las fechas no se tocan y alistada solo la pone la estación al cerrar.
+   * alistada. Una orden alistada se puede **reabrir** (estado activo) si ninguna remisión tiene
+   * guía de transporte: vuelve a la estación para agregar o quitar y se cierra de nuevo. Las fechas
+   * no se tocan y alistada solo la pone la estación al cerrar.
    */
   async editar(ctx: AuthContext, id: string, dto: EditarOrdenDespachoDto) {
     await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_EDITAR);
     const o = await this.prisma.canalDispatchOrder.findFirst({
       where: { id, plantId: ctx.plantId, deletedAt: null },
-      select: { id: true, dcNumber: true, tipo: true, status: true, clienteId: true, tiendaId: true, _count: { select: { items: true, productos: true, canalesRecibidas: true, pickings: true } } },
+      select: {
+        id: true, dcNumber: true, tipo: true, status: true, clienteId: true, tiendaId: true, guiaTransporte: { select: { deletedAt: true } },
+        _count: { select: { items: true, productos: true, canalesRecibidas: true, pickings: true } },
+        pickings: { where: { guiaTransporte: { is: { deletedAt: null } } }, select: { id: true } },
+      },
     });
     if (!o) throw new NotFoundException('La orden de despacho no existe.');
-    if (o.status === DispatchOrderStatus.facturado) throw new BadRequestException(`La DC${o.dcNumber} ya está alistada (cerrada desde la estación) y no se modifica.`);
+    if (o.status === DispatchOrderStatus.facturado) {
+      const soloEstado = dto.tipo == null && dto.clienteId == null && dto.tiendaId === undefined;
+      if (dto.status !== 'activo' || !soloEstado) throw new BadRequestException(`La DC${o.dcNumber} ya está alistada (cerrada desde la estación): solo se puede volver a abrir.`);
+      const conGuia = (o.guiaTransporte && !o.guiaTransporte.deletedAt ? 1 : 0) + o.pickings.length;
+      if (conGuia) throw new BadRequestException(`La DC${o.dcNumber} ya tiene guía de transporte asociada; elimínala en Guías de transporte antes de reabrir la orden.`);
+      await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'reabrir');
+      await this.prisma.$transaction([
+        this.prisma.canalDispatchOrder.update({ where: { id: o.id }, data: { status: DispatchOrderStatus.activo, cerradaAt: null, puntoEnvioId: null, guiaTransporteId: null } }),
+        // Las remisiones se vuelven a numerar cuando la estación la cierre otra vez.
+        this.prisma.picking.updateMany({ where: { canalDispatchOrderId: o.id }, data: { remisionNumero: null } }),
+      ]);
+      return this.paraEditar(ctx, id);
+    }
     const registrados = o._count.items + o._count.productos + o._count.canalesRecibidas + o._count.pickings;
     const tipo = dto.tipo ?? o.tipo;
     const clienteId = dto.clienteId ?? o.clienteId;

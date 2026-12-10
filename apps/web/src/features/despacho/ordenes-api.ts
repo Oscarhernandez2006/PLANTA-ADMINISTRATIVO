@@ -163,6 +163,9 @@ export function useCrearOrdenDC() {
 export interface OrdenDCParaEditar extends DetalleOrdenDC {
   puedeCambiarCliente: boolean;
   puedeCambiarEstado: boolean;
+  /** Alistada sin guía de transporte: se puede volver a abrir (estado activo). */
+  puedeReabrir: boolean;
+  remisionesConGuia: number;
   clientes: ClienteCandidato[];
 }
 

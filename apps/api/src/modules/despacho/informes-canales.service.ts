@@ -40,7 +40,11 @@ export class InformesCanalesService {
     throw new BadRequestException('El tipo debe ser caliente o frio.');
   }
 
-  /** Lista de órdenes de despacho de canales del tipo, por fecha de proceso y cliente. */
+  /**
+   * Lista de órdenes de despacho de canales del tipo, por fecha de proceso y cliente. En canal
+   * fría se incluyen también las órdenes de traslado de canales a proceso (OD → sala de desposte),
+   * que salen de las mismas cavas y van en el mismo reporte de traslado.
+   */
   async listar(ctx: AuthContext, tipoParam: string, desdeParam?: string, hastaParam?: string, cliente?: string) {
     const { tipo, modulo } = this.tipoDe(tipoParam);
     await asegurarModulo(this.prisma, ctx, modulo);
@@ -49,12 +53,14 @@ export class InformesCanalesService {
     const hasta = hastaParam ?? desde;
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
     const filtroCliente = cliente?.trim() || null;
-    const [ordenes, clientes] = await Promise.all([
+    const rango = { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) };
+    const conOD = tipo === 'frio';
+    const [ordenes, clientes, ods, clientesOD] = await Promise.all([
       this.prisma.canalDispatchOrder.findMany({
-        where: { plantId: ctx.plantId, tipo, deletedAt: null, processDate: { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) }, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+        where: { plantId: ctx.plantId, tipo, deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
         orderBy: { dcNumber: 'desc' },
         select: {
-          id: true, dcNumber: true, processDate: true, status: true, cerradaAt: true,
+          id: true, dcNumber: true, processDate: true, status: true, cerradaAt: true, createdAt: true,
           cliente: { select: { concepto: true, nit: true } },
           puntoEnvio: { select: { razonSocial: true } },
           tienda: { select: { codigo: true, nombre: true } },
@@ -63,17 +69,28 @@ export class InformesCanalesService {
         },
       }),
       this.prisma.cliente.findMany({ where: { ordenesDespachoCanales: { some: { plantId: ctx.plantId, tipo, deletedAt: null } } }, select: { concepto: true }, orderBy: { concepto: 'asc' } }),
+      conOD
+        ? this.prisma.dispatchOrder.findMany({
+            where: { plantId: ctx.plantId, deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+            orderBy: { odNumber: 'desc' },
+            select: {
+              id: true, odNumber: true, processDate: true, status: true, createdAt: true,
+              cliente: { select: { concepto: true, nit: true } },
+              productionOrders: { where: { deletedAt: null }, select: { opNumber: true }, orderBy: { opNumber: 'asc' } },
+              items: { select: { pesoCalienteKg: true, despachoKg: true } },
+            },
+          })
+        : [],
+      conOD ? this.prisma.cliente.findMany({ where: { ordenesDespacho: { some: { plantId: ctx.plantId, deletedAt: null } } }, select: { concepto: true } }) : [],
     ]);
-    return {
-      tipo,
-      desde,
-      hasta,
-      cliente: filtroCliente,
-      clientes: clientes.map((c) => c.concepto),
-      filas: ordenes.map((o) => ({
+    const filas = [
+      ...ordenes.map((o) => ({
         id: o.id,
+        clase: 'dc' as const,
         dc: o.dcNumber,
+        orden: `DC${o.dcNumber}`,
         fecha: d(o.processDate),
+        creadaAt: o.createdAt,
         cliente: o.cliente.concepto,
         clienteNit: o.cliente.nit,
         destino: o.puntoEnvio?.razonSocial ?? (o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : null),
@@ -84,10 +101,37 @@ export class InformesCanalesService {
         calienteKg: r2(o.items.reduce((s, i) => s + Number(i.pesoCalienteKg), 0)),
         frioKg: r2(o.items.reduce((s, i) => s + Number(i.despachoKg ?? 0), 0)),
       })),
+      ...ods.map((o) => ({
+        id: o.id,
+        clase: 'od' as const,
+        dc: o.odNumber,
+        orden: `OD${o.odNumber}`,
+        fecha: d(o.processDate),
+        creadaAt: o.createdAt,
+        cliente: o.cliente.concepto,
+        clienteNit: o.cliente.nit,
+        destino: `SALA DE DESPOSTE${o.productionOrders.length ? ` · ${o.productionOrders.map((p) => `OP${p.opNumber}`).join(', ')}` : ''}`,
+        estado: o.status,
+        cerradaAt: null,
+        guia: null,
+        piezas: o.items.length,
+        calienteKg: r2(o.items.reduce((s, i) => s + Number(i.pesoCalienteKg), 0)),
+        frioKg: r2(o.items.reduce((s, i) => s + Number(i.despachoKg ?? 0), 0)),
+      })),
+    ]
+      .sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadaAt.getTime() - a.creadaAt.getTime())
+      .map(({ creadaAt: _c, ...f }) => f);
+    return {
+      tipo,
+      desde,
+      hasta,
+      cliente: filtroCliente,
+      clientes: [...new Set([...clientes, ...clientesOD].map((c) => c.concepto))].sort((a, b) => a.localeCompare(b, 'es')),
+      filas,
     };
   }
 
-  /** Detalle de una DC de canales: cabecera y una fila por pieza, en el orden en que se pistolearon. */
+  /** Detalle de una DC de canales (o de una OD de traslado a proceso): cabecera y una fila por pieza, en el orden en que se pistolearon. */
   async detalle(ctx: AuthContext, id: string) {
     const o = await this.prisma.canalDispatchOrder.findFirst({
       where: { id, plantId: ctx.plantId, deletedAt: null, tipo: { in: ['caliente', 'frio'] } },
@@ -101,7 +145,13 @@ export class InformesCanalesService {
         items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
       },
     });
-    if (!o) throw new NotFoundException('La orden de despacho no existe.');
+    if (!o) {
+      // No es una DC: puede ser una OD (traslado a proceso) del informe de canal fría.
+      const od = await this.prisma.dispatchOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true } });
+      if (!od) throw new NotFoundException('La orden de despacho no existe.');
+      await asegurarModulo(this.prisma, ctx, MODULO_INFORME_CANAL_FRIA);
+      return this.detalleOD(ctx, od.id, null);
+    }
     await asegurarModulo(this.prisma, ctx, o.tipo === 'caliente' ? MODULO_INFORME_CANAL_CALIENTE : MODULO_INFORME_CANAL_FRIA);
     const { piezas, lotes, totales } = await this.piezasDe(ctx, o.items);
     const c = o.cliente;
@@ -200,29 +250,30 @@ export class InformesCanalesService {
    */
   async detalleTrasladoOD(ctx: AuthContext, opId: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
-    const op = await this.prisma.productionOrder.findFirst({
-      where: { id: opId, plantId: ctx.plantId, deletedAt: null },
+    const op = await this.prisma.productionOrder.findFirst({ where: { id: opId, plantId: ctx.plantId, deletedAt: null }, select: { opNumber: true, dispatchOrderId: true } });
+    if (!op) throw new NotFoundException('La orden de producción no existe.');
+    return this.detalleOD(ctx, op.dispatchOrderId, op.opNumber);
+  }
+
+  /** La OD (traslado de canales a proceso) con la forma de una DC de canal fría; `opNumber` = OP desde la que se abrió, si aplica. */
+  private async detalleOD(ctx: AuthContext, odId: string, opNumber: number | null) {
+    const o = await this.prisma.dispatchOrder.findFirst({
+      where: { id: odId, plantId: ctx.plantId, deletedAt: null },
       select: {
-        opNumber: true,
-        dispatchOrder: {
-          select: {
-            id: true, odNumber: true, registrationDate: true, processDate: true, status: true, createdAt: true,
-            cliente: { select: { concepto: true, nit: true } },
-            createdBy: { select: { fullName: true } },
-            productionOrders: { where: { deletedAt: null }, select: { id: true, opNumber: true }, orderBy: { opNumber: 'asc' } },
-            items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
-          },
-        },
+        id: true, odNumber: true, registrationDate: true, processDate: true, status: true, createdAt: true,
+        cliente: { select: { concepto: true, nit: true } },
+        createdBy: { select: { fullName: true } },
+        productionOrders: { where: { deletedAt: null }, select: { id: true, opNumber: true }, orderBy: { opNumber: 'asc' } },
+        items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
       },
     });
-    if (!op) throw new NotFoundException('La orden de producción no existe.');
-    const o = op.dispatchOrder;
+    if (!o) throw new NotFoundException('La orden de traslado no existe.');
     const { piezas, lotes, totales } = await this.piezasDe(ctx, o.items);
     return {
       id: o.id,
       dc: o.odNumber,
       orden: `OD${o.odNumber}`,
-      op: op.opNumber,
+      op: opNumber ?? o.productionOrders[0]?.opNumber ?? null,
       ordenes: o.productionOrders.map((x) => ({ id: x.id, op: x.opNumber })),
       tipo: 'frio' as const,
       fechaRegistro: d(o.registrationDate),

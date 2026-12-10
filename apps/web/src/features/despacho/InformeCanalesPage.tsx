@@ -13,7 +13,8 @@ import { TIPOS_DC, useListaDC, type FiltroDC, type TipoCanalDC } from './api';
 
 /* 08A Despacho → 01.7 Informes → Canal caliente / Canal fría: la "Lista de órdenes de despacho"
  * de FrigoAPP (DC No., cliente, destino, tipo, fecha de proceso, estado) por rango de fecha y
- * cliente; cada DC abre su detalle con los reportes. */
+ * cliente; cada DC abre su detalle con los reportes. En canal fría también salen las órdenes de
+ * traslado de canales a proceso (OD → sala de desposte), con el mismo detalle y reporte. */
 
 const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const ESTADO: Record<string, { label: string; clase: string }> = {
@@ -90,7 +91,7 @@ function InformeCanalesBase({ tipo }: { tipo: TipoCanalDC }) {
           <p className="px-5 py-6 text-sm text-destructive">No se pudieron cargar las órdenes. Revisa la conexión con el servidor y vuelve a intentar.</p>
         ) : filas.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-            Sin órdenes de despacho de {c.nombre.toLowerCase()} entre {fmtFecha(filtro.desde)} y {fmtFecha(filtro.hasta)}
+            Sin órdenes de {tipo === 'frio' ? 'canal fría ni traslados a proceso' : `despacho de ${c.nombre.toLowerCase()}`} entre {fmtFecha(filtro.desde)} y {fmtFecha(filtro.hasta)}
             {filtro.cliente ? ` para ${filtro.cliente}` : ''}. Amplía el rango de fechas.
           </p>
         ) : (
@@ -98,7 +99,7 @@ function InformeCanalesBase({ tipo }: { tipo: TipoCanalDC }) {
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
-                  <th>DC No.</th>
+                  <th>Orden</th>
                   <th>Cliente</th>
                   <th>Destino</th>
                   <th>Tipo</th>
@@ -117,7 +118,7 @@ function InformeCanalesBase({ tipo }: { tipo: TipoCanalDC }) {
                     <tr key={f.id} className="tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2">
                       <td className="font-semibold">
                         <Link to={`${c.ruta}/${f.id}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                          DC{f.dc}
+                          {f.orden}
                         </Link>
                       </td>
                       <td className="max-w-64 truncate" title={f.cliente}>
@@ -127,7 +128,7 @@ function InformeCanalesBase({ tipo }: { tipo: TipoCanalDC }) {
                       <td className="max-w-64 truncate" title={f.destino ?? undefined}>
                         {f.destino ?? <span className="text-muted-foreground">Al cliente</span>}
                       </td>
-                      <td>{c.nombre}</td>
+                      <td>{f.clase === 'od' ? <span className="rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">A proceso</span> : c.nombre}</td>
                       <td>{fmtFecha(f.fecha)}</td>
                       <td className="text-right">{fmtEntero(f.piezas)}</td>
                       <td className="text-right">{kg1.format(f.calienteKg)}</td>

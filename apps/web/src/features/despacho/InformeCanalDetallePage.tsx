@@ -57,7 +57,7 @@ function DetalleBase({ tipo }: { tipo: TipoCanalDC }) {
     setGenerando(true);
     try {
       const r = await fn();
-      setPdf({ url: r.url ?? URL.createObjectURL(r.doc!.output('blob')), nombre: r.nombre, hoja: r.hoja, titulo: `${titulo} · DC${data.dc}` });
+      setPdf({ url: r.url ?? URL.createObjectURL(r.doc!.output('blob')), nombre: r.nombre, hoja: r.hoja, titulo: `${titulo} · ${data.orden ?? `DC${data.dc}`}` });
     } finally {
       setGenerando(false);
     }
@@ -78,7 +78,7 @@ function DetalleBase({ tipo }: { tipo: TipoCanalDC }) {
                 Despacho · {c.nombre}
               </Link>
             </p>
-            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Orden de despacho {data ? `DC${data.dc}` : ''}</h1>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{data?.orden ? `Traslado de canales a proceso ${data.orden}` : `Orden de despacho ${data ? `DC${data.dc}` : ''}`}</h1>
           </div>
         </div>
         <div role="toolbar" aria-label="Informes de la orden" className="order-3 -mb-1.5 flex basis-full flex-wrap items-center gap-1 sm:order-2 sm:-mb-1 sm:flex-1 sm:basis-auto">

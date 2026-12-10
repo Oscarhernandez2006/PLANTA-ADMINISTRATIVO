@@ -14,7 +14,11 @@ export const TIPOS_DC: Record<TipoCanalDC, { ruta: string; titulo: string; nombr
 
 export interface FilaDC {
   id: string;
+  /** dc = orden de despacho de canales; od = traslado de canales a proceso (solo en canal fría). */
+  clase: 'dc' | 'od';
   dc: number;
+  /** DC36 / OD7 */
+  orden: string;
   fecha: string;
   cliente: string;
   clienteNit: string | null;

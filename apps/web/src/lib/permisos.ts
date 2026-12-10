@@ -35,6 +35,7 @@ export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 
 export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]> = {
   '/embalaje/consultar-etiqueta': [{ accion: 'eliminar', label: 'Eliminar etiquetas del inventario' }],
   '/despacho/guias-transporte': [{ accion: 'eliminar', label: 'Eliminar guías de transporte' }],
+  '/despacho/editar': [{ accion: 'reabrir', label: 'Reabrir órdenes de despacho alistadas' }],
   '/inventario/general-productos': [{ accion: 'editar', label: 'Trasladar canastillas entre bodegas' }],
   '/inventario/general-canales': [{ accion: 'editar', label: 'Trasladar canales entre bodegas' }],
 };
