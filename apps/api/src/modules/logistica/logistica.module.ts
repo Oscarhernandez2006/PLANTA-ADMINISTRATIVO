@@ -1,10 +1,10 @@
 import { Module } from '@nestjs/common';
-import { LogisticaController } from './logistica.controller';
+import { LogisticaController, PunteoLoteController } from './logistica.controller';
 import { LogisticaService } from './logistica.service';
 
-/** 07B Logística: órdenes de inventario (punteo por bodega): listar, registrar y editar. */
+/** Órdenes de inventario (punteo): 07B Logística (por bodega) y 08B Inventario → Punteo por lote (por OP). */
 @Module({
-  controllers: [LogisticaController],
+  controllers: [LogisticaController, PunteoLoteController],
   providers: [LogisticaService],
 })
 export class LogisticaModule {}

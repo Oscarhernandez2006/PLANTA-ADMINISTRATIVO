@@ -5,7 +5,7 @@ import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { botonIcono, fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { ESTADOS_OI, nombreBodega, useDetalleOI, type DetalleOI } from './api';
+import { ESTADOS_OI, nombreBodega, RUTA_OI, useDetalleOI, type DetalleOI, type VarianteOI } from './api';
 
 /* "Inventario logística (OI | fecha)" de FrigoAPP: por producto la existencia de la bodega al
  * abrir la OI, lo verificado (punteado) en la terminal y la diferencia; el embudo de cada
@@ -27,10 +27,15 @@ function Dato({ etiqueta, valor, destacado, className }: { etiqueta: string; val
   );
 }
 
-export function DetalleOIPage() {
+export const DetalleOIPage = () => <DetalleOI variante="bodega" />;
+export const DetallePunteoLotePage = () => <DetalleOI variante="op" />;
+
+function DetalleOI({ variante }: { variante: VarianteOI }) {
   const { id } = useParams();
-  const { data, isLoading, isError, isFetching, refetch } = useDetalleOI(id);
+  const { data, isLoading, isError, isFetching, refetch } = useDetalleOI(id, variante);
   const [producto, setProducto] = useState<string | null>(null);
+  const lista = `${RUTA_OI[variante].menu}/listar`;
+  const titulo = variante === 'op' ? 'Punteo por lote' : 'Inventario logística';
 
   return (
     <div className="flex flex-col gap-5">
@@ -41,12 +46,12 @@ export function DetalleOIPage() {
           </span>
           <div>
             <p className="text-sm text-muted-foreground">
-              <Link to="/logistica/listar" className="hover:underline">
+              <Link to={lista} className="hover:underline">
                 Listar
               </Link>
             </p>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
-              Inventario logística {data ? `OI${data.oi} · ${fmtFecha(data.fecha)}` : ''}
+              {titulo} {data ? `OI${data.oi} · ${fmtFecha(data.fecha)}` : ''}
               {producto && data && <span className="text-muted-foreground"> · {data.productos.find((p) => p.codigo === producto)?.producto}</span>}
             </h1>
           </div>
@@ -61,7 +66,7 @@ export function DetalleOIPage() {
             </button>
           )}
         </div>
-        <Link to="/logistica/listar" title="Cerrar y volver a la lista" aria-label="Cerrar y volver a la lista" className={cn(botonIcono, 'order-2 -mb-1.5 ml-auto sm:order-3 sm:-mb-1')}>
+        <Link to={lista} title="Cerrar y volver a la lista" aria-label="Cerrar y volver a la lista" className={cn(botonIcono, 'order-2 -mb-1.5 ml-auto sm:order-3 sm:-mb-1')}>
           <CircleX className="size-6" />
         </Link>
       </header>
@@ -83,7 +88,7 @@ function Cabecera({ d }: { d: DetalleOI }) {
     <Card className="overflow-hidden">
       <dl className="grid grid-cols-2 divide-y divide-border sm:grid-cols-6 sm:divide-x sm:divide-y-0">
         <Dato etiqueta="OI No." valor={`OI${d.oi}`} destacado />
-        <Dato etiqueta={d.bodega ? 'Bodega' : 'Orden de producción'} valor={d.bodega ? nombreBodega(d.bodega) : d.op ? `OP${d.op.numero}` : '—'} className="col-span-2" />
+        <Dato etiqueta={d.bodega ? 'Bodega' : 'Lote (orden de producción)'} valor={d.bodega ? nombreBodega(d.bodega) : d.op ? `OP${d.op.numero} · ${fmtFecha(d.op.fecha)}` : '—'} className="col-span-2" />
         <Dato etiqueta="Cliente" valor={d.cliente ? `${d.cliente.nit ? `${d.cliente.nit} - ` : ''}${d.cliente.concepto}` : '—'} className="col-span-2" />
         <Dato
           etiqueta="Estado"

@@ -9,23 +9,28 @@ import { cn } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { bloqueado, botonIcono, Campo, fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { nombreBodega, useEditarOI, useOIParaEditar, type OIParaEditar } from './api';
+import { nombreBodega, RUTA_OI, useEditarOI, useOIParaEditar, type OIParaEditar, type VarianteOI } from './api';
 import { opcionBodega } from './RegistrarOIPage';
+import { opcionLote } from './RegistrarPunteoLotePage';
 
 /* 07B Logística → Editar información de una OI (la pantalla de FrigoAPP): estado siempre (activo
  * = se muestra en la terminal, inactivo = no); la bodega solo mientras no haya ninguna canastilla
  * punteada — al cambiarla la OI vuelve a tomar la existencia de la bodega nueva. La fecha de
  * proceso es la del día en que se creó y no se modifica. Una OI cerrada desde la terminal se
- * puede volver a activar. */
+ * puede volver a activar. 08B Inventario → Punteo por lote: igual, pero lo que se cambia es la OP. */
 
 const ESTADOS = [
   { value: 'activo', label: 'Activo', descripcion: 'abierta, se muestra en la terminal' },
   { value: 'inactivo', label: 'Inactivo', descripcion: 'no se muestra en la terminal' },
 ] as const;
 
-export function EditarOIPage() {
+export const EditarOIPage = () => <EditarOI variante="bodega" />;
+export const EditarPunteoLotePage = () => <EditarOI variante="op" />;
+
+function EditarOI({ variante }: { variante: VarianteOI }) {
   const { id } = useParams();
-  const { data, isLoading, isError } = useOIParaEditar(id);
+  const { data, isLoading, isError } = useOIParaEditar(id, variante);
+  const lista = `${RUTA_OI[variante].menu}/editar`;
   return (
     <div className="flex flex-col gap-5">
       <header className="flex items-center gap-3">
@@ -34,13 +39,15 @@ export function EditarOIPage() {
         </span>
         <div className="min-w-0 flex-1">
           <p className="text-sm text-muted-foreground">
-            <Link to="/logistica/editar" className="hover:underline">
+            <Link to={lista} className="hover:underline">
               Editar información
             </Link>
           </p>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Editar orden de inventario {data ? `OI${data.oi}` : ''}</h1>
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">
+            Editar orden de {variante === 'op' ? 'punteo por lote' : 'inventario'} {data ? `OI${data.oi}` : ''}
+          </h1>
         </div>
-        <Link to="/logistica/editar" title="Cerrar y volver a la lista" aria-label="Cerrar y volver a la lista" className={botonIcono}>
+        <Link to={lista} title="Cerrar y volver a la lista" aria-label="Cerrar y volver a la lista" className={botonIcono}>
           <CircleX className="size-6" />
         </Link>
       </header>
@@ -50,17 +57,18 @@ export function EditarOIPage() {
         </div>
       )}
       {isError && <Card className="px-5 py-6 text-sm text-destructive">No se encontró la orden o no se pudo cargar.</Card>}
-      {data && <Formulario key={`${data.id}-${data.bodega?.id ?? 'op'}`} o={data} />}
+      {data && <Formulario key={`${data.id}-${data.bodega?.id ?? data.op?.id ?? ''}`} o={data} variante={variante} />}
     </div>
   );
 }
 
-function Formulario({ o }: { o: OIParaEditar }) {
-  const editar = useEditarOI(o.id);
+function Formulario({ o, variante }: { o: OIParaEditar; variante: VarianteOI }) {
+  const editar = useEditarOI(o.id, variante);
   const estadoInicial = o.estado === 'activo' ? 'activo' : 'inactivo';
   const [estado, setEstado] = useState<'activo' | 'inactivo'>(estadoInicial);
   const [clienteId, setClienteId] = useState(o.cliente?.id ?? '');
   const [bodegaId, setBodegaId] = useState(o.bodega?.id ?? '');
+  const [opId, setOpId] = useState(o.op?.id ?? '');
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
@@ -73,13 +81,19 @@ function Formulario({ o }: { o: OIParaEditar }) {
   const bodegaSel = o.bodegas.find((b) => b.id === bodegaId) ?? null;
   const cambiaBodega = !!o.bodega && bodegaId !== o.bodega.id;
   const bodegaInvalida = cambiaBodega && (!bodegaSel || !bodegaSel.canastillas || !!bodegaSel.oiAbierta);
+  // Punteo por lote: la OP actual puede no estar entre las candidatas (ya no le queda inventario); se agrega para mostrarla.
+  const opsOpciones = useMemo(() => (o.op && !o.ops.some((x) => x.id === o.op!.id) ? [{ id: o.op.id, numero: o.op.numero, fecha: o.op.fecha, od: null, clienteId: o.cliente?.id ?? '', cliente: o.cliente?.concepto ?? '', nit: o.cliente?.nit ?? null, canastillas: o.totales.canastillas, kg: o.totales.existenciaKg, oiAbierta: null }, ...o.ops] : o.ops), [o]);
+  const opSel = opsOpciones.find((x) => x.id === opId) ?? null;
+  const cambiaOP = !!o.op && opId !== o.op.id;
+  const opInvalida = cambiaOP && (!opSel || !opSel.canastillas || !!opSel.oiAbierta);
 
   const cambios = {
     ...(estado !== estadoInicial ? { status: estado } : {}),
     ...(cambiaBodega && bodegaSel ? { bodegaId: bodegaSel.id } : {}),
+    ...(cambiaOP && opSel ? { productionOrderId: opSel.id } : {}),
   };
   const hayCambios = Object.keys(cambios).length > 0;
-  const puedeGuardar = hayCambios && !bodegaInvalida && !editar.isPending;
+  const puedeGuardar = hayCambios && !bodegaInvalida && !opInvalida && !editar.isPending;
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -142,9 +156,13 @@ function Formulario({ o }: { o: OIParaEditar }) {
               </Campo>
             </>
           )
+        ) : o.puedeCambiarOP ? (
+          <Campo etiqueta="Lote (orden de producción)" htmlFor="ed-op" className="sm:col-span-2">
+            <Combobox id="ed-op" value={opId} onChange={setOpId} options={opsOpciones.map((x) => ({ value: x.id, label: opcionLote(x) }))} placeholder="Escribe el número de la OP o el cliente" emptyText="Ningún lote coincide" />
+          </Campo>
         ) : (
-          <Campo etiqueta="Orden de producción" htmlFor="ed-op" className="sm:col-span-2">
-            <Input id="ed-op" readOnly tabIndex={-1} value={o.op ? `OP${o.op.numero} · ${o.cliente?.concepto ?? ''}` : ''} className={bloqueado} />
+          <Campo etiqueta="Lote (orden de producción)" htmlFor="ed-op" className="sm:col-span-2">
+            <Input id="ed-op" readOnly tabIndex={-1} value={o.op ? `OP${o.op.numero} · ${fmtFecha(o.op.fecha)} · ${o.cliente?.concepto ?? ''}` : ''} className={bloqueado} title="Ya hay canastillas punteadas" />
           </Campo>
         )}
 
@@ -161,10 +179,10 @@ function Formulario({ o }: { o: OIParaEditar }) {
         <div className="text-xs text-muted-foreground sm:col-span-2">
           <p>
             {o.totales.punteadas > 0
-              ? `Ya hay ${fmtEntero(o.totales.punteadas)} de ${fmtEntero(o.totales.canastillas)} canastillas punteadas: la bodega ya no se cambia.`
+              ? `Ya hay ${fmtEntero(o.totales.punteadas)} de ${fmtEntero(o.totales.canastillas)} canastillas punteadas: ${o.bodega ? 'la bodega' : 'el lote'} ya no se cambia.`
               : o.bodega
                 ? `Sin punteos todavía: se puede cambiar la bodega (la OI vuelve a tomar la existencia de la bodega nueva) y el estado.`
-                : 'OI por orden de producción (anterior): solo se cambia el estado.'}
+                : 'Sin punteos todavía: se puede cambiar el lote (la OI vuelve a tomar las canastillas del lote nuevo) y el estado.'}
             {o.estado === 'facturado' && ' La OI está cerrada desde la terminal; al ponerla activa se vuelve a abrir.'}
           </p>
           {cambiaBodega && bodegaSel && !bodegaInvalida && (
@@ -174,6 +192,14 @@ function Formulario({ o }: { o: OIParaEditar }) {
           )}
           {cambiaBodega && bodegaSel && bodegaInvalida && (
             <p className="mt-1 text-destructive">{bodegaSel.oiAbierta ? `La bodega ${nombreBodega(bodegaSel)} ya tiene la OI${bodegaSel.oiAbierta} abierta.` : `La bodega ${nombreBodega(bodegaSel)} no tiene canastillas en inventario.`}</p>
+          )}
+          {cambiaOP && opSel && !opInvalida && (
+            <p className="mt-1 text-amber-800">
+              Al guardar, la OI{o.oi} pasa al lote OP{opSel.numero} con sus {fmtEntero(opSel.canastillas)} canastillas en inventario.
+            </p>
+          )}
+          {cambiaOP && opSel && opInvalida && (
+            <p className="mt-1 text-destructive">{opSel.oiAbierta ? `La OP${opSel.numero} ya tiene la OI${opSel.oiAbierta} abierta.` : `La OP${opSel.numero} no tiene canastillas en inventario.`}</p>
           )}
         </div>
         {error && (

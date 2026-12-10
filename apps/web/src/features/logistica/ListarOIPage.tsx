@@ -8,11 +8,12 @@ import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { ESTADOS_OI, useOrdenesInventario, type EstadoOI, type FiltroOI } from './api';
+import { ESTADOS_OI, RUTA_OI, useOrdenesInventario, type EstadoOI, type FiltroOI, type VarianteOI } from './api';
 
 /* 07B Logística → Listar: "Lista de órdenes de inventario (logística)" de FrigoAPP: OI No.,
  * fecha de proceso, bodega y estado, más el avance del punteo. Al tocar una se abre el inventario
- * logística de la orden (por producto) o, desde Editar información, su edición. */
+ * logística de la orden (por producto) o, desde Editar información, su edición.
+ * 08B Inventario → Punteo por lote: la misma lista, pero las OI son por orden de producción. */
 
 const hoyLocal = () => {
   const d = new Date();
@@ -25,14 +26,17 @@ const ESTADO_CLASE: Record<EstadoOI, string> = {
   facturado: 'bg-slate-200 text-slate-700',
 };
 
-export const ListarOIPage = () => <ListaOI modulo="Listar" titulo="Lista de órdenes de inventario (logística)" icono={ListOrdered} ruta="/logistica/listar" para="listar" />;
-export const EditarOIsPage = () => <ListaOI modulo="Editar información" titulo="Lista de órdenes de inventario (logística)" icono={SquarePen} ruta="/logistica/editar" para="editar" />;
+export const ListarOIPage = () => <ListaOI modulo="Listar" titulo="Lista de órdenes de inventario (logística)" icono={ListOrdered} ruta="/logistica/listar" para="listar" variante="bodega" />;
+export const EditarOIsPage = () => <ListaOI modulo="Editar información" titulo="Lista de órdenes de inventario (logística)" icono={SquarePen} ruta="/logistica/editar" para="editar" variante="bodega" />;
+export const ListarPunteoLotePage = () => <ListaOI modulo="Listar" titulo="Órdenes de punteo por lote (desposte)" icono={ListOrdered} ruta={`${RUTA_OI.op.menu}/listar`} para="listar" variante="op" />;
+export const EditarPunteoLotesPage = () => <ListaOI modulo="Editar información" titulo="Órdenes de punteo por lote (desposte)" icono={SquarePen} ruta={`${RUTA_OI.op.menu}/editar`} para="editar" variante="op" />;
 
-function ListaOI({ modulo, titulo, icono: Icono, ruta, para }: { modulo: string; titulo: string; icono: LucideIcon; ruta: string; para: 'listar' | 'editar' }) {
+function ListaOI({ modulo, titulo, icono: Icono, ruta, para, variante }: { modulo: string; titulo: string; icono: LucideIcon; ruta: string; para: 'listar' | 'editar'; variante: VarianteOI }) {
   const hoy = hoyLocal();
   const [borrador, setBorrador] = useState<FiltroOI>({ desde: `${hoy.slice(0, 7)}-01`, hasta: hoy, cliente: '' });
   const [filtro, setFiltro] = useState(borrador);
-  const { data, isLoading, isFetching, isError } = useOrdenesInventario(filtro, para);
+  const { data, isLoading, isFetching, isError } = useOrdenesInventario(filtro, para, variante);
+  const porLote = variante === 'op';
   const fechasCompletas = ES_FECHA.test(borrador.desde) && ES_FECHA.test(borrador.hasta);
   const rangoInvalido = fechasCompletas && borrador.desde > borrador.hasta;
   const puedeFiltrar = fechasCompletas && !rangoInvalido;
@@ -91,7 +95,7 @@ function ListaOI({ modulo, titulo, icono: Icono, ruta, para }: { modulo: string;
           <p className="px-5 py-6 text-sm text-destructive">No se pudieron cargar las órdenes. Revisa la conexión con el servidor y vuelve a intentar.</p>
         ) : filas.length === 0 ? (
           <p className="px-5 py-10 text-center text-sm text-muted-foreground">
-            Sin órdenes de inventario entre {fmtFecha(filtro.desde)} y {fmtFecha(filtro.hasta)}. Amplía el rango de fechas.
+            Sin órdenes de {porLote ? 'punteo por lote' : 'inventario'} entre {fmtFecha(filtro.desde)} y {fmtFecha(filtro.hasta)}. Amplía el rango de fechas.
           </p>
         ) : (
           <div className="scrollbar-app overflow-x-auto">
@@ -100,7 +104,7 @@ function ListaOI({ modulo, titulo, icono: Icono, ruta, para }: { modulo: string;
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th>OI No.</th>
                   <th>Fec. de proceso</th>
-                  <th>Bodega</th>
+                  <th>{porLote ? 'Lote (OP)' : 'Bodega'}</th>
                   <th>Cliente</th>
                   <th className="text-right">Canastillas</th>
                   <th>Punteo</th>
@@ -119,7 +123,16 @@ function ListaOI({ modulo, titulo, icono: Icono, ruta, para }: { modulo: string;
                       </td>
                       <td>{fmtFecha(f.fecha)}</td>
                       <td className="max-w-72 truncate" title={f.bodega ?? undefined}>
-                        {f.bodega ? `${f.bodegaCode} - ${f.bodega}` : f.op ? <span className="text-muted-foreground">Por orden OP{f.op}</span> : '—'}
+                        {f.op != null ? (
+                          <>
+                            OP{f.op}
+                            {f.opFecha && <span className="ml-1 text-xs text-muted-foreground">· {fmtFecha(f.opFecha)}</span>}
+                          </>
+                        ) : f.bodega ? (
+                          `${f.bodegaCode} - ${f.bodega}`
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="max-w-64 truncate" title={f.cliente ?? undefined}>
                         {f.cliente ?? '—'}

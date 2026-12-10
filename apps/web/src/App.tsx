@@ -13,10 +13,11 @@ import { InformeAcondicionamientoDetallePage, InformeDesposteDetallePage } from 
 import { TrasladoCanalesPage } from './features/informes/TrasladoCanalesPage';
 import { EditarOrdenesProduccionPage, ListarOrdenesProduccionPage } from './features/ordenes-produccion/ListarOrdenesPage';
 import { EditarOrdenProduccionPage } from './features/ordenes-produccion/EditarOrdenPage';
-import { EditarOIsPage, ListarOIPage } from './features/logistica/ListarOIPage';
-import { DetalleOIPage } from './features/logistica/DetalleOIPage';
+import { EditarOIsPage, EditarPunteoLotesPage, ListarOIPage, ListarPunteoLotePage } from './features/logistica/ListarOIPage';
+import { DetalleOIPage, DetallePunteoLotePage } from './features/logistica/DetalleOIPage';
 import { RegistrarOIPage } from './features/logistica/RegistrarOIPage';
-import { EditarOIPage } from './features/logistica/EditarOIPage';
+import { RegistrarPunteoLotePage } from './features/logistica/RegistrarPunteoLotePage';
+import { EditarOIPage, EditarPunteoLotePage } from './features/logistica/EditarOIPage';
 import { ConsultarEtiquetaPage } from './features/embalaje/ConsultarEtiquetaPage';
 import { EtiquetasPorVencerPage } from './features/embalaje/EtiquetasPorVencerPage';
 import { EtiquetasPendientesPage } from './features/embalaje/EtiquetasPendientesPage';
@@ -121,6 +122,11 @@ const router = createBrowserRouter([
       { path: 'inventario/general-canales/bodega/:id/:codigo', element: <GeneralCanalesBodegaPage /> },
       { path: 'inventario/general-canales/bodega/:id/:codigo/:orden', element: <GeneralCanalesBodegaPage /> },
       { path: 'inventario/bodegas', element: <BodegasPage /> },
+      { path: 'inventario/punteo-lote/listar', element: <ListarPunteoLotePage /> },
+      { path: 'inventario/punteo-lote/listar/:id', element: <DetallePunteoLotePage /> },
+      { path: 'inventario/punteo-lote/registrar', element: <RegistrarPunteoLotePage /> },
+      { path: 'inventario/punteo-lote/editar', element: <EditarPunteoLotesPage /> },
+      { path: 'inventario/punteo-lote/editar/:id', element: <EditarPunteoLotePage /> },
       { path: 'configuracion/usuarios', element: <UsuariosPage /> },
       { path: 'configuracion/permisos', element: <PermisosPage /> },
       { path: 'configuracion/clientes', element: <ClientesPage /> },

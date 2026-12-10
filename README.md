@@ -435,6 +435,16 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   (el servicio de la estación no lo hacía). API `bodegas.service.ts`:
   `GET /api/inventario/bodegas?cliente=`, `POST /api/inventario/bodegas`,
   `PATCH /api/inventario/bodegas/:id`. Permiso `/inventario/bodegas`.
+- **08B. Inventario → Punteo por lote: Listar / Registrar / Editar información**
+  (`/inventario/punteo-lote/{listar[/:id],registrar,editar[/:id]}`; mismas páginas de 07B
+  Logística en `features/logistica/*` con `variante="op"`, más `RegistrarPunteoLotePage.tsx`):
+  la misma orden de inventario (OI) pero **por lote** (`inventory_order.production_order_id`):
+  se escoge una OP de desposte cerrada que aún tenga canastillas en inventario y la OI congela
+  esas canastillas estén en la bodega que estén; la terminal puntea todo lo que salió del lote.
+  Sin punteos se puede cambiar el lote; cada OP solo puede tener una OI abierta. API
+  `inventario/punteo-lote` (`PunteoLoteController`, mismo `LogisticaService` con `tipo='op'`;
+  `GET candidatos` = OPs cerradas con inventario). Permisos `/inventario/punteo-lote/listar`,
+  `/registrar`, `/editar`. La lista de 07B Logística solo muestra las OI por bodega.
 - **Configuración (la tuerca)**: panel lateral derecho como el de FrigoAPP (`CajonConfiguracion`
   en `AppShell.tsx`), con los módulos numerados de `configuracionItems` (09 Usuarios, 09 Permisos,
   10 Proveedores / Clientes, 12 Categorías, 13 Productos, 16 Piezas desposte, 16 Conservación;

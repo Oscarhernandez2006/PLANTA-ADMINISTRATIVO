@@ -39,6 +39,9 @@ export const MODULOS_ADMINISTRATIVOS = [
   '/inventario/general-productos',
   '/inventario/general-canales',
   '/inventario/bodegas',
+  '/inventario/punteo-lote/listar',
+  '/inventario/punteo-lote/registrar',
+  '/inventario/punteo-lote/editar',
   // Configuración
   '/configuracion/usuarios',
   '/configuracion/permisos',

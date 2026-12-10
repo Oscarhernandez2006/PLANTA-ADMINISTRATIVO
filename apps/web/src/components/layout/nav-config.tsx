@@ -88,11 +88,14 @@ const logistica: NavItem[] = [
   { codigo: '07B.5', to: '/logistica/editar', label: 'Editar información', icon: SquarePen, disponible: true },
 ];
 
-/** 08B. Inventario: existencias de productos por cliente → producto → orden → empaques. */
+/** 08B. Inventario: existencias de productos por cliente → producto → orden → empaques, y punteo por lote (OI por OP). */
 const inventario: NavItem[] = [
   { codigo: '01.8.1', to: '/inventario/general-productos', label: 'General productos', icon: Boxes, disponible: true },
   { codigo: '01.8.1', to: '/inventario/general-canales', label: 'General canales', icon: Beef, disponible: true },
   { codigo: '01.8', to: '/inventario/bodegas', label: 'Bodegas', icon: Warehouse, disponible: true },
+  { codigo: '08B.1', to: '/inventario/punteo-lote/listar', label: 'Punteo por lote · Listar', icon: ListOrdered, disponible: true },
+  { codigo: '08B.2', to: '/inventario/punteo-lote/registrar', label: 'Punteo por lote · Registrar', icon: Pencil, disponible: true },
+  { codigo: '08B.5', to: '/inventario/punteo-lote/editar', label: 'Punteo por lote · Editar información', icon: SquarePen, disponible: true },
 ];
 
 /**
