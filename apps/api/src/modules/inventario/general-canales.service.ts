@@ -71,6 +71,7 @@ interface Canal {
   ordenCliente: string;
   cava: string | null;
   turno: number | null;
+  especie: string | null;
   fechaSacrificio: Date | null;
   kg: number;
 }
@@ -101,7 +102,7 @@ export class GeneralCanalesService {
         },
         select: {
           id: true, pieza: true, pesoKg: true, turno: true, bodega: true, cliente: true, cava: true,
-          evento: { select: { sequence: true, canalTipo: true, ordenBeneficio: { select: { reference: true, date: true, cliente: true } } } },
+          evento: { select: { sequence: true, canalTipo: true, canalAnimalTipo: true, ordenBeneficio: { select: { reference: true, date: true, cliente: true } } } },
         },
       }),
       db.canalReceiptItem.findMany({
@@ -129,12 +130,12 @@ export class GeneralCanalesService {
       const b = candidatas[0];
       if (!bodegas.some((x) => x.id === b.id)) continue;
       const turno = p.turno ?? p.evento.sequence;
-      filas.push({ id: p.id, tipo: 'canal', codigo: precintoDe(o.reference, turno, p.evento.canalTipo, p.pieza), cliente: b.cliente, bodega: b, producto: PRODUCTO_PIEZA[p.pieza], orden: `OB${o.reference}`, ordenCliente: o.cliente, cava: p.cava, turno, fechaSacrificio: o.date, kg: Number(p.pesoKg) });
+      filas.push({ id: p.id, tipo: 'canal', codigo: precintoDe(o.reference, turno, p.evento.canalTipo, p.pieza), cliente: b.cliente, bodega: b, producto: PRODUCTO_PIEZA[p.pieza], orden: `OB${o.reference}`, ordenCliente: o.cliente, cava: p.cava, turno, especie: p.evento.canalAnimalTipo?.toUpperCase() ?? null, fechaSacrificio: o.date, kg: Number(p.pesoKg) });
     }
     for (const r of recibidas) {
       const b = bodegas.find((x) => x.id === (r.bodegaId ?? r.receiptOrder.bodegaId));
       if (!b) continue;
-      filas.push({ id: r.id, tipo: 'recibida', codigo: r.barcodeExterno ?? `RC${r.receiptOrder.receiptNumber}-${String(r.codigo).padStart(2, '0')}`, cliente: b.cliente, bodega: b, producto: { codigo: 'RC', nombre: r.productoExterno?.toUpperCase() ?? 'CANAL RECIBIDA' }, orden: `RC${r.receiptOrder.receiptNumber}`, ordenCliente: r.receiptOrder.cliente.concepto, cava: r.cava == null ? null : `CAVA ${r.cava}`, turno: null, fechaSacrificio: r.fechaBeneficio ?? r.receiptOrder.processDate, kg: Number(r.pesoKg) });
+      filas.push({ id: r.id, tipo: 'recibida', codigo: r.barcodeExterno ?? `RC${r.receiptOrder.receiptNumber}-${String(r.codigo).padStart(2, '0')}`, cliente: b.cliente, bodega: b, producto: { codigo: 'RC', nombre: r.productoExterno?.toUpperCase() ?? 'CANAL RECIBIDA' }, orden: `RC${r.receiptOrder.receiptNumber}`, ordenCliente: r.receiptOrder.cliente.concepto, cava: r.cava == null ? null : `CAVA ${r.cava}`, turno: null, especie: null, fechaSacrificio: r.fechaBeneficio ?? r.receiptOrder.processDate, kg: Number(r.pesoKg) });
     }
     return { filas, ambiguas };
   }
@@ -231,7 +232,7 @@ export class GeneralCanalesService {
     const del = filas.filter((f) => f.producto.codigo === codigo && f.orden === orden.toUpperCase());
     const hoy = plantToday();
     const piezas = del
-      .map((f) => ({ id: f.id, tipo: f.tipo, codigo: f.codigo, turno: f.turno, bodega: f.bodega, cava: f.cava, kg: r2(f.kg), fechaSacrificio: dia(f.fechaSacrificio), dias: f.fechaSacrificio ? diasEntre(dia(f.fechaSacrificio)!, hoy) : null }))
+      .map((f) => ({ id: f.id, tipo: f.tipo, codigo: f.codigo, turno: f.turno, especie: f.especie, bodega: f.bodega, cava: f.cava, kg: r2(f.kg), fechaSacrificio: dia(f.fechaSacrificio), dias: f.fechaSacrificio ? diasEntre(dia(f.fechaSacrificio)!, hoy) : null }))
       .sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }));
     return { generadoAt: new Date().toISOString(), fecha: hoy, modo, grupo, producto: del[0]?.producto ?? { codigo, nombre: '' }, orden: orden.toUpperCase(), ordenCliente: del[0]?.ordenCliente ?? null, piezas, totales: { piezas: piezas.length, kg: r2(piezas.reduce((s, p) => s + p.kg, 0)) } };
   }

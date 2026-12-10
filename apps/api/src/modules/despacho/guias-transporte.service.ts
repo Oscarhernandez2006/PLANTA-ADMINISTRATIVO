@@ -7,7 +7,7 @@ import { asegurarAccion } from '../../common/auth/acciones';
 import { verificarPinSupervisor } from '../../common/auth/supervisor-pin';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { CrearGuiaTransporteDto } from './dto/despacho.dto';
-import { codigoGuia, codigoRemision, nombreTienda } from './ordenes-despacho.service';
+import { codigoGuia, codigoRemision, MODULO_DESPACHO_LISTAR, nombreTienda } from './ordenes-despacho.service';
 
 export const MODULO_GUIAS_TRANSPORTE = '/despacho/guias-transporte';
 
@@ -46,7 +46,7 @@ const guiaSelect = {
 } as const;
 type GuiaRow = Prisma.GuiaTransporteGetPayload<{ select: typeof guiaSelect }>;
 
-type Linea = { producto: string; lote: string; unds: number; kg: number; fechaSacrificio: string | null };
+type Linea = { producto: string; lote: string; especie: string | null; unds: number; kg: number; fechaSacrificio: string | null };
 
 @Injectable()
 export class GuiasTransporteService {
@@ -259,8 +259,19 @@ export class GuiasTransporteService {
     return { guia: g, planta: { razonSocial: plant?.legalName ?? '', invima: plant?.invimaRegistry ?? null }, remisiones };
   }
 
+  async documentoRemisionCanales(ctx: AuthContext, id: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_LISTAR);
+    const dc = await this.prisma.canalDispatchOrder.findFirst({
+      where: { id, plantId: ctx.plantId, deletedAt: null, tipo: { in: ['caliente', 'frio'] }, status: DispatchOrderStatus.facturado },
+      select: { guiaTransporte: { select: { numero: true, codigo: true, deletedAt: true } } },
+    });
+    if (!dc) throw new NotFoundException('La orden de despacho de canales alistada no existe.');
+    const guia = dc.guiaTransporte && !dc.guiaTransporte.deletedAt ? dc.guiaTransporte : null;
+    return this.remision(id, null, guia);
+  }
+
   /** Una remisión de la orden (o de una tienda) con destino, productos consolidados por lote y fechas de sacrificio. */
-  private async remision(dcId: string, pickingId: string | null, g: ReturnType<GuiasTransporteService['dto']>) {
+  private async remision(dcId: string, pickingId: string | null, g: { numero: number; codigo: string | null } | null) {
     const dc = await this.prisma.canalDispatchOrder.findFirst({
       where: { id: dcId },
       select: {
@@ -277,7 +288,7 @@ export class GuiasTransporteService {
     const lineas = dc.tipo === 'posta' ? await this.lineasPosta(dc.id, tienda?.id) : await this.lineasCanales(dc.id);
     const grupos = new Map<string, Linea>();
     for (const l of lineas) {
-      const k = `${l.producto}|${l.lote}`;
+      const k = JSON.stringify([l.producto, l.lote, l.especie]);
       const x = grupos.get(k);
       if (x) {
         x.unds += l.unds;
@@ -320,13 +331,13 @@ export class GuiasTransporteService {
     const [propias, recibidas] = await Promise.all([
       this.prisma.canalDispatchOrderItem.findMany({
         where: { canalDispatchOrderId: dcId },
-        select: { pesoCalienteKg: true, despachoKg: true, canalPieza: { select: { pieza: true, evento: { select: { ordenBeneficio: { select: { reference: true, date: true } } } } } } },
+        select: { pesoCalienteKg: true, despachoKg: true, canalPieza: { select: { pieza: true, evento: { select: { canalAnimalTipo: true, ordenBeneficio: { select: { reference: true, date: true } } } } } } },
       }),
       this.prisma.canalReceiptItem.findMany({ where: { canalDispatchOrderId: dcId }, select: { pesoKg: true, despachoKg: true, lote: true, receiptOrder: { select: { receiptNumber: true, processDate: true } } } }),
     ]);
     return [
-      ...propias.map((i) => ({ producto: PRODUCTO_PIEZA[i.canalPieza.pieza] ?? 'CANAL BOVINO', lote: `OB${i.canalPieza.evento.ordenBeneficio.reference}`, unds: 1, kg: Number(i.despachoKg ?? i.pesoCalienteKg), fechaSacrificio: fechaISO(i.canalPieza.evento.ordenBeneficio.date) })),
-      ...recibidas.map((i) => ({ producto: 'CANAL BOVINO', lote: i.lote?.trim() || `RC${i.receiptOrder.receiptNumber}`, unds: 1, kg: Number(i.despachoKg ?? i.pesoKg), fechaSacrificio: fechaISO(i.receiptOrder.processDate) })),
+      ...propias.map((i) => ({ producto: PRODUCTO_PIEZA[i.canalPieza.pieza] ?? 'CANAL BOVINO', lote: `OB${i.canalPieza.evento.ordenBeneficio.reference}`, especie: i.canalPieza.evento.canalAnimalTipo?.toUpperCase() ?? null, unds: 1, kg: Number(i.despachoKg ?? i.pesoCalienteKg), fechaSacrificio: fechaISO(i.canalPieza.evento.ordenBeneficio.date) })),
+      ...recibidas.map((i) => ({ producto: 'CANAL BOVINO', lote: i.lote?.trim() || `RC${i.receiptOrder.receiptNumber}`, especie: null, unds: 1, kg: Number(i.despachoKg ?? i.pesoKg), fechaSacrificio: fechaISO(i.receiptOrder.processDate) })),
     ];
   }
 
@@ -351,6 +362,7 @@ export class GuiasTransporteService {
       return {
         producto: i.product.nombre.toUpperCase(),
         lote,
+        especie: null,
         unds: i.unds,
         kg: Number(i.netoKg),
         fechaSacrificio: fechaISO(i.etiqueta?.fechaSacrificio ?? i.canastilla?.etiquetas[0]?.fechaSacrificio ?? i.acondEtiqueta?.fechaSacrificio ?? i.acondCanastilla?.etiquetas[0]?.fechaSacrificio ?? i.postaItem?.fechaSacrificio),

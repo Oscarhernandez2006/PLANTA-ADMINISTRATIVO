@@ -813,6 +813,7 @@ model Arrume {
   plantId              String    @map("plant_id") @db.Uuid
   canalDispatchOrderId String?   @map("canal_dispatch_order_id") @db.Uuid
   transferOrderId      String?   @map("transfer_order_id") @db.Uuid
+  numero               Int?
   pesoBrutoKg          Decimal   @map("peso_bruto_kg") @db.Decimal(12, 2)
   taraCanastillaKg     Decimal   @map("tara_canastilla_kg") @db.Decimal(8, 2)
   taraEstibaKg         Decimal   @default(0) @map("tara_estiba_kg") @db.Decimal(8, 2)

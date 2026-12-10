@@ -77,6 +77,7 @@ export interface PiezaCanal {
   tipo: 'canal' | 'recibida';
   codigo: string;
   turno: number | null;
+  especie: string | null;
   bodega: { id: string; code: number; nombre: string };
   cava: string | null;
   kg: number;

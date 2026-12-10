@@ -295,7 +295,7 @@ export interface RemisionGuia {
   destino: { puntoEnvio: boolean; razonSocial: string; nit: string | null; telefono: string | null; direccion: string | null; municipio: string | null; departamento: string | null; tienda: { codigo: string | null; nombre: string | null; ocNumero: string | null } | null };
   despachador: string;
   fechasSacrificio: string[];
-  items: { producto: string; lote: string; unds: number; kg: number; fechaSacrificio: string | null }[];
+  items: { producto: string; lote: string; especie: string | null; unds: number; kg: number; fechaSacrificio: string | null }[];
 }
 
 export interface DocumentoGuia {
@@ -305,3 +305,4 @@ export interface DocumentoGuia {
 }
 
 export const cargarDocumentoGuia = async (id: string) => (await api.get<DocumentoGuia>(`${GUIAS}/${id}/documento`)).data;
+export const cargarRemisionCanales = async (id: string) => (await api.get<RemisionGuia>(`${BASE}/${id}/remision-canales`)).data;

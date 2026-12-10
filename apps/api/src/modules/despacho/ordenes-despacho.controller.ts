@@ -10,7 +10,7 @@ import { MODULO_DESPACHO_EDITAR, OrdenesDespachoService } from './ordenes-despac
 @UseGuards(JwtAuthGuard)
 @Controller('despacho/ordenes')
 export class OrdenesDespachoController {
-  constructor(private readonly service: OrdenesDespachoService) {}
+  constructor(private readonly service: OrdenesDespachoService, private readonly guias: GuiasTransporteService) {}
 
   /** Listar: DC por rango de fecha de proceso, cliente y tipo (caliente | frio | posta). */
   @Get()
@@ -43,6 +43,11 @@ export class OrdenesDespachoController {
   @Patch('editar/:id')
   editar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditarOrdenDespachoDto) {
     return this.service.editar(user, id, dto);
+  }
+
+  @Get(':id/remision-canales')
+  remisionCanales(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.guias.documentoRemisionCanales(user, id);
   }
 
   @Get(':id')

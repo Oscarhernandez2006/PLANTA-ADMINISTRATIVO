@@ -1,10 +1,15 @@
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CircleX, FileText, LoaderCircle, RefreshCw, SquarePen, Truck } from 'lucide-react';
+import { CircleX, FileText, LoaderCircle, Printer, RefreshCw, SquarePen, Truck } from 'lucide-react';
 import { Card } from '@/components/ui/card';
+import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
+import { useAuth } from '@/features/auth/auth-context';
+import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { botonIcono, fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { ESTADOS_DC, TIPO_DESPACHO, useDetalleOrdenDC, type DetalleOrdenDC } from './ordenes-api';
+import { cargarRemisionCanales, ESTADOS_DC, TIPO_DESPACHO, useDetalleOrdenDC, type DetalleOrdenDC } from './ordenes-api';
+import { generarRemisionCanalesPdf } from './remision-canales-pdf';
 
 /* 08A Despacho → 08.1 Listar → ficha de la orden de despacho: la vista de FrigoAPP (OS No.,
  * fechas, cliente, estado) con el tipo de despacho, el destino, lo que la estación lleva
@@ -25,8 +30,33 @@ function Dato({ etiqueta, valor, destacado, className }: { etiqueta: string; val
 export function DetalleDCPage() {
   const { id } = useParams();
   const { data, isLoading, isError, isFetching, refetch } = useDetalleOrdenDC(id);
+  const { user } = useAuth();
+  const [pdf, setPdf] = useState<DocumentoPdf | null>(null);
+  const [generando, setGenerando] = useState(false);
+  const [errorPdf, setErrorPdf] = useState<string | null>(null);
+  const cerrarPdf = useCallback(() => {
+    setPdf((p) => {
+      if (p) URL.revokeObjectURL(p.url);
+      return null;
+    });
+  }, []);
+  useEffect(() => () => cerrarPdf(), [cerrarPdf]);
+  const imprimir = async (ordenId: string) => {
+    setGenerando(true);
+    setErrorPdf(null);
+    try {
+      const datos = await cargarRemisionCanales(ordenId);
+      const r = await generarRemisionCanalesPdf(datos, user?.fullName ?? '');
+      setPdf({ url: URL.createObjectURL(r.doc.output('blob')), nombre: r.nombre });
+    } catch (err) {
+      setErrorPdf(mensajeError(err, 'No se pudo generar la remisión.'));
+    } finally {
+      setGenerando(false);
+    }
+  };
   return (
     <div className="flex flex-col gap-5">
+      <VisorPdf documento={pdf} cargando={generando} titulo="Remisión de despacho de canales" onCerrar={cerrarPdf} />
       <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div className="order-1 flex min-w-0 flex-1 items-center gap-3 sm:flex-none">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
@@ -68,12 +98,13 @@ export function DetalleDCPage() {
         </div>
       )}
       {isError && <Card className="px-5 py-6 text-sm text-destructive">No se encontró la orden de despacho o no se pudo cargar.</Card>}
-      {data && <Ficha o={data} />}
+      {errorPdf && <Card role="alert" className="px-5 py-3 text-sm text-destructive">{errorPdf}</Card>}
+      {data && <Ficha o={data} imprimir={() => void imprimir(data.id)} generando={generando} />}
     </div>
   );
 }
 
-function Ficha({ o }: { o: DetalleOrdenDC }) {
+function Ficha({ o, imprimir, generando }: { o: DetalleOrdenDC; imprimir: () => void; generando: boolean }) {
   const e = ESTADOS_DC[o.estado];
   const t = TIPO_DESPACHO[o.tipo];
   const r = o.registrado;
@@ -125,7 +156,14 @@ function Ficha({ o }: { o: DetalleOrdenDC }) {
             <tbody className="divide-y divide-border">
               {o.remisiones.map((m) => (
                 <tr key={m.codigo} className="[&>td]:px-3 [&>td]:py-2">
-                  <td className="font-mono font-semibold">{m.codigo}</td>
+                  <td className="font-mono font-semibold">
+                    {m.codigo}
+                    {o.tipo !== 'posta' && (
+                      <button type="button" onClick={imprimir} disabled={generando} title="Ver y descargar remisión de canales" aria-label={`Ver y descargar remisión ${m.codigo}`} className="ml-2 inline-flex text-primary disabled:opacity-50">
+                        <Printer className="size-4" />
+                      </button>
+                    )}
+                  </td>
                   <td>{m.tienda ? `${m.tienda}${m.ocNumero ? ` · OC ${m.ocNumero}` : ''}` : o.destino ?? 'Al cliente'}</td>
                   <td className="text-right tabular-nums">{fmtEntero(m.empaques)}</td>
                   <td>

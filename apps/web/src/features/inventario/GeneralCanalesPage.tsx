@@ -373,6 +373,7 @@ function Piezas({ d }: { d: NivelPiezasCanales }) {
             <th>Orden No.</th>
             <th>Precinto · barcode</th>
             <th>Turno</th>
+            <th>Especie</th>
             <th>Bodega · cava</th>
             <th className="text-right">Cant. (kg)</th>
             <th>Fec. sacrificio</th>
@@ -397,6 +398,7 @@ function Piezas({ d }: { d: NivelPiezasCanales }) {
                   )}
                 </td>
                 <td>{p.turno ?? '—'}</td>
+                <td>{p.especie ?? '—'}</td>
                 <td className="text-muted-foreground">
                   {p.bodega.code} - {p.bodega.nombre}
                   {p.cava ? ` · ${p.cava}` : ''}
@@ -413,7 +415,7 @@ function Piezas({ d }: { d: NivelPiezasCanales }) {
         </tbody>
         <tfoot className={tfoot}>
           <tr>
-            <td colSpan={5} className="text-right">
+            <td colSpan={6} className="text-right">
               Totales · {fmtEntero(d.totales.piezas)} piezas
             </td>
             <td className="text-right tabular-nums text-sm">{kg1.format(d.totales.kg)}</td>

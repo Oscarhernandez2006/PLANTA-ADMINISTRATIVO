@@ -319,7 +319,9 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   fecha, estado) más el **tipo de despacho**, destino (tienda / punto de envío), empaques, kg y
   guía, con filtro por fecha, cliente y tipo; la ficha muestra tipo, fechas, cliente, destino,
   lo registrado, las remisiones con su guía (o "Sin guía · agrégala") y las pre-órdenes en
-  alistamiento, y enlaza al informe del tipo. *Registrar* pide el tipo de despacho (caliente /
+  alistamiento, y enlaza al informe del tipo. En las órdenes de canales alistadas se puede ver y
+  descargar la remisión PDF, con especie por lote; especies diferentes se consolidan por separado
+  y una especie desconocida se muestra como «—». *Registrar* pide el tipo de despacho (caliente /
   frío / posta), el cliente y, en posta, la tienda opcional (despacho directo a una tienda; sin
   tienda la estación alista por pre-órdenes); fechas de registro y de proceso = hoy, bloqueadas.
   *Editar información*: tipo, cliente y tienda solo mientras la estación no haya registrado
@@ -327,7 +329,7 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   no esté **alistada**. Alistada = `facturado`: la estación cerró la orden y generó la remisión;
   desde el web no se pone ni se quita (solo lectura). API `ordenes-despacho.service.ts`:
   `GET/POST /api/despacho/ordenes`, `GET /candidatos`, `GET /editar[/:id]`, `PATCH /editar/:id`,
-  `GET /:id`. Permisos `/despacho/listar`, `/despacho/registrar`, `/despacho/editar`.
+  `GET /:id`, `GET /:id/remision-canales`. Permisos `/despacho/listar`, `/despacho/registrar`, `/despacho/editar`.
 - **08A. Despacho → 01.7D Guías de transporte** (`/despacho/guias-transporte`,
   `features/despacho/GuiasTransportePage.tsx`, `guia-transporte-pdf.ts`): la lista de guías de
   FrigoAPP (imprimir, guía, fecha, destino, despacho) con vehículo, conductor y quién la registró,
@@ -340,7 +342,7 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   (acción `eliminar` del módulo): la guía queda marcada (`deletedAt`), su consecutivo no se
   reutiliza y la remisión queda libre para asociarle otra. **Imprimir** genera la guía de
   movilización (mismo formato que imprime la estación: autorización sanitaria, destino,
-  condiciones de producto por lote, vehículo, responsables), una hoja por remisión. API
+  condiciones de producto por lote y especie en canales, vehículo, responsables), una hoja por remisión. API
   `guias-transporte.service.ts`: `GET/POST /api/despacho/guias-transporte`, `GET /candidatos`,
   `GET /:id`, `GET /:id/documento`, `DELETE /:id {pin}`. Permiso `/despacho/guias-transporte`.
 - **08A. Despacho → 01.7 Informes → Canal caliente / Canal fría**
@@ -412,7 +414,9 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   niveles: grupo (kg) → tipo de pieza (10001 canal completa, 10002 media con cola, 10003 media SR,
   RC recibidas) → órdenes OB/RC (sacrificio para, cavas o bodegas, unidades, kg, fecha de
   sacrificio, **días desde el sacrificio** y estado: fresca ≤3 d, revisar ≤7 d, antigua) →
-  piezas (precinto → *Consultar animal*, turno, bodega · cava, kg). Informes **PDF y Excel
+  piezas (precinto → *Consultar animal*, turno, especie, bodega · cava, kg). La especie se toma
+  de la clasificación registrada en canal caliente; si no está disponible se muestra «—».
+  Informes **PDF y Excel
   "Reporte de inventario de canales"** (No., orden, código, pieza, unidades, kg, fecha de
   sacrificio, días, estado; totales órdenes/unidades/kg) en el nivel de piezas de ambos modos.
   En el modo bodega, el ⇄ del nivel 4 traslada piezas (una o todas las de la orden) a una bodega

@@ -107,16 +107,19 @@ function hoja(doc: jsPDF, img: HTMLImageElement | null, d: DocumentoGuia, r: Rem
 
   const totUnds = r.items.reduce((s, i) => s + i.unds, 0);
   const totKg = r.items.reduce((s, i) => s + i.kg, 0);
+  const conEspecie = r.tipo !== 'posta';
   autoTable(doc, {
     ...base,
     startY: finalY(doc) + 4,
     headStyles: { fillColor: GRAY, textColor: TEXT, fontStyle: 'bold', lineColor: INK, lineWidth: 0.25 },
-    columnStyles: { 0: { cellWidth: 16 }, 2: { cellWidth: 26 }, 3: { cellWidth: 20 }, 4: { cellWidth: 22 }, 5: { cellWidth: 28, fontStyle: 'bold' } },
-    head: [[{ content: '2. CONDICIONES DE PRODUCTO', colSpan: 6, styles: { fontSize: 10 } }], ['ITEM', 'PRODUCTO', 'LOTE', 'Tª. °C', 'CANT.\n(und)', 'CANT.\n(kg)']],
+    columnStyles: conEspecie
+      ? { 0: { cellWidth: 12 }, 2: { cellWidth: 22 }, 3: { cellWidth: 23 }, 4: { cellWidth: 15 }, 5: { cellWidth: 20 }, 6: { cellWidth: 25, fontStyle: 'bold' } }
+      : { 0: { cellWidth: 16 }, 2: { cellWidth: 26 }, 3: { cellWidth: 20 }, 4: { cellWidth: 22 }, 5: { cellWidth: 28, fontStyle: 'bold' } },
+    head: [[{ content: '2. CONDICIONES DE PRODUCTO', colSpan: conEspecie ? 7 : 6, styles: { fontSize: 10 } }], ['ITEM', 'PRODUCTO', 'LOTE', ...(conEspecie ? ['ESPECIE'] : []), 'Tª. °C', 'CANT.\n(und)', 'CANT.\n(kg)']],
     body: [
-      ...r.items.map((i, n) => [String(n + 1), i.producto, i.lote, '', String(i.unds), kg(i.kg)]),
-      [{ content: 'TOTAL', colSpan: 4, styles: { fontStyle: 'bold' as const, halign: 'right' as const, fontSize: 13 } }, { content: String(totUnds), styles: { fontStyle: 'bold' as const, fontSize: 13 } }, { content: kg(totKg), styles: { fontStyle: 'bold' as const, fontSize: 13 } }],
-      [{ content: 'Dictamen de los Productos:   APROBADOS', colSpan: 6, styles: { fontStyle: 'bold' as const, ...izq, fontSize: 10, minCellHeight: 12 } }],
+      ...r.items.map((i, n) => [String(n + 1), i.producto, i.lote, ...(conEspecie ? [i.especie ?? '—'] : []), '', String(i.unds), kg(i.kg)]),
+      [{ content: 'TOTAL', colSpan: conEspecie ? 5 : 4, styles: { fontStyle: 'bold' as const, halign: 'right' as const, fontSize: 13 } }, { content: String(totUnds), styles: { fontStyle: 'bold' as const, fontSize: 13 } }, { content: kg(totKg), styles: { fontStyle: 'bold' as const, fontSize: 13 } }],
+      [{ content: 'Dictamen de los Productos:   APROBADOS', colSpan: conEspecie ? 7 : 6, styles: { fontStyle: 'bold' as const, ...izq, fontSize: 10, minCellHeight: 12 } }],
     ],
   });
 
