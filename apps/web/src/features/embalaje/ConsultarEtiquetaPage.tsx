@@ -13,7 +13,7 @@ import { PrecintoPreview, type DatosPrecinto } from '@/components/PrecintoPrevie
 import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { fmtFecha } from '@/features/ordenes-beneficio/campos';
 import { useTrazabilidadAnimal, type TrazabilidadAnimal } from '@/features/informes/api';
-import { ES_CODIGO_ETIQUETA, useBuscarEtiqueta, useEliminarEtiqueta, useTrazabilidadEtiqueta, type BusquedaEtiqueta, type CanalOrigen, type EstadoEtiqueta, type TrazabilidadEtiqueta } from './api';
+import { ES_CODIGO_ETIQUETA, useBuscarEtiqueta, useEliminarCanastilla, useEliminarEtiqueta, useTrazabilidadEtiqueta, type BusquedaEtiqueta, type CanalOrigen, type EstadoEtiqueta, type TrazabilidadEtiqueta } from './api';
 
 /* 07 Embalaje → 07.2 Consultar etiqueta. Se pistolea o digita el código de barras/QR de una
  * etiqueta (o de una canastilla, que lista sus piezas) y se muestra la etiqueta tal como se
@@ -108,13 +108,21 @@ export function ConsultarEtiquetaPage() {
 
 function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; seleccionada: string | null; onElegir: (id: string) => void }) {
   const c = b.canastilla!;
-  const activas = b.piezas.filter((p) => !p.eliminada).length;
+  const puede = usePuede('/embalaje/consultar-etiqueta');
+  const [eliminando, setEliminando] = useState(false);
+  const vivas = b.piezas.filter((p) => !p.eliminada);
+  const activas = vivas.length;
   const elegida = b.piezas.find((p) => p.id === seleccionada) ?? null;
   // Con una pieza elegida la lista se pliega para dejar la hoja de vida arriba.
   const [abierta, setAbierta] = useState(!elegida);
   useEffect(() => setAbierta(!elegida), [elegida]);
   return (
     <Card className="overflow-hidden">
+      <EliminarCanastilla
+        abierto={eliminando}
+        onCerrar={() => setEliminando(false)}
+        canastilla={{ id: c.id, numero: c.numero, codigo: c.codigo, piezas: activas, netoKg: vivas.reduce((s, p) => s + p.netoKg, 0), productoCodigo: c.productoCodigo, productoNombre: c.productoNombre }}
+      />
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border px-4 py-3">
         <h2 className="text-sm font-semibold">
           Canastilla {c.numero} · {c.orden} · {c.productoCodigo} - {c.productoNombre}
@@ -124,11 +132,18 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
           {!c.cerrada && <span className="font-semibold text-amber-700"> · canastilla abierta (no cuenta en inventario)</span>} · {activas} piezas en inventario de {b.piezas.length}.{' '}
           {elegida ? `Viendo la pieza ${formatPieza(elegida.pieza)} (${elegida.codigo ?? '—'}).` : 'Elige la pieza que quieres ver.'}
         </p>
-        {elegida && (
-          <button type="button" onClick={() => setAbierta((v) => !v)} className="ml-auto text-xs font-medium text-primary underline-offset-2 hover:underline">
-            {abierta ? 'Ocultar piezas' : 'Elegir otra pieza'}
-          </button>
-        )}
+        <div className="ml-auto flex items-center gap-3">
+          {elegida && (
+            <button type="button" onClick={() => setAbierta((v) => !v)} className="text-xs font-medium text-primary underline-offset-2 hover:underline">
+              {abierta ? 'Ocultar piezas' : 'Elegir otra pieza'}
+            </button>
+          )}
+          {activas > 0 && puede('eliminar') && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setEliminando(true)} className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800">
+              <Trash2 /> Eliminar canastilla del inventario
+            </Button>
+          )}
+        </div>
       </div>
       {abierta && (
       <table className="w-full text-sm">
@@ -201,6 +216,39 @@ function Chip({ children }: { children: ReactNode }) {
   return <li className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">{children}</li>;
 }
 
+/** Modal de eliminación de la canastilla completa con PIN de supervisor: salen del inventario todos sus paquetes. */
+function EliminarCanastilla({ canastilla: c, abierto, onCerrar, bloqueo }: { canastilla: { id: string; numero: number; codigo: string | null; piezas: number; netoKg: number | null; productoCodigo: string; productoNombre: string }; abierto: boolean; onCerrar: () => void; bloqueo?: string | null }) {
+  const eliminar = useEliminarCanastilla(c.id);
+  return (
+    <ConfirmarPinDialog
+      abierto={abierto}
+      destructiva
+      titulo={`Eliminar la canastilla ${c.numero}${c.codigo ? ` (${c.codigo})` : ''} del inventario`}
+      accion={`Eliminar ${c.piezas} ${c.piezas === 1 ? 'paquete' : 'paquetes'}`}
+      descripcion={
+        bloqueo ?? (
+          <>
+            <p>
+              <b className="text-foreground">{c.productoCodigo} - {c.productoNombre}</b> · {c.piezas} {c.piezas === 1 ? 'paquete' : 'paquetes'} · {kg(c.netoKg)}.
+            </p>
+            <p className="mt-1">El inventario se maneja por canastilla: salen todos sus paquetes a la vez. No se borran: cada uno seguirá con su hoja de vida, marcado como eliminado y con quién lo eliminó.</p>
+          </>
+        )
+      }
+      onCerrar={onCerrar}
+      onConfirmar={async (pin) => {
+        if (bloqueo) return bloqueo;
+        try {
+          await eliminar.mutateAsync(pin);
+          return null;
+        } catch (err) {
+          return mensajeError(err, 'No se pudo eliminar la canastilla.');
+        }
+      }}
+    />
+  );
+}
+
 /** Modal de eliminación con PIN de supervisor. La etiqueta sale del inventario pero no del sistema. */
 function EliminarEtiqueta({ t, abierto, onCerrar }: { t: TrazabilidadEtiqueta; abierto: boolean; onCerrar: () => void }) {
   const e = t.etiqueta;
@@ -210,6 +258,10 @@ function EliminarEtiqueta({ t, abierto, onCerrar }: { t: TrazabilidadEtiqueta; a
     : t.traslado
       ? `Ya se trasladó a proceso (OT${t.traslado.otNumber}): no se puede eliminar.`
       : null;
+  // Paquete en canastilla: se elimina la canastilla completa, no paquete por paquete.
+  if (e.canastilla) {
+    return <EliminarCanastilla abierto={abierto} onCerrar={onCerrar} bloqueo={bloqueo} canastilla={{ ...e.canastilla, productoCodigo: e.productoCodigo, productoNombre: e.productoNombre }} />;
+  }
   return (
     <ConfirmarPinDialog
       abierto={abierto}
@@ -220,8 +272,7 @@ function EliminarEtiqueta({ t, abierto, onCerrar }: { t: TrazabilidadEtiqueta; a
         bloqueo ?? (
           <>
             <p>
-              <b className="text-foreground">{e.productoCodigo} - {e.productoNombre}</b> · {kg(e.netoKg)}
-              {e.canastilla ? ` · canastilla ${e.canastilla.numero} (queda con las piezas restantes)` : ''}.
+              <b className="text-foreground">{e.productoCodigo} - {e.productoNombre}</b> · {kg(e.netoKg)}.
             </p>
             <p className="mt-1">Deja de contar en el inventario, pero no se borra: al consultarla seguirá con toda su hoja de vida, marcada como eliminada y con quién la eliminó.</p>
           </>
@@ -274,7 +325,7 @@ function Identidad({ t }: { t: TrazabilidadEtiqueta }) {
             <span className={cn('rounded-full px-3 py-1 text-xs font-semibold', ESTADO_CLASE[t.estado.clave])}>{t.estado.texto}</span>
             {!e.anulada && puede('eliminar') && (
               <Button type="button" variant="outline" size="sm" onClick={() => setEliminando(true)} className="ml-auto border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800">
-                <Trash2 /> Eliminar del inventario
+                <Trash2 /> {e.canastilla ? `Eliminar canastilla ${e.canastilla.numero} del inventario` : 'Eliminar del inventario'}
               </Button>
             )}
           </div>

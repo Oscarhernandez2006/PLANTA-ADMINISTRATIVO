@@ -138,7 +138,8 @@ export interface TrazabilidadEtiqueta {
     anulada: boolean;
     anuladaAt: string | null;
     anuladaPor: string | null;
-    canastilla: { numero: number; codigo: string | null; netoKg: number | null } | null;
+    /** piezas = paquetes que siguen en inventario dentro de la canastilla. */
+    canastilla: { id: string; numero: number; codigo: string | null; netoKg: number | null; piezas: number } | null;
     operario: string;
     createdAt: string;
   };
@@ -180,6 +181,15 @@ export function useEliminarEtiqueta(id: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (pin: string) => (await api.delete<{ ok: true }>(`/embalaje/etiquetas/${id}`, { data: { pin } })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
+  });
+}
+
+/** Elimina del inventario la canastilla completa con todos sus paquetes (PIN de supervisor). */
+export function useEliminarCanastilla(canastillaId: string | null) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (pin: string) => (await api.delete<{ ok: true; eliminadas: number }>(`/embalaje/etiquetas/canastillas/${canastillaId}`, { data: { pin } })).data,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
   });
 }

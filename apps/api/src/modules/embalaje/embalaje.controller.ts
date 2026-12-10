@@ -55,6 +55,12 @@ export class EmbalajeController {
     return this.service.trazabilidad(user, id);
   }
 
+  /** Elimina del inventario una canastilla completa con todos sus paquetes (quedan marcados). */
+  @Delete('canastillas/:id')
+  eliminarCanastilla(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EliminarEtiquetaDto) {
+    return this.service.eliminarCanastilla(user, id, dto.pin);
+  }
+
   /** Elimina la etiqueta del inventario (queda marcada; su hoja de vida se conserva). */
   @Delete(':id')
   eliminar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EliminarEtiquetaDto) {

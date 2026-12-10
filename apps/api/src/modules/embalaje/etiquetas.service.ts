@@ -207,7 +207,7 @@ export class EtiquetasService {
           tienda: { select: { codigo: true, nombre: true } },
           bodega: { select: { code: true, nombre: true } },
           canastilla: {
-            select: { numero: true, codigo: true, netoKg: true, cerradaAt: true, cerradaById: true, traslado: { include: { transferOrder: { select: { otNumber: true } } } }, despacho: dcInclude },
+            select: { id: true, numero: true, codigo: true, netoKg: true, cerradaAt: true, cerradaById: true, traslado: { include: { transferOrder: { select: { otNumber: true } } } }, despacho: dcInclude, _count: { select: { etiquetas: { where: { deletedAt: null } } } } },
           },
           traslado: { include: { transferOrder: { select: { otNumber: true } } } },
           despacho: dcInclude,
@@ -221,7 +221,7 @@ export class EtiquetasService {
           bodega: { select: { code: true, nombre: true } },
           despacho: dcInclude,
           traslado: { include: { transferOrder: { select: { otNumber: true } } } },
-          canastilla: { select: { numero: true, codigo: true, netoKg: true, cerradaAt: true, cerradaById: true, traslado: { include: { transferOrder: { select: { otNumber: true } } } }, despacho: dcInclude } },
+          canastilla: { select: { id: true, numero: true, codigo: true, netoKg: true, cerradaAt: true, cerradaById: true, traslado: { include: { transferOrder: { select: { otNumber: true } } } }, despacho: dcInclude, _count: { select: { etiquetas: { where: { deletedAt: null } } } } } },
           conditioningOrder: {
             include: {
               transferOrder: {
@@ -409,7 +409,7 @@ export class EtiquetasService {
         anulada: !!e.deletedAt,
         anuladaAt: e.deletedAt?.toISOString() ?? null,
         anuladaPor: e.deletedById ? (nombre.get(e.deletedById) ?? null) : null,
-        canastilla: canastilla ? { numero: canastilla.numero, codigo: canastilla.codigo, netoKg: num(canastilla.netoKg) } : null,
+        canastilla: canastilla ? { id: canastilla.id, numero: canastilla.numero, codigo: canastilla.codigo, netoKg: num(canastilla.netoKg), piezas: canastilla._count.etiquetas } : null,
         operario: quien(e.createdById),
         createdAt: e.createdAt.toISOString(),
       },
@@ -547,6 +547,43 @@ export class EtiquetasService {
     await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
     await this.anular(ctx, e);
     return { ok: true };
+  }
+
+  /**
+   * Elimina del inventario una canastilla completa (desposte o acondicionamiento) con todos sus
+   * paquetes, con PIN de supervisor: el inventario se maneja por canastilla, así que al consultar
+   * un paquete al vacío se elimina la canastilla donde va. Cada paquete queda marcado como las
+   * etiquetas sueltas; la canastilla queda en cero.
+   */
+  async eliminarCanastilla(ctx: AuthContext, canastillaId: string, pin: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ETIQUETA);
+    await asegurarAccion(this.prisma, ctx, MODULO_CONSULTAR_ETIQUETA, 'eliminar');
+    const sel = { id: true, numero: true, cerradaAt: true, taraKg: true, etiquetas: { where: { deletedAt: null }, select: { id: true } } } as const;
+    const [des, acond] = await Promise.all([
+      this.prisma.rotuladoCanastilla.findFirst({ where: { id: canastillaId, plantId: ctx.plantId }, select: sel }),
+      this.prisma.acondicionamientoCanastilla.findFirst({ where: { id: canastillaId, plantId: ctx.plantId }, select: sel }),
+    ]);
+    const c = des ?? acond;
+    if (!c) throw new NotFoundException('Canastilla no encontrada.');
+    if (!c.etiquetas.length) throw new BadRequestException(`La canastilla ${c.numero} ya no tiene paquetes en inventario.`);
+    // Las mismas reglas que una etiqueta suelta (despacho, traslado, pre-orden), paquete por paquete.
+    const piezas = [];
+    for (const e of c.etiquetas) piezas.push(await this.validarEliminable(ctx, e.id));
+    await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
+    const anulacion = { deletedAt: new Date(), deletedById: ctx.userId };
+    const ids = piezas.map((p) => p.id);
+    // Igual que al anular una pieza: la canastilla cerrada queda con lo que le resta (nada, solo la tara).
+    const vacia = c.cerradaAt ? { unds: 0, netoKg: 0, brutoKg: r2(Number(c.taraKg ?? 0)) } : null;
+    await this.prisma.$transaction(async (tx) => {
+      if (acond) {
+        await tx.acondicionamientoEtiqueta.updateMany({ where: { id: { in: ids } }, data: anulacion });
+        if (vacia) await tx.acondicionamientoCanastilla.update({ where: { id: c.id }, data: vacia });
+      } else {
+        await tx.rotuladoEtiqueta.updateMany({ where: { id: { in: ids } }, data: anulacion });
+        if (vacia) await tx.rotuladoCanastilla.update({ where: { id: c.id }, data: vacia });
+      }
+    });
+    return { ok: true, eliminadas: ids.length };
   }
 
   /**
