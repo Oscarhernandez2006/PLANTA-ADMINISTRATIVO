@@ -258,30 +258,50 @@ export class InformesService {
   }
 
   /**
-   * Informe detallado de embalaje: una fila por etiqueta impresa de la OP, en el orden en que se
-   * imprimieron (código de barras, producto, unidades, peso neto, operario, tienda y canastilla),
-   * con totales generales y por producto.
+   * Informe detallado de embalaje: una fila por **canastilla** de la OP (la madre de sus paquetes),
+   * en el orden en que se cerraron (código de barras de la canastilla, producto, paquetes, peso
+   * neto, operario que la cerró, tienda), con totales generales y por producto. Los paquetes no se
+   * listan: los que aún no están en ninguna canastilla (anteriores) se agrupan por producto y tienda.
    */
   async desposteEmbalaje(ctx: AuthContext, id: string) {
     const detalle = await this.desposteDetalle(ctx, id);
     const [filas, asignacion] = await Promise.all([
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-      select e.id, e.codigo, e.pieza,
-             coalesce(nullif(cp.plu, ''), p.codigo) producto_codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) producto, e.empaque,
-             e.neto_kg::float neto_kg, e.bruto_kg::float bruto_kg, e.tara_kg::float tara_kg,
-             e.created_at, e.estacion, e.sobrante,
-             u.document_id operario_documento, u.full_name operario,
-             t.codigo tienda_codigo, t.nombre tienda,
-             c.numero canastilla, c.codigo canastilla_codigo, c.cerrada_at canastilla_cerrada
-      from rotulado_etiqueta e
-      join production_order op on op.id = e.production_order_id
-      join product p on p.id = e.product_id
-      left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = op.cliente_id
-      join app_user u on u.id = e.created_by
-      join cliente_tienda t on t.id = e.tienda_id
-      left join rotulado_canastilla c on c.id = e.canastilla_id
-      where e.production_order_id = ${detalle.id}::uuid and e.deleted_at is null
-      order by e.created_at, e.codigo`,
+      with et as (
+        select e.*, coalesce(nullif(cp.plu, ''), p.codigo) producto_codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) producto,
+               u.document_id operario_documento, u.full_name operario, t.codigo tienda_codigo, t.nombre tienda
+        from rotulado_etiqueta e
+        join production_order op on op.id = e.production_order_id
+        join product p on p.id = e.product_id
+        left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = op.cliente_id
+        join app_user u on u.id = e.created_by
+        join cliente_tienda t on t.id = e.tienda_id
+        where e.production_order_id = ${detalle.id}::uuid and e.deleted_at is null
+      )
+      select c.id::text id, c.codigo, c.numero pieza, et.producto_codigo, et.producto,
+             (array_agg(et.empaque order by et.created_at))[1] empaque,
+             count(*)::int unds, sum(et.neto_kg)::float neto_kg,
+             coalesce(c.bruto_kg, sum(et.bruto_kg))::float bruto_kg, coalesce(c.tara_kg, 0)::float tara_kg,
+             coalesce(c.cerrada_at, max(et.created_at)) fecha, c.estacion, bool_or(et.sobrante) sobrante,
+             coalesce(uc.document_id, (array_agg(et.operario_documento order by et.created_at))[1]) operario_documento,
+             coalesce(uc.full_name, (array_agg(et.operario order by et.created_at))[1]) operario,
+             et.tienda_codigo, et.tienda, c.numero canastilla, c.codigo canastilla_codigo, c.cerrada_at canastilla_cerrada
+      from et
+      join rotulado_canastilla c on c.id = et.canastilla_id
+      left join app_user uc on uc.id = c.cerrada_by
+      group by c.id, c.codigo, c.numero, c.bruto_kg, c.tara_kg, c.cerrada_at, c.estacion, uc.document_id, uc.full_name,
+               et.producto_codigo, et.producto, et.tienda_codigo, et.tienda
+      union all
+      select 'suelto-' || et.product_id::text || '-' || et.tienda_id::text, null, 0, et.producto_codigo, et.producto,
+             (array_agg(et.empaque order by et.created_at))[1],
+             count(*)::int, sum(et.neto_kg)::float, sum(et.bruto_kg)::float, sum(et.tara_kg)::float,
+             max(et.created_at), null, bool_or(et.sobrante),
+             (array_agg(et.operario_documento order by et.created_at))[1], (array_agg(et.operario order by et.created_at))[1],
+             et.tienda_codigo, et.tienda, null, null, null
+      from et
+      where et.canastilla_id is null
+      group by et.product_id, et.tienda_id, et.producto_codigo, et.producto, et.tienda_codigo, et.tienda
+      order by fecha, codigo`,
       this.prisma.productionOrderTienda.findMany({
         where: { productionOrderId: detalle.id },
         select: { cantidad: true, tienda: { select: { codigo: true, nombre: true, ciudad: true } } },
@@ -295,11 +315,11 @@ export class InformesService {
       productoCodigo: String(f.producto_codigo),
       producto: String(f.producto),
       empaque: String(f.empaque),
-      unds: 1,
+      unds: num(f.unds),
       kg: num(f.neto_kg),
       brutoKg: num(f.bruto_kg),
       taraKg: num(f.tara_kg),
-      fecha: (f.created_at as Date).toISOString(),
+      fecha: (f.fecha as Date).toISOString(),
       estacion: f.estacion ? String(f.estacion) : null,
       sobrante: !!f.sobrante,
       operarioDocumento: f.operario_documento ? String(f.operario_documento) : null,
