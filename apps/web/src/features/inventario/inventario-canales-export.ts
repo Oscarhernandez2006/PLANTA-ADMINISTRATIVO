@@ -4,7 +4,7 @@ import { constructorHoja, escribirXlsx, type HojaSacrificio } from '@/features/i
 import type { NivelProductosCanales } from './canales-api';
 
 /* "Reporte de inventario por bodega / por cliente" de canales (FrigoAPP): una fila por orden de
- * sacrificio y tipo de pieza (orden, código, pieza, unidades, kg, fecha de sacrificio, días,
+ * sacrificio y tipo de pieza (orden, código, pieza, especies del animal, unidades, kg, fecha de sacrificio, días,
  * estado en color), totales (órdenes, unidades, kg) y observaciones. PDF y Excel iguales. */
 
 const fmtFecha = (f: string | null) => {
@@ -35,11 +35,11 @@ export async function generarInventarioCanalesPdf(r: NivelProductosCanales, oper
     headStyles: cabecera,
     showHead: 'everyPage',
     head: [
-      [{ content: 'No.', rowSpan: 2 }, { content: 'SACRIFICIO', colSpan: 5 }, { content: 'PIEZA', colSpan: 3 }],
-      ['ORDEN No.', 'CÓDIGO', 'PIEZAS', 'UNIDADES', 'CANT. (kg)', 'FEC. SACRIFICIO', 'DÍAS', 'ESTADO'],
+      [{ content: 'No.', rowSpan: 2 }, { content: 'SACRIFICIO', colSpan: 6 }, { content: 'PIEZA', colSpan: 3 }],
+      ['ORDEN No.', 'CÓDIGO', 'PIEZAS', 'ESPECIES', 'UNIDADES', 'CANT. (kg)', 'FEC. SACRIFICIO', 'DÍAS', 'ESTADO'],
     ],
-    columnStyles: { 0: { cellWidth: 10 }, 1: { cellWidth: 20, fontStyle: 'bold' }, 2: { cellWidth: 18 }, 3: { halign: 'left' }, 4: { cellWidth: 20 }, 5: { cellWidth: 22, halign: 'right' }, 6: { cellWidth: 28 }, 7: { cellWidth: 14 }, 8: { cellWidth: 18 } },
-    body: r.detalle.map((o, k) => [String(k + 1), o.orden, o.codigo, o.producto, String(o.unidades), num(o.kg, 2), fmtFecha(o.fechaSacrificio), o.dias == null ? '—' : String(o.dias), { content: '', styles: { fillColor: colorEstado(o.dias) } }]),
+    columnStyles: { 0: { cellWidth: 10 }, 1: { cellWidth: 18, fontStyle: 'bold' }, 2: { cellWidth: 16 }, 3: { halign: 'left' }, 4: { cellWidth: 40, halign: 'left', fontSize: 7 }, 5: { cellWidth: 18 }, 6: { cellWidth: 20, halign: 'right' }, 7: { cellWidth: 24 }, 8: { cellWidth: 12 }, 9: { cellWidth: 16 } },
+    body: r.detalle.map((o, k) => [String(k + 1), o.orden, o.codigo, o.producto, o.especiesTexto || '—', String(o.unidades), num(o.kg, 2), fmtFecha(o.fechaSacrificio), o.dias == null ? '—' : String(o.dias), { content: '', styles: { fillColor: colorEstado(o.dias) } }]),
   });
   autoTable(doc, {
     ...base,
@@ -55,7 +55,7 @@ export async function generarInventarioCanalesPdf(r: NivelProductosCanales, oper
   return { doc, nombre: `inventario-canales-${r.modo}-${r.grupo.code ?? r.grupo.nombre.replace(/\s+/g, '-').toLowerCase()}.pdf` };
 }
 
-const ANCHOS = [6, 12, 10, 34, 12, 14, 16, 8, 12];
+const ANCHOS = [6, 12, 10, 30, 28, 12, 14, 16, 8, 12];
 
 export function hojaInventarioCanales(r: NivelProductosCanales, operario: string): HojaSacrificio {
   const cols = ANCHOS.length;
@@ -66,16 +66,16 @@ export function hojaInventarioCanales(r: NivelProductosCanales, operario: string
   fila({ valor: 'KM 3 VÍA ORIENTAL TEL. 3766701', span: cols - 4, bold: true });
   fila({ valor: 'MALAMBO - ATLÁNTICO', span: cols - 4, bold: true });
   fila(lbl(titulo(r), { span: cols, size: 14 }));
-  fila(lbl(r.modo === 'cliente' ? 'CLIENTE' : 'BODEGA', { span: 6 }), lbl('EXISTENCIA AL', { span: 3 }));
-  fila({ valor: grupoTexto(r), span: 6 }, { valor: fechaHora(r.generadoAt), span: 3 });
+  fila(lbl(r.modo === 'cliente' ? 'CLIENTE' : 'BODEGA', { span: 7 }), lbl('EXISTENCIA AL', { span: 3 }));
+  fila({ valor: grupoTexto(r), span: 7 }, { valor: fechaHora(r.generadoAt), span: 3 });
   vacia();
-  fila(lbl('No.'), lbl('SACRIFICIO', { span: 5 }), lbl('PIEZA', { span: 3 }));
-  fila(lbl(''), lbl('ORDEN No.'), lbl('CÓDIGO'), lbl('PIEZAS'), lbl('UNIDADES'), lbl('CANT. (kg)'), lbl('FEC. SACRIFICIO'), lbl('DÍAS'), lbl('ESTADO'));
-  r.detalle.forEach((o, k) => fila({ valor: k + 1 }, { valor: o.orden, bold: true }, { valor: o.codigo }, { valor: o.producto, align: 'left' }, { valor: o.unidades }, { valor: o.kg, fmt: '#,##0.00' }, { valor: fmtFecha(o.fechaSacrificio) }, { valor: o.dias ?? '—' }, { valor: estadoTexto(o.dias) }));
+  fila(lbl('No.'), lbl('SACRIFICIO', { span: 6 }), lbl('PIEZA', { span: 3 }));
+  fila(lbl(''), lbl('ORDEN No.'), lbl('CÓDIGO'), lbl('PIEZAS'), lbl('ESPECIES'), lbl('UNIDADES'), lbl('CANT. (kg)'), lbl('FEC. SACRIFICIO'), lbl('DÍAS'), lbl('ESTADO'));
+  r.detalle.forEach((o, k) => fila({ valor: k + 1 }, { valor: o.orden, bold: true }, { valor: o.codigo }, { valor: o.producto, align: 'left' }, { valor: o.especiesTexto || '—', align: 'left' }, { valor: o.unidades }, { valor: o.kg, fmt: '#,##0.00' }, { valor: fmtFecha(o.fechaSacrificio) }, { valor: o.dias ?? '—' }, { valor: estadoTexto(o.dias) }));
   vacia();
   fila(lbl('TOTALES', { span: cols }));
-  fila(lbl('ÓRDENES', { span: 3 }), lbl('UNIDADES', { span: 3 }), lbl('TOTAL (kg)', { span: 3 }));
-  fila({ valor: r.totales.ordenes, span: 3, bold: true, size: 12 }, { valor: r.totales.unidades, span: 3, bold: true, size: 12 }, { valor: r.totales.kg, fmt: '#,##0.0', span: 3, bold: true, size: 12 });
+  fila(lbl('ÓRDENES', { span: 3 }), lbl('UNIDADES', { span: 3 }), lbl('TOTAL (kg)', { span: 4 }));
+  fila({ valor: r.totales.ordenes, span: 3, bold: true, size: 12 }, { valor: r.totales.unidades, span: 3, bold: true, size: 12 }, { valor: r.totales.kg, fmt: '#,##0.0', span: 4, bold: true, size: 12 });
   fila(lbl('OBSERVACIONES', { span: cols }));
   fila({ valor: '', span: cols, align: 'left', alto: 40 });
   pie(operario);

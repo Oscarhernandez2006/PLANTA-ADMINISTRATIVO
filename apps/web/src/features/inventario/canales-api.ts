@@ -45,6 +45,10 @@ export interface FilaOrdenCanales {
   ordenCliente: string;
   bodegas: string[];
   cavas: string[];
+  /** Unidades de la fila por especie del animal (NOVILLO, VACA, TORO…). */
+  especies: { especie: string; unidades: number }[];
+  /** "3 NOVILLO · 3 VACA · 2 TORO" (vacío en canales recibidas). */
+  especiesTexto: string;
   unidades: number;
   kg: number;
   fechaSacrificio: string | null;

@@ -156,21 +156,26 @@ export class GeneralCanalesService {
     return { id: b.id, nombre: nombreBodega(b), nit: null, cliente: b.cliente, code: b.code };
   }
 
-  /** Filas por orden × tipo de pieza (informes y nivel 3). */
+  /** Filas por orden × tipo de pieza (informes y nivel 3), con el desglose por especie del animal. */
   private porOrden(filas: Canal[], hoy: string) {
-    const m = new Map<string, { orden: string; tipo: Canal['tipo']; codigo: string; producto: string; ordenCliente: string; bodegas: Set<string>; cavas: Set<string>; unidades: number; kg: number; fechaSacrificio: string | null }>();
+    const m = new Map<string, { orden: string; tipo: Canal['tipo']; codigo: string; producto: string; ordenCliente: string; bodegas: Set<string>; cavas: Set<string>; especies: Map<string, number>; unidades: number; kg: number; fechaSacrificio: string | null }>();
     for (const f of filas) {
       const k = `${f.producto.codigo}|${f.orden}`;
-      const o = m.get(k) ?? { orden: f.orden, tipo: f.tipo, codigo: f.producto.codigo, producto: f.producto.nombre, ordenCliente: f.ordenCliente, bodegas: new Set<string>(), cavas: new Set<string>(), unidades: 0, kg: 0, fechaSacrificio: null };
+      const o = m.get(k) ?? { orden: f.orden, tipo: f.tipo, codigo: f.producto.codigo, producto: f.producto.nombre, ordenCliente: f.ordenCliente, bodegas: new Set<string>(), cavas: new Set<string>(), especies: new Map<string, number>(), unidades: 0, kg: 0, fechaSacrificio: null };
       o.bodegas.add(f.bodega.nombre);
       if (f.cava) o.cavas.add(f.cava);
+      if (f.especie) o.especies.set(f.especie, (o.especies.get(f.especie) ?? 0) + 1);
       o.unidades += 1;
       o.kg += f.kg;
       o.fechaSacrificio = masAntigua(o.fechaSacrificio, dia(f.fechaSacrificio));
       m.set(k, o);
     }
     return [...m.values()]
-      .map((o) => ({ ...o, bodegas: [...o.bodegas].sort(), cavas: [...o.cavas].sort(), kg: r2(o.kg), dias: o.fechaSacrificio ? diasEntre(o.fechaSacrificio, hoy) : null }))
+      .map((o) => {
+        // Unidades de la fila por especie (NOVILLO, VACA, TORO…), de mayor a menor: "3 NOVILLO · 3 VACA · 2 TORO".
+        const especies = [...o.especies].map(([especie, unidades]) => ({ especie, unidades })).sort((a, b) => b.unidades - a.unidades || a.especie.localeCompare(b.especie, 'es'));
+        return { ...o, bodegas: [...o.bodegas].sort(), cavas: [...o.cavas].sort(), especies, especiesTexto: especies.map((e) => `${e.unidades} ${e.especie}`).join(' · '), kg: r2(o.kg), dias: o.fechaSacrificio ? diasEntre(o.fechaSacrificio, hoy) : null };
+      })
       .sort((a, b) => a.codigo.localeCompare(b.codigo, 'es', { numeric: true }) || (b.fechaSacrificio ?? '').localeCompare(a.fechaSacrificio ?? '') || b.orden.localeCompare(a.orden, 'es', { numeric: true }));
   }
 

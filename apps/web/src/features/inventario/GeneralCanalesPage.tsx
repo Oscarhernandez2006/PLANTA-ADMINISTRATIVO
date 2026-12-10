@@ -310,6 +310,7 @@ function Ordenes({ d, raiz }: { d: NonNullable<ReturnType<typeof useCanOrdenes>[
             <th>Origen</th>
             <th>Sacrificio para</th>
             <th>{d.modo === 'cliente' ? 'Bodegas' : 'Cavas'}</th>
+            <th>Especies</th>
             <th className="text-right">Unidades</th>
             <th className="text-right">Cant. (kg)</th>
             <th>Fec. sacrificio</th>
@@ -336,6 +337,19 @@ function Ordenes({ d, raiz }: { d: NonNullable<ReturnType<typeof useCanOrdenes>[
                 <td className="max-w-48 truncate text-muted-foreground" title={(d.modo === 'cliente' ? o.bodegas : o.cavas).join(', ')}>
                   {(d.modo === 'cliente' ? o.bodegas : o.cavas).join(', ') || '—'}
                 </td>
+                <td className="whitespace-nowrap" title={o.especiesTexto || undefined}>
+                  {o.especies.length ? (
+                    <span className="inline-flex flex-wrap gap-1">
+                      {o.especies.map((e) => (
+                        <span key={e.especie} className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold">
+                          {fmtEntero(e.unidades)} {e.especie}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="text-muted-foreground">—</span>
+                  )}
+                </td>
                 <td className="text-right">{fmtEntero(o.unidades)}</td>
                 <td className="text-right font-semibold">{kg1.format(o.kg)}</td>
                 <td>{o.fechaSacrificio ? fmtFecha(o.fechaSacrificio) : '—'}</td>
@@ -349,7 +363,7 @@ function Ordenes({ d, raiz }: { d: NonNullable<ReturnType<typeof useCanOrdenes>[
         </tbody>
         <tfoot className={tfoot}>
           <tr>
-            <td colSpan={5} className="text-right">
+            <td colSpan={6} className="text-right">
               Totales · {fmtEntero(d.totales.ordenes)} órdenes
             </td>
             <td className="text-right tabular-nums">{fmtEntero(d.totales.unidades)}</td>
