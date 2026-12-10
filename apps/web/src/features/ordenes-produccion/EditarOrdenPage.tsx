@@ -96,7 +96,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
     ...(trasladoId ? { trasladoId } : {}),
     ...(clienteId ? { clienteId } : {}),
     ...(!esDesposte && (cambiaServicio || proceso !== o.proceso) ? { proceso } : {}),
-    ...(!cambiaServicio && !esDesposte && otAbierta !== o.trasladoAbierto ? { otStatus: otAbierta ? 'activo' : 'facturado' } : {}),
+    ...(!cambiaServicio && otAbierta !== o.trasladoAbierto ? { otStatus: otAbierta ? 'activo' : 'facturado' } : {}),
     ...((fechaSacrificio || null) !== o.fechaSacrificio ? { fechaSacrificio: fechaSacrificio || null } : {}),
   };
   const hayCambios = Object.keys(cambios).length > 0;
@@ -154,16 +154,23 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
           <>
             <Campo etiqueta={cambiaServicio ? 'Orden de despacho de Canal Fría (obligatoria para pasar a desposte)' : 'Orden de despacho de Canal Fría (traslado de canales a sala)'} htmlFor="ed-od" className="sm:col-span-2">
               {bloqueadoOrigen && !cambiaServicio ? (
-                <Input id="ed-od" readOnly tabIndex={-1} value={`OD${o.traslado} · ${fmtFecha(o.fechaTraslado)}`} className={bloqueado} />
+                <div className="flex items-center gap-2">
+                  <Input id="ed-od" readOnly tabIndex={-1} value={`OD${o.traslado} · ${fmtFecha(o.fechaTraslado)}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
+                  <BotonTraslado abierta={otAbierta} onToggle={() => setOtAbierta((v) => !v)} sigla="OD" abrir="Reabrir la OD: Canal Fría puede volver a pistolear o quitar canales" cerrar="Cerrar la OD: Canal Fría ya no modifica sus canales" />
+                </div>
               ) : (
-                <Combobox
-                  id="ed-od"
-                  value={trasladoId}
-                  onChange={setTrasladoId}
-                  options={o.desposte.map((t) => ({ value: t.id, label: opcionOD(t) }))}
-                  placeholder={cambiaServicio ? 'Escribe el número de OD o el cliente' : `OD${o.traslado} · ${fmtFecha(o.fechaTraslado)} (escribe para cambiarla)`}
-                  emptyText="Ninguna orden de despacho disponible"
-                />
+                <div className="flex items-center gap-2">
+                  <Combobox
+                    id="ed-od"
+                    value={trasladoId}
+                    onChange={setTrasladoId}
+                    options={o.desposte.map((t) => ({ value: t.id, label: opcionOD(t) }))}
+                    placeholder={cambiaServicio ? 'Escribe el número de OD o el cliente' : `OD${o.traslado} · ${fmtFecha(o.fechaTraslado)} (escribe para cambiarla)`}
+                    emptyText="Ninguna orden de despacho disponible"
+                    className="min-w-0 flex-1"
+                  />
+                  {!cambiaServicio && !trasladoId && <BotonTraslado abierta={otAbierta} onToggle={() => setOtAbierta((v) => !v)} sigla="OD" abrir="Reabrir la OD: Canal Fría puede volver a pistolear o quitar canales" cerrar="Cerrar la OD: Canal Fría ya no modifica sus canales" />}
+                </div>
               )}
             </Campo>
             <Campo etiqueta="Cliente" htmlFor="ed-cliente">
@@ -185,16 +192,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
               ) : (
                 <div className="flex items-center gap-2">
                   <Input id="ed-ot" readOnly tabIndex={-1} value={`OT${o.traslado} · ${fmtFecha(o.fechaTraslado)}${o.otItems ? ` · ${fmtEntero(o.otItems)} productos` : ''}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
-                  <button
-                    type="button"
-                    onClick={() => setOtAbierta((v) => !v)}
-                    aria-pressed={!otAbierta}
-                    title={otAbierta ? 'Cerrar la OT: la OC aparece en Rotulado Acondicionamiento' : 'Reabrir la OT para agregar productos (la OC se oculta mientras tanto)'}
-                    className={cn('inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', otAbierta ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-border bg-muted text-muted-foreground hover:bg-accent')}
-                  >
-                    {otAbierta ? <LockOpen className="size-3.5" /> : <Lock className="size-3.5" />}
-                    {otAbierta ? 'OT abierta' : 'OT cerrada'}
-                  </button>
+                  <BotonTraslado abierta={otAbierta} onToggle={() => setOtAbierta((v) => !v)} sigla="OT" abrir="Reabrir la OT para agregar productos (la OC se oculta mientras tanto)" cerrar="Cerrar la OT: la OC aparece en Rotulado Acondicionamiento" />
                 </div>
               )}
             </Campo>
@@ -238,6 +236,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
             </p>
           )}
           {!cambiaServicio && !esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OT${o.traslado}: la OC deja de verse en la estación hasta que se vuelva a cerrar.` : `Al guardar se cierra la OT${o.traslado}: la OC aparece en Rotulado Acondicionamiento.`}</p>}
+          {!cambiaServicio && esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OD${o.traslado}: Canal Fría puede volver a pistolear o quitar canales de la orden.` : `Al guardar se cierra la OD${o.traslado}: sus canales quedan fijas.`}</p>}
         </div>
         {error && (
           <p role="alert" className="text-sm text-destructive sm:col-span-2">
@@ -258,5 +257,21 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Candado de la orden de traslado (OD de canales u OT de postas): abierta = la estación aún la modifica. */
+function BotonTraslado({ abierta, onToggle, sigla, abrir, cerrar }: { abierta: boolean; onToggle: () => void; sigla: 'OD' | 'OT'; abrir: string; cerrar: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      aria-pressed={!abierta}
+      title={abierta ? cerrar : abrir}
+      className={cn('inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring', abierta ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100' : 'border-border bg-muted text-muted-foreground hover:bg-accent')}
+    >
+      {abierta ? <LockOpen className="size-3.5" /> : <Lock className="size-3.5" />}
+      {abierta ? `${sigla} abierta` : `${sigla} cerrada`}
+    </button>
   );
 }

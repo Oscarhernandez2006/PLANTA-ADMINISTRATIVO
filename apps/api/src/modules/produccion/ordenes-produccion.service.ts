@@ -100,7 +100,7 @@ export class OrdenesProduccionService {
         select: {
           id: true, opNumber: true, registrationDate: true, processDate: true, fechaSacrificio: true, status: true, cerradaAt: true, createdAt: true,
           cliente: { select: { concepto: true, nit: true } },
-          dispatchOrder: { select: { odNumber: true, processDate: true } },
+          dispatchOrder: { select: { odNumber: true, processDate: true, status: true } },
           createdBy: { select: { fullName: true } },
           _count: { select: { etiquetas: { where: { deletedAt: null } }, tiendas: true } },
         },
@@ -127,7 +127,8 @@ export class OrdenesProduccionService {
         creadoAt: op.createdAt.toISOString(),
         etiquetas: op._count.etiquetas,
         tiendas: op._count.tiendas,
-        trasladoAbierto: false,
+        // OD abierta = la estación de Canal Fría aún puede pistolear/quitar canales.
+        trasladoAbierto: op.dispatchOrder.status === 'activo',
       };
     }
     if (servicio === 'acondicionamiento') {
@@ -372,7 +373,7 @@ export class OrdenesProduccionService {
     }
 
     if (servicio === 'desposte') {
-      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, dispatchOrderId: true, status: true, cerradaAt: true } });
+      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, dispatchOrderId: true, status: true, cerradaAt: true, dispatchOrder: { select: { id: true, odNumber: true, status: true } } } });
       if (!op) throw new NotFoundException('La orden de producción no existe.');
       const data: Record<string, unknown> = {};
       if (dto.trasladoId && dto.trasladoId !== op.dispatchOrderId) {
@@ -387,6 +388,12 @@ export class OrdenesProduccionService {
         // Cerrar desde el administrativo deja el mismo rastro que el cierre con PIN en la estación.
         data.cerradaAt = dto.status === 'inactivo' ? new Date() : null;
         data.cerradaById = dto.status === 'inactivo' ? ctx.userId : null;
+      }
+      // Estado de la OD (traslado de canales a sala): cerrarla o reabrirla para que Canal Fría
+      // pistolee/quite canales; la OD actual (no la nueva, si se cambió).
+      if (dto.otStatus && dto.otStatus !== op.dispatchOrder.status && !data.dispatchOrderId) {
+        if (op.dispatchOrder.status === 'inactivo') throw new BadRequestException(`La OD${op.dispatchOrder.odNumber} está inactiva.`);
+        await this.prisma.dispatchOrder.update({ where: { id: op.dispatchOrder.id }, data: { status: dto.otStatus } });
       }
       if (Object.keys(data).length) await this.prisma.productionOrder.update({ where: { id: op.id }, data });
       return this.paraEditar(ctx, servicio, id);

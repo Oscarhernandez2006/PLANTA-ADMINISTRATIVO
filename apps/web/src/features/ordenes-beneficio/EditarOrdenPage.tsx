@@ -30,7 +30,7 @@ export function EditarOrdenPage() {
     if (!data) return;
     setCliente(data.cliente);
     setGuia(data.guia ?? '');
-    setEstado(data.status === 'procesado' ? 'activo' : data.status);
+    setEstado(data.status);
   }, [data]);
 
   const clienteSel = useMemo(() => data?.opciones.find((c) => c.cliente === cliente) ?? null, [data, cliente]);
@@ -120,13 +120,19 @@ export function EditarOrdenPage() {
               )}
             </Campo>
             <Campo etiqueta="Estado" htmlFor="ob-estado">
-              <Select id="ob-estado" value={estado} onChange={(e) => setEstado(e.target.value as OrdenBeneficioStatus)} disabled={data.status === 'procesado'}>
-                {data.status === 'procesado' && <option value="activo">Procesada</option>}
-                {ESTADOS_OB.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label} · {o.descripcion}
-                  </option>
-                ))}
+              <Select id="ob-estado" value={estado} onChange={(e) => setEstado(e.target.value as OrdenBeneficioStatus)}>
+                {data.status === 'procesado' ? (
+                  <>
+                    <option value="procesado">Procesada · cerrada en Box</option>
+                    <option value="activo">Activo · volver a abrir en Box</option>
+                  </>
+                ) : (
+                  ESTADOS_OB.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label} · {o.descripcion}
+                    </option>
+                  ))
+                )}
               </Select>
             </Campo>
             <Campo etiqueta="Guía de movilización" htmlFor="ob-guia">
@@ -152,7 +158,7 @@ export function EditarOrdenPage() {
             {!data.editableGuia && (
               <p className="text-xs text-muted-foreground sm:col-span-2">
                 {data.status === 'procesado'
-                  ? 'La orden ya está procesada: no se puede modificar.'
+                  ? 'La orden ya está procesada: solo se puede volver a abrir (estado Activo) para que Box la retome; la guía y el cliente no se cambian.'
                   : `La orden ya tiene ${data.insensibilizados} ${data.insensibilizados === 1 ? 'animal sacrificado' : 'animales sacrificados'}; solo se puede cambiar el estado.`}
               </p>
             )}
