@@ -17,9 +17,9 @@ import type { HojaSacrificio } from './sacrificio-excel';
 import { VistaHoja } from './VistaHoja';
 
 /* Informe detallado de embalaje de una OP (primera etiqueta de cada fila en Informe desposte):
- * una fila por etiqueta impresa, en el orden en que salieron de la impresora, con su código de
+ * una fila por canastilla (la madre de sus paquetes; los paquetes no se listan), en el orden en que se cerraron, con su código de
  * barras, producto, unidades, peso neto, operario, tienda y canastilla; totales abajo y un
- * resumen por producto. Se puede filtrar por producto o buscar por barcode/operario/tienda. */
+ * resumen por producto. Se puede filtrar por producto o buscar por canastilla/operario/tienda. */
 
 const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtKg = (n: number | null | undefined) => (n == null ? '—' : kg2.format(n));
@@ -45,7 +45,7 @@ function Dato({ etiqueta, valor, destacado, className }: { etiqueta: string; val
 export const InformeEmbalajePage = () => <InformeEmbalajeBase tipo="desposte" porTiendas={false} />;
 export const InformeEmbalajeAcondPage = () => <InformeEmbalajeBase tipo="acondicionamiento" porTiendas={false} />;
 export const InformeEmbalajeTiendasAcondPage = () => <InformeEmbalajeBase tipo="acondicionamiento" porTiendas />;
-/** Segunda etiqueta de la fila: las mismas etiquetas seccionadas por tienda (canales asignadas y subtotales). */
+/** Segunda etiqueta de la fila: las mismas canastillas seccionadas por tienda (canales asignadas y subtotales). */
 export const InformeEmbalajeTiendasPage = () => <InformeEmbalajeBase tipo="desposte" porTiendas />;
 
 function InformeEmbalajeBase({ tipo, porTiendas }: { tipo: TipoInforme; porTiendas: boolean }) {
@@ -146,7 +146,7 @@ function Cabecera({ r }: { r: InformeEmbalaje }) {
         <Dato etiqueta="Consecutivo" valor={consecutivo(r)} destacado />
         <Dato etiqueta="Fecha de sacrificio" valor={r.fechasSacrificio.map(fmtFecha).join(', ') || '—'} />
         <Dato etiqueta={`Fecha de ${cfg(r).fechaProceso}`} valor={fmtFecha(r.fechaIngreso)} />
-        <Dato etiqueta="Etiquetas" valor={fmtEntero(r.totalesEtiquetas.etiquetas)} />
+        <Dato etiqueta="Canastillas" valor={fmtEntero(r.totalesEtiquetas.etiquetas)} />
         <Dato
           etiqueta="Estado"
           valor={
@@ -162,7 +162,7 @@ function Cabecera({ r }: { r: InformeEmbalaje }) {
 }
 
 /* Informe x tiendas: una sección por tienda con las canales que le asignó la preparación, sus
- * etiquetas (numeradas desde 01 en cada tienda, como FrigoAPP) y subtotales; totales al final. */
+ * canastillas (numeradas desde 01 en cada tienda, como FrigoAPP) y subtotales; totales al final. */
 function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
   const grupos = useMemo(() => agruparPorTienda(r), [r]);
   const [abierta, setAbierta] = useState<string | null>(null);
@@ -178,12 +178,12 @@ function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
         <dl className={cn('grid grid-cols-2 divide-y divide-border sm:divide-x sm:divide-y-0', conPreparacion ? 'sm:grid-cols-4' : 'sm:grid-cols-3')}>
           <Dato etiqueta="Tiendas" valor={fmtEntero(grupos.length)} destacado />
           {conPreparacion && <Dato etiqueta="Canales repartidas" valor={`${fmtEntero(canalesAsignadas)} de ${fmtEntero(r.totalesTraslado.piezas)}`} />}
-          <Dato etiqueta="Unidades" valor={fmtEntero(t.unds)} />
+          <Dato etiqueta="Piezas" valor={fmtEntero(t.unds)} />
           <Dato etiqueta="Total (kg)" valor={fmtKg(t.kg)} />
         </dl>
       </Card>
 
-      {grupos.length === 0 && <Card className="px-4 py-8 text-center text-sm text-muted-foreground">Esta orden aún no tiene etiquetas impresas{conPreparacion ? ' ni tiendas con canales asignadas' : ''}.</Card>}
+      {grupos.length === 0 && <Card className="px-4 py-8 text-center text-sm text-muted-foreground">Esta orden aún no tiene canastillas cerradas{conPreparacion ? ' ni tiendas con canales asignadas' : ''}.</Card>}
 
       {grupos.map((g) => {
         const colapsada = abierta !== null && abierta !== g.codigo;
@@ -201,7 +201,7 @@ function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
                   </span>
                 )}
                 <span>
-                  <strong className="font-semibold text-foreground">{fmtEntero(g.etiquetas.length)}</strong> etiquetas
+                  <strong className="font-semibold text-foreground">{fmtEntero(g.etiquetas.length)}</strong> canastillas
                 </span>
                 <span>
                   <strong className="font-semibold text-foreground">{fmtKg(g.kg)}</strong> kg
@@ -210,19 +210,19 @@ function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
             </button>
             {!colapsada &&
               (g.etiquetas.length === 0 ? (
-                <p className="px-4 py-6 text-center text-sm text-muted-foreground">Sin etiquetas impresas para esta tienda.</p>
+                <p className="px-4 py-6 text-center text-sm text-muted-foreground">Sin canastillas para esta tienda.</p>
               ) : (
                 <div className="scrollbar-app max-h-[60vh] overflow-auto">
                   <table className="w-full text-sm">
                     <thead className="sticky top-0 z-10 bg-card text-center text-xs text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]">
                       <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
                         <th className="w-12">No.</th>
-                        <th className="w-24">Barcode</th>
+                        <th className="w-24">Canastilla</th>
                         <th className="w-20">Código</th>
                         <th>Producto</th>
-                        <th className="w-16">Unds.</th>
+                        <th className="w-16">Piezas</th>
                         <th className="w-24">Peso (kg)</th>
-                        <th className="w-20">Canast.</th>
+                        <th className="w-20">N.º</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-border text-center tabular-nums">
@@ -245,7 +245,7 @@ function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
                         </td>
                         <td>{fmtEntero(g.unds)}</td>
                         <td>{fmtKg(g.kg)}</td>
-                        <td className="font-normal text-muted-foreground">{fmtEntero(g.etiquetas.length)} etiq.</td>
+                        <td className="font-normal text-muted-foreground">{fmtEntero(g.etiquetas.length)} canast.</td>
                       </tr>
                     </tfoot>
                   </table>
@@ -258,8 +258,8 @@ function CuerpoTiendas({ r }: { r: InformeEmbalaje }) {
       {grupos.length > 0 && (
         <Card className="overflow-hidden">
           <dl className="grid grid-cols-2 divide-y divide-border bg-muted/30 sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-            <Dato etiqueta="Unidades (etiquetas)" valor={fmtEntero(t.etiquetas)} destacado />
-            <Dato etiqueta="Empaques" valor={fmtEntero(t.unds)} destacado />
+            <Dato etiqueta="Canastillas" valor={fmtEntero(t.etiquetas)} destacado />
+            <Dato etiqueta="Piezas" valor={fmtEntero(t.unds)} destacado />
             <Dato etiqueta="Total (kg)" valor={fmtKg(t.kg)} destacado />
             <Dato etiqueta="Mermas" valor={`${t.mermaKg >= 0 ? '+' : ''}${fmtKg(t.mermaKg)} kg | ${t.mermaPct == null ? '—' : `${t.mermaPct >= 0 ? '+' : ''}${fmtKg(t.mermaPct)} %`}`} />
           </dl>
@@ -288,7 +288,7 @@ function Cuerpo({ r }: { r: InformeEmbalaje }) {
 
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-end gap-3 border-b border-border bg-muted/50 px-4 py-2.5">
-          <h2 className="mr-auto text-sm font-semibold">Etiquetas impresas No. {lote(r)}</h2>
+          <h2 className="mr-auto text-sm font-semibold">Canastillas No. {lote(r)}</h2>
           <div className="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-xs font-medium text-muted-foreground sm:flex-none">
             <label htmlFor="embalaje-producto">Producto</label>
             <Combobox id="embalaje-producto" value={producto} onChange={setProducto} options={r.porProducto.map((p) => ({ value: p.codigo, label: `${p.codigo} - ${p.producto}` }))} placeholder="Todos los productos" emptyText="Ningún producto coincide" className="w-full sm:w-72" />
@@ -297,27 +297,27 @@ function Cuerpo({ r }: { r: InformeEmbalaje }) {
             <span className="inline-flex items-center gap-1">
               <Search className="size-3.5" /> Buscar
             </span>
-            <Input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Barcode, operario, tienda, canastilla" className="w-full sm:w-64" />
+            <Input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Canastilla, operario, tienda" className="w-full sm:w-64" />
           </label>
         </div>
         {r.etiquetas.length === 0 ? (
-          <p className="px-4 py-8 text-center text-sm text-muted-foreground">Esta orden aún no tiene etiquetas impresas.</p>
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">Esta orden aún no tiene canastillas cerradas.</p>
         ) : filtradas.length === 0 ? (
-          <p className="px-4 py-8 text-center text-sm text-muted-foreground">Ninguna etiqueta coincide con el filtro.</p>
+          <p className="px-4 py-8 text-center text-sm text-muted-foreground">Ninguna canastilla coincide con el filtro.</p>
         ) : (
           <div className="scrollbar-app max-h-[70vh] overflow-auto">
             <table className="w-full text-sm">
               <thead className="sticky top-0 z-10 bg-card text-center text-xs text-muted-foreground shadow-[inset_0_-1px_0_var(--border)]">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
                   <th className="w-12">No.</th>
-                  <th className="w-24">Barcode</th>
+                  <th className="w-24">Canastilla</th>
                   <th className="w-20">Código</th>
                   <th>Producto</th>
-                  <th className="w-16">Unds.</th>
+                  <th className="w-16">Piezas</th>
                   <th className="w-24">Peso (kg)</th>
                   <th>Operario</th>
                   <th className="w-36">Tienda</th>
-                  <th className="w-20">Canast.</th>
+                  <th className="w-20">N.º</th>
                   <th className="w-24">Hora</th>
                 </tr>
               </thead>
@@ -350,7 +350,7 @@ function Cuerpo({ r }: { r: InformeEmbalaje }) {
                   <td>{fmtEntero(tot.unds)}</td>
                   <td>{fmtKg(tot.kg)}</td>
                   <td colSpan={4} className="text-left font-normal text-muted-foreground">
-                    {fmtEntero(tot.etiquetas)} etiquetas{filtrando ? ` de ${fmtEntero(r.totalesEtiquetas.etiquetas)}` : ''}
+                    {fmtEntero(tot.etiquetas)} canastillas{filtrando ? ` de ${fmtEntero(r.totalesEtiquetas.etiquetas)}` : ''}
                   </td>
                 </tr>
               </tfoot>

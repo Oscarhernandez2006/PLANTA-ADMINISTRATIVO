@@ -6,8 +6,9 @@ import { constructorHoja, escribirXlsx, type HojaSacrificio } from './sacrificio
 
 /* REPORTE DESPOSTE detallado de una OP (PDF y Excel del Detalle de embalaje): el mismo
  * encabezado del Informe de producción (NIT/cliente/estado, fechas, ref.), la orden de traslado
- * de M.P. a sala y la orden de producción (pesaje y etiquetado) **una fila por etiqueta** con su
- * barcode, producto, unidades, kg y operario; cierra con TOTALES (unidades, empaques, kg y
+ * de M.P. a sala y la orden de producción (pesaje y etiquetado) **una fila por canastilla** (la
+ * madre de sus paquetes; los paquetes no se listan) con su
+ * código de la canastilla, producto, piezas, kg y operario; cierra con TOTALES (canastillas, piezas, kg y
  * mermas) y el recuadro de observaciones, como el de FrigoAPP. */
 
 const fmtFecha = (f: string) => {
@@ -59,12 +60,12 @@ export async function generarInformeEmbalajePdf(r: InformeEmbalaje, operario: st
     startY: finalY(doc) + 3,
     headStyles: cabecera,
     showHead: 'everyPage',
-    head: [[{ content: `ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, colSpan: 7 }], ['No.', 'BARCODE', 'CODIGO', 'PRODUCTO', 'UNDS', 'CANT.(kg)', 'OPERARIO']],
+    head: [[{ content: `ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, colSpan: 7 }], ['No.', 'CANASTILLA', 'CODIGO', 'PRODUCTO', 'PIEZAS', 'CANT.(kg)', 'OPERARIO']],
     columnStyles: { 0: { cellWidth: 12 }, 1: { cellWidth: 26 }, 2: { cellWidth: 18 }, 4: { cellWidth: 18 }, 5: { cellWidth: 22, halign: 'right' }, 6: { cellWidth: 44 } },
     body: [
       ...r.etiquetas.map((e, i) => [pad(i + 1, n), e.codigo ?? '—', e.productoCodigo, e.producto, String(e.unds), num(e.kg, 2), e.operario]),
       [{ content: 'TOTALES', colSpan: 7, styles: { ...negrita, fontSize: 9 } }],
-      [{ content: 'UNIDADES', colSpan: 2, styles: lbl }, { content: '', colSpan: 2, styles: lbl }, { content: 'EMPAQUES', styles: lbl }, { content: 'TOTAL.(kg)', styles: lbl }, { content: 'MERMAS', styles: lbl }],
+      [{ content: 'CANASTILLAS', colSpan: 2, styles: lbl }, { content: '', colSpan: 2, styles: lbl }, { content: 'PIEZAS', styles: lbl }, { content: 'TOTAL.(kg)', styles: lbl }, { content: 'MERMAS', styles: lbl }],
       [{ content: String(t.etiquetas), colSpan: 2, styles: negrita }, { content: '', colSpan: 2 }, { content: String(t.unds), styles: negrita }, { content: num(t.kg, 2), styles: { ...negrita, halign: 'right' as const } }, { content: mermaTexto(r), styles: negrita }],
       [{ content: 'OBSERVACIONES', colSpan: 7, styles: lbl }],
       [{ content: '', colSpan: 7, styles: { minCellHeight: 14 } }],
@@ -101,10 +102,10 @@ export function hojaInformeEmbalaje(r: InformeEmbalaje, operario: string): HojaS
 
   vacia();
   fila(lbl(`ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, { span: cols }));
-  fila(...['No.', 'BARCODE', 'CODIGO', 'PRODUCTO', 'UNDS', 'CANT.(kg)', 'OPERARIO'].map((h) => lbl(h)));
+  fila(...['No.', 'CANASTILLA', 'CODIGO', 'PRODUCTO', 'PIEZAS', 'CANT.(kg)', 'OPERARIO'].map((h) => lbl(h)));
   r.etiquetas.forEach((e, i) => fila({ valor: pad(i + 1, n) }, { valor: e.codigo ?? '—' }, { valor: e.productoCodigo }, { valor: e.producto }, { valor: e.unds }, { valor: e.kg, fmt: '#,##0.00' }, { valor: e.operario }));
   fila(lbl('TOTALES', { span: cols, size: 12 }));
-  fila(lbl('UNIDADES', { span: 2 }), lbl('', { span: 2 }), lbl('EMPAQUES'), lbl('TOTAL.(kg)'), lbl('MERMAS'));
+  fila(lbl('CANASTILLAS', { span: 2 }), lbl('', { span: 2 }), lbl('PIEZAS'), lbl('TOTAL.(kg)'), lbl('MERMAS'));
   fila({ valor: t.etiquetas, span: 2, bold: true }, { valor: '', span: 2 }, { valor: t.unds, bold: true }, { valor: t.kg, fmt: '#,##0.00', bold: true }, { valor: mermaTexto(r), bold: true });
   fila(lbl('OBSERVACIONES', { span: cols }));
   fila({ valor: '', span: cols, align: 'left', alto: 40 });
@@ -147,7 +148,7 @@ export async function generarInformeEmbalajeTiendasPdf(r: InformeEmbalaje, opera
       startY: finalY(doc) + 3,
       headStyles: cabecera,
       showHead: 'everyPage',
-      head: [[{ content: encabezadoTienda(g), colSpan: 6, styles: { halign: 'left' as const } }], ['No.', 'BARCODE', 'CODIGO', 'PRODUCTO', 'UNDS', 'PESO(kg)']],
+      head: [[{ content: encabezadoTienda(g), colSpan: 6, styles: { halign: 'left' as const } }], ['No.', 'CANASTILLA', 'CODIGO', 'PRODUCTO', 'PIEZAS', 'PESO(kg)']],
       columnStyles: { 0: { cellWidth: 12 }, 1: { cellWidth: 30 }, 2: { cellWidth: 20 }, 4: { cellWidth: 18 }, 5: { cellWidth: 28, halign: 'right' } },
       body: [
         ...g.etiquetas.map((e, i) => [pad(i + 1, n), e.codigo ?? '—', e.productoCodigo, e.producto, String(e.unds), num(e.kg, 2)]),
@@ -162,7 +163,7 @@ export async function generarInformeEmbalajeTiendasPdf(r: InformeEmbalaje, opera
     columnStyles: { 0: { cellWidth: 30 }, 1: { cellWidth: 30 }, 4: { cellWidth: 24 }, 5: { cellWidth: 30 } },
     body: [
       [{ content: 'TOTALES', colSpan: 6, styles: { ...negrita, fontSize: 9, fillColor: GRAY } }],
-      [{ content: 'TIENDAS', styles: lbl }, { content: 'UNIDADES', styles: lbl }, { content: 'MERMAS', colSpan: 2, styles: lbl }, { content: 'EMPAQUES', styles: lbl }, { content: 'TOTAL.(kg)', styles: lbl }],
+      [{ content: 'TIENDAS', styles: lbl }, { content: 'CANASTILLAS', styles: lbl }, { content: 'MERMAS', colSpan: 2, styles: lbl }, { content: 'PIEZAS', styles: lbl }, { content: 'TOTAL.(kg)', styles: lbl }],
       [{ content: String(grupos.length), styles: negrita }, { content: String(t.etiquetas), styles: negrita }, { content: mermaTexto(r), colSpan: 2, styles: negrita }, { content: String(t.unds), styles: negrita }, { content: num(t.kg, 2), styles: { ...negrita, halign: 'right' as const } }],
       [{ content: 'OBSERVACIONES', colSpan: 6, styles: lbl }],
       [{ content: '', colSpan: 6, styles: { minCellHeight: 14 } }],
@@ -194,14 +195,14 @@ export function hojaInformeEmbalajeTiendas(r: InformeEmbalaje, operario: string)
     const n = g.etiquetas.length;
     vacia();
     fila(lbl(encabezadoTienda(g), { span: cols, align: 'left' }));
-    fila(...['No.', 'BARCODE', 'CODIGO', 'PRODUCTO', 'UNDS', 'PESO(kg)'].map((h) => lbl(h)));
+    fila(...['No.', 'CANASTILLA', 'CODIGO', 'PRODUCTO', 'PIEZAS', 'PESO(kg)'].map((h) => lbl(h)));
     g.etiquetas.forEach((e, i) => fila({ valor: pad(i + 1, n) }, { valor: e.codigo ?? '—' }, { valor: e.productoCodigo }, { valor: e.producto }, { valor: e.unds }, { valor: e.kg, fmt: '#,##0.00' }));
     fila({ valor: `SUBTOTAL TIENDA ${g.codigo} · ${n} ${n === 1 ? 'ETIQUETA' : 'ETIQUETAS'}`, span: 4, bold: true, align: 'right' }, { valor: g.unds, bold: true }, { valor: g.kg, fmt: '#,##0.00', bold: true });
   }
 
   vacia();
   fila(lbl('TOTALES', { span: cols, size: 12 }));
-  fila(lbl('TIENDAS'), lbl('UNIDADES'), lbl('MERMAS', { span: 2 }), lbl('EMPAQUES'), lbl('TOTAL.(kg)'));
+  fila(lbl('TIENDAS'), lbl('CANASTILLAS'), lbl('MERMAS', { span: 2 }), lbl('PIEZAS'), lbl('TOTAL.(kg)'));
   fila({ valor: grupos.length, bold: true }, { valor: t.etiquetas, bold: true }, { valor: mermaTexto(r), span: 2, bold: true }, { valor: t.unds, bold: true }, { valor: t.kg, fmt: '#,##0.00', bold: true });
   fila(lbl('OBSERVACIONES', { span: cols }));
   fila({ valor: '', span: cols, align: 'left', alto: 40 });
