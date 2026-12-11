@@ -14,6 +14,7 @@ import { generarInformeProduccionExcel, generarInformeProduccionPdf } from './in
 import type { HojaSacrificio } from './sacrificio-excel';
 import { VistaHoja } from './VistaHoja';
 import { PreparacionTiendas } from './PreparacionTiendas';
+import { ModalTrasladoOT } from '@/features/despacho/ModalTrasladoOT';
 
 /* Informe de producción de una OP (icono de la hoja en Informe desposte): lo que entró por la
  * orden de traslado de M.P. a sala y el consolidado de lo que salió del desposte por producto,
@@ -48,6 +49,8 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
   const { data, isLoading, isError, isFetching, refetch } = useInformeProduccion(tipo, id);
   const { user } = useAuth();
   const [preparacion, setPreparacion] = useState(false);
+  // OT abierta en el modal (Informe de acondicionamiento → título de la orden de traslado).
+  const [otModal, setOtModal] = useState<string | null>(null);
 
   const [pdf, setPdf] = useState<(DocumentoPdf & { titulo: string; hoja?: HojaSacrificio }) | null>(null);
   const [generando, setGenerando] = useState(false);
@@ -125,12 +128,13 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
       )}
       {isError && <Card className="px-5 py-6 text-sm text-destructive">No se encontró la orden de producción o no se pudo cargar.</Card>}
       {data && id && c.preparacion && <PreparacionTiendas opId={id} abierto={preparacion} onCerrar={() => setPreparacion(false)} />}
-      {data && <Cuerpo r={data} tipo={tipo} />}
+      {data && <Cuerpo r={data} tipo={tipo} onVerOT={setOtModal} />}
+      <ModalTrasladoOT otId={otModal} onCerrar={() => setOtModal(null)} />
     </div>
   );
 }
 
-function Cuerpo({ r, tipo }: { r: InformeProduccion; tipo: TipoInforme }) {
+function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme; onVerOT?: (otId: string) => void }) {
   const t = r.totales;
   return (
     <>
@@ -163,6 +167,10 @@ function Cuerpo({ r, tipo }: { r: InformeProduccion; tipo: TipoInforme }) {
           <Link to={`${TIPOS.desposte.ruta}/${r.id}/traslado`} title="Ver la orden de traslado canal por canal (como en Canal Fría)" className="flex w-full items-center justify-center gap-2 border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold text-primary underline-offset-4 hover:bg-muted hover:underline">
             <Truck className="size-4" /> Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}
           </Link>
+        ) : r.odId ? (
+          <button type="button" onClick={() => onVerOT?.(r.odId!)} title="Ver el traslado empaque por empaque y descargarlo en Excel" className="flex w-full items-center justify-center gap-2 border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold text-primary underline-offset-4 hover:bg-muted hover:underline">
+            <Truck className="size-4" /> Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}
+          </button>
         ) : (
           <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-center text-sm font-semibold">Orden de traslado de M.P. ({cfg(r).materiaPrima}) a sala No. {trasladoNo(r)}</h2>
         )}

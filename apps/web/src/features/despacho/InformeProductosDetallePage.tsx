@@ -107,12 +107,13 @@ export function InformeProductosDetallePage() {
         </div>
       )}
       {isError && <Card className="px-5 py-6 text-sm text-destructive">No se encontró la orden de despacho o no se pudo cargar.</Card>}
-      {data && <Cuerpo r={data} />}
+      {data && <CuerpoProductos r={data} />}
     </div>
   );
 }
 
-function Cuerpo({ r }: { r: DetalleDCPosta }) {
+/** Cuerpo del detalle (cabecera, empaques y totales); también lo usa el modal de la OT en el Informe de acondicionamiento. */
+export function CuerpoProductos({ r }: { r: DetalleDCPosta }) {
   const t = r.totales;
   const n = r.items.length;
   const pad = (k: number) => String(k).padStart(Math.max(2, String(n).length), '0');

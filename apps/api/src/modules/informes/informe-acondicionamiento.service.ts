@@ -138,6 +138,8 @@ export class InformeAcondicionamientoService {
       id: oc.id,
       op: oc.ocNumber,
       od: oc.transferOrder.otNumber,
+      /** Id de la OT, para abrir su detalle (empaque por empaque) desde el informe. */
+      odId: otId,
       cliente: oc.cliente.concepto,
       clienteNit: oc.cliente.nit,
       productoTerminado: oc.proceso === 'inyectado' ? 'POSTAS DE RES INYECTADAS' : 'POSTAS DE RES PORCIONADAS',

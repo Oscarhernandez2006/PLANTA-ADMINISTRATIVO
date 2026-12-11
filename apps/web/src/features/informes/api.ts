@@ -307,6 +307,8 @@ export interface InformeProduccion {
   id: string;
   op: number;
   od: number;
+  /** Id de la orden de traslado (OT) en acondicionamiento; abre su detalle empaque por empaque. */
+  odId?: string;
   cliente: string;
   clienteNit: string | null;
   productoTerminado: string;
