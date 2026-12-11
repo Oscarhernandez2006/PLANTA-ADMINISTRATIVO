@@ -30,15 +30,16 @@ const d = (x: Date) => x.toISOString().slice(0, 10);
  * inactivo = no se muestra, facturado = punteo cerrado desde la terminal.
  */
 
-/** Canastilla de desposte cerrada que sigue en inventario. */
+/** Canastilla de desposte cerrada que sigue en inventario (con empaques vigentes: las eliminadas no se puntean). */
 const canastillaEnInventario = {
   cerradaAt: { not: null },
   codigo: { not: null },
   despacho: { is: null },
   traslado: { is: null },
+  etiquetas: { some: { deletedAt: null } },
 } satisfies Prisma.RotuladoCanastillaWhereInput;
 /** Canastilla de acondicionamiento cerrada que sigue en inventario. */
-const acondCanastillaEnInventario = { cerradaAt: { not: null }, despacho: { is: null } } satisfies Prisma.AcondicionamientoCanastillaWhereInput;
+const acondCanastillaEnInventario = { cerradaAt: { not: null }, despacho: { is: null }, traslado: { is: null }, etiquetas: { some: { deletedAt: null } } } satisfies Prisma.AcondicionamientoCanastillaWhereInput;
 /** Las canastillas no tienen bodega: están donde están sus empaques. */
 const enBodega = (bodegaId: string) => ({ etiquetas: { some: { bodegaId, deletedAt: null } } });
 
