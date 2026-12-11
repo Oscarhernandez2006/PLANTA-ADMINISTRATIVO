@@ -207,6 +207,11 @@ export class InformesProductosService {
           select: {
             id: true, codigo: true, unds: true, pesoKg: true, taraKg: true, netoKg: true, netoEtiquetaKg: true, createdAt: true,
             etiquetaId: true, canastillaId: true, acondEtiquetaId: true, acondCanastillaId: true,
+            // Orden de la que salió el empaque: OP de desposte u OC de acondicionamiento (re-proceso).
+            etiqueta: { select: { productionOrder: { select: { opNumber: true } } } },
+            canastilla: { select: { productionOrder: { select: { opNumber: true } } } },
+            acondEtiqueta: { select: { conditioningOrder: { select: { ocNumber: true } } } },
+            acondCanastilla: { select: { conditioningOrder: { select: { ocNumber: true } } } },
             product: { select: { id: true, codigo: true, nombre: true } },
             createdBy: { select: { fullName: true } },
           },
@@ -229,7 +234,12 @@ export class InformesProductosService {
       taraKg: Number(p.taraKg),
       kg: Number(p.netoKg),
       etiquetaKg: Number(p.netoEtiquetaKg),
-      lote: null as string | null,
+      // Lote = orden de origen: OPn (desposte) u OCn (producto acondicionado que vuelve a proceso).
+      lote: (p.canastilla?.productionOrder.opNumber ?? p.etiqueta?.productionOrder.opNumber) != null
+        ? `OP${p.canastilla?.productionOrder.opNumber ?? p.etiqueta?.productionOrder.opNumber}`
+        : (p.acondCanastilla?.conditioningOrder.ocNumber ?? p.acondEtiqueta?.conditioningOrder.ocNumber) != null
+          ? `OC${p.acondCanastilla?.conditioningOrder.ocNumber ?? p.acondEtiqueta?.conditioningOrder.ocNumber}`
+          : (null as string | null),
       ref,
       tienda: null as string | null,
       operario: p.createdBy.fullName,

@@ -116,6 +116,8 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
   const pad = (k: number) => String(k).padStart(Math.max(2, String(n).length), '0');
   const conRef = r.referencias.length > 0;
   const conTienda = r.tiendas.length > 0;
+  // En una OT no interesa el tipo de empaque; lo que importa es el lote (OP/OC) de origen.
+  const conEmpaque = r.tipo !== 'OT';
   return (
     <>
       <Card className="overflow-hidden">
@@ -156,7 +158,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
       </Card>
 
       <Card className="overflow-hidden">
-        <h2 className="px-4 pt-3 text-sm font-semibold">Empaques despachados</h2>
+        <h2 className="px-4 pt-3 text-sm font-semibold">{r.tipo === 'OT' ? 'Empaques trasladados a proceso' : 'Empaques despachados'}</h2>
         <div className="scrollbar-app overflow-x-auto">
           <table className="w-full text-sm">
             <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
@@ -165,7 +167,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
                 <th>Barcode</th>
                 <th>Código</th>
                 <th>Producto</th>
-                <th>Empaque</th>
+                {conEmpaque && <th>Empaque</th>}
                 {conRef && <th>Ref.</th>}
                 {conTienda && <th>Tienda</th>}
                 <th>Lote</th>
@@ -186,7 +188,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
                   </td>
                   <td>{i.productoCodigo}</td>
                   <td>{i.producto}</td>
-                  <td className="text-xs text-muted-foreground">{TIPO_EMPAQUE[i.tipo]}</td>
+                  {conEmpaque && <td className="text-xs text-muted-foreground">{TIPO_EMPAQUE[i.tipo]}</td>}
                   {conRef && <td>{i.ref ?? '—'}</td>}
                   {conTienda && (
                     <td className="max-w-48 truncate" title={i.tienda ?? undefined}>
@@ -205,7 +207,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
             </tbody>
             <tfoot className="bg-muted/30 text-xs font-semibold">
               <tr className="[&>td]:px-3 [&>td]:py-2">
-                <td colSpan={6 + (conRef ? 1 : 0) + (conTienda ? 1 : 0)}>Totales · {fmtEntero(t.empaques)} empaques</td>
+                <td colSpan={5 + (conEmpaque ? 1 : 0) + (conRef ? 1 : 0) + (conTienda ? 1 : 0)}>Totales · {fmtEntero(t.empaques)} empaques</td>
                 <td className="text-right tabular-nums">{fmtEntero(t.unds)}</td>
                 <td className="text-right tabular-nums">{fk(t.kg)}</td>
                 <td className="text-right tabular-nums">{fk(t.etiquetaKg)}</td>
