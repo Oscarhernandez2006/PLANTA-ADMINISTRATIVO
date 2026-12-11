@@ -308,9 +308,11 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   desposte, y la nueva OC conserva su fecha de sacrificio.
 - **Código de barras de etiquetas** (estación, `apps/api/src/common/codigo-barras.ts` del
   Operativo): las etiquetas nuevas llevan `OP{orden}{estación}{n}` (p. ej. `OP4130004` = OP41,
-  estación 3, n.º 4; `OC…` en acondicionamiento). El consecutivo es **uno solo por orden y
-  estación** para piezas y canastillas (tabla `codigo_barras_secuencia_orden`, migración
-  `20261212050000`), sin importar el producto; qué es cada código lo dice la tabla donde está.
+  estación 3, n.º 4; `OC…` en acondicionamiento). Cada orden y estación lleva **dos contadores
+  independientes** (no se intercalan): piezas/paquetes desde `0001` (hasta 4999) y canastillas
+  desde `5001` (p. ej. `OP4135001`), sin letra (tabla `codigo_barras_secuencia_orden`, clase `P` /
+  `C`; migraciones `20261212050000` y `20261216000000`), sin importar el producto. Las etiquetas
+  impresas antes con la serie compartida siguen siendo válidas.
   Se siguen leyendo en todas las pantallas (`ES_CODIGO_ETIQUETA`) los formatos anteriores: las
   canastillas con letra (`OP41C0003`, versiones 1.1.6–1.1.14) y los 8 dígitos.
 - **08A. Despacho → 08.1 Listar / 08.2 Registrar / 08.3 Editar información**
