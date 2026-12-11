@@ -140,6 +140,11 @@ function ListaOrdenesProduccion({ modulo, titulo, icono: Icono, ruta, para }: { 
                             OT abierta
                           </span>
                         )}
+                        {f.servicio === 'acondicionamiento' && f.trasladoEstado === 'inactivo' && (
+                          <span className="ml-1.5 rounded-full bg-muted px-1.5 py-px text-[10px] font-semibold text-muted-foreground" title="La OT está inactiva: no sale en la estación ni su OC en Rotulado">
+                            OT inactiva
+                          </span>
+                        )}
                       </td>
                       <td className="text-right">{fmtEntero(f.piezas)}</td>
                       <td className="text-right">{fmtEntero(f.etiquetas)}</td>

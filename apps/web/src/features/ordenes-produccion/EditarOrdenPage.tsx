@@ -9,7 +9,7 @@ import { cn } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { bloqueado, botonIcono, Campo, fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { useEditarOP, useOrdenParaEditar, type EditarOrdenInput, type OrdenParaEditar, type ServicioOP, type TrasladoCandidato } from './api';
+import { useEditarOP, useOrdenParaEditar, type EditarOrdenInput, type EstadoTraslado, type OrdenParaEditar, type ServicioOP, type TrasladoCandidato } from './api';
 import { SERVICIOS, nombreOrden } from './ListarOrdenesPage';
 
 /* 04.5 Editar información de una orden de producción (la pantalla de FrigoAPP, sin "animales"):
@@ -17,15 +17,24 @@ import { SERVICIOS, nombreOrden } from './ListarOrdenesPage';
  *    movimientos (etiquetas/canastillas; en acondicionamiento también productos en la OT).
  *    Cambiar el servicio anula la orden y abre la del otro servicio con los mismos datos.
  *  - Fecha de proceso, estado (activo = abierta, inactivo = cerrada) y tipo: siempre.
- *  - Acondicionamiento: estado de la OT. Cerrarla hace que la OC salga en Rotulado
- *    Acondicionamiento; reabrirla la oculta y solo sirve para agregar productos (la estación
- *    no deja quitar los que ya se usaron). */
+ *  - Acondicionamiento: tipo (porcionado/inyectado) de la OC y de su OT, que define en qué
+ *    módulo de la estación sale la OT (Traslado Porcionado o Traslado Inyectado), y estado de la
+ *    OT: activa (se registra en la estación), cerrada (la OC sale en Rotulado Acondicionamiento)
+ *    o inactiva (no sale en ningún lado). Reabrirla solo sirve para agregar productos (la
+ *    estación no deja quitar los que ya se usaron). */
 
 const kg0 = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const ESTADOS = [
   { value: 'activo', label: 'Activo', descripcion: 'orden abierta' },
   { value: 'inactivo', label: 'Inactivo', descripcion: 'orden cerrada' },
 ] as const;
+/** Estados de la OT (acondicionamiento) y lo que significan en la estación. */
+const ESTADOS_OT: { value: EstadoTraslado; label: string }[] = [
+  { value: 'activo', label: 'Activa · se registra en la estación' },
+  { value: 'facturado', label: 'Cerrada · la OC sale en Rotulado' },
+  { value: 'inactivo', label: 'Inactiva · no sale en la estación' },
+];
+const moduloTraslado = (p: 'porcionado' | 'inyectado') => (p === 'inyectado' ? 'Traslado Inyectado' : 'Traslado Porcionado');
 const opcionOD = (t: TrasladoCandidato) =>
   `OD${t.numero} · ${t.cliente} · ${fmtEntero(t.piezas)} canales · ${kg0.format(t.kg)} kg · ${fmtFecha(t.fecha)}${t.estado === 'activo' ? ' · abierta' : ''}${t.ordenes ? ` · ya tiene ${t.ordenes} ${t.ordenes === 1 ? 'orden' : 'órdenes'}` : ''}`;
 
@@ -70,6 +79,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
   const [estado, setEstado] = useState<'activo' | 'inactivo'>(o.estado === 'activo' ? 'activo' : 'inactivo');
   const [proceso, setProceso] = useState<'porcionado' | 'inyectado'>(o.proceso === 'inyectado' ? 'inyectado' : 'porcionado');
   const [otAbierta, setOtAbierta] = useState(o.trasladoAbierto);
+  const [otEstado, setOtEstado] = useState<EstadoTraslado>(o.trasladoEstado);
   const [fechaSacrificio, setFechaSacrificio] = useState(o.fechaSacrificio ?? '');
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
@@ -96,7 +106,8 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
     ...(trasladoId ? { trasladoId } : {}),
     ...(clienteId ? { clienteId } : {}),
     ...(!esDesposte && (cambiaServicio || proceso !== o.proceso) ? { proceso } : {}),
-    ...(!cambiaServicio && otAbierta !== o.trasladoAbierto ? { otStatus: otAbierta ? 'activo' : 'facturado' } : {}),
+    ...(!cambiaServicio && esDesposte && otAbierta !== o.trasladoAbierto ? { otStatus: otAbierta ? 'activo' : 'facturado' } : {}),
+    ...(!cambiaServicio && !esDesposte && otEstado !== o.trasladoEstado ? { otStatus: otEstado } : {}),
     ...((fechaSacrificio || null) !== o.fechaSacrificio ? { fechaSacrificio: fechaSacrificio || null } : {}),
   };
   const hayCambios = Object.keys(cambios).length > 0;
@@ -192,7 +203,13 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
               ) : (
                 <div className="flex items-center gap-2">
                   <Input id="ed-ot" readOnly tabIndex={-1} value={`OT${o.traslado} · ${fmtFecha(o.fechaTraslado)}${o.otItems ? ` · ${fmtEntero(o.otItems)} productos` : ''}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
-                  <BotonTraslado abierta={otAbierta} onToggle={() => setOtAbierta((v) => !v)} sigla="OT" abrir="Reabrir la OT para agregar productos (la OC se oculta mientras tanto)" cerrar="Cerrar la OT: la OC aparece en Rotulado Acondicionamiento" />
+                  <Select aria-label={`Estado de la OT${o.traslado}`} value={otEstado} onChange={(e) => setOtEstado(e.target.value as EstadoTraslado)} className="w-auto shrink-0" title="Activa: la estación la registra en Traslado Porcionado o Inyectado · Cerrada: la OC sale en Rotulado Acondicionamiento · Inactiva: no sale en la estación">
+                    {ESTADOS_OT.map((x) => (
+                      <option key={x.value} value={x.value}>
+                        {x.label}
+                      </option>
+                    ))}
+                  </Select>
                 </div>
               )}
             </Campo>
@@ -217,6 +234,9 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
               <option value="porcionado">Porcionado</option>
               <option value="inyectado">Inyectado</option>
             </Select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Aplica a la OC y a su OT{cambiaServicio ? '' : o.traslado}: la OT se registra en la estación en <strong>{moduloTraslado(proceso)}</strong>.
+            </p>
           </Campo>
         )}
 
@@ -235,7 +255,20 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
               {servicio === 'acondicionamiento' ? ` con su OT${o.siguiente.traslado}` : ''} con la misma fecha y estado.
             </p>
           )}
-          {!cambiaServicio && !esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OT${o.traslado}: la OC deja de verse en la estación hasta que se vuelva a cerrar.` : `Al guardar se cierra la OT${o.traslado}: la OC aparece en Rotulado Acondicionamiento.`}</p>}
+          {!cambiaServicio && !esDesposte && otEstado !== o.trasladoEstado && (
+            <p className="mt-1 text-amber-800">
+              {otEstado === 'activo'
+                ? `Al guardar se activa la OT${o.traslado}: vuelve a salir en ${moduloTraslado(proceso)} de la estación para agregar productos; la OC deja de verse en Rotulado hasta que se cierre.`
+                : otEstado === 'facturado'
+                  ? `Al guardar se cierra la OT${o.traslado}: la OC aparece en Rotulado Acondicionamiento.`
+                  : `Al guardar se inactiva la OT${o.traslado}: no sale en ${moduloTraslado(proceso)} ni su OC en Rotulado hasta que se vuelva a activar o cerrar.`}
+            </p>
+          )}
+          {!cambiaServicio && !esDesposte && proceso !== o.proceso && (
+            <p className="mt-1 text-amber-800">
+              Al guardar, la OC{o.numero} y la OT{o.traslado} pasan a {proceso}: la OT sale en {moduloTraslado(proceso)} de la estación.
+            </p>
+          )}
           {!cambiaServicio && esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OD${o.traslado}: Canal Fría puede volver a pistolear o quitar canales de la orden.` : `Al guardar se cierra la OD${o.traslado}: sus canales quedan fijas.`}</p>}
         </div>
         {error && (

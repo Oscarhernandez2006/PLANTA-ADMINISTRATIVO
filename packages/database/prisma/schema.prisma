@@ -570,6 +570,10 @@ model TransferOrder {
   registrationDate DateTime            @map("registration_date") @db.Date
   processDate      DateTime            @map("process_date") @db.Date
   clienteId        String              @map("cliente_id") @db.Uuid
+  // Tipo de acondicionamiento (lo toma de su OC al crearse): define el módulo de la estación.
+  // porcionado = Traslado Porcionado (arrume pesado como Despacho Posta); inyectado = Traslado
+  // Inyectado (solo se pistolean las etiquetas, con su peso).
+  proceso          ConditioningProceso @default(porcionado)
   status           DispatchOrderStatus @default(activo)
   createdById      String              @map("created_by") @db.Uuid
   createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -591,6 +595,7 @@ model TransferOrder {
 
   @@unique([plantId, otNumber])
   @@index([plantId, status])
+  @@index([plantId, proceso, status])
   @@map("transfer_order")
 }
 
@@ -805,9 +810,8 @@ model TransferOrderItem {
   @@map("transfer_order_item")
 }
 
-// Arrume del despacho posta / traslado: se sube completo a la báscula, se captura el peso y
-// luego se pistolean sus canastillas. Solo se termina si el neto pesado y el de las etiquetas
-// difieren máximo 1 kg; con un arrume sin terminar la orden no se puede cerrar.
+// Arrume del despacho posta / traslado porcionado: cada operario pesa un conjunto y pistolea sus
+// etiquetas; cada una conserva su neto y la diferencia con el bruto pesado es la merma del arrume.
 model Arrume {
   id                   String    @id @default(uuid()) @db.Uuid
   plantId              String    @map("plant_id") @db.Uuid

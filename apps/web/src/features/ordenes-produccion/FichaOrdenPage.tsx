@@ -81,7 +81,7 @@ export function FichaOrdenProduccionPage() {
           <Fila celdas={[{ etiqueta: 'Cliente', valor: f.clienteNit ? `${f.clienteNit} - ${f.cliente}` : f.cliente }]} />
           <Fila
             celdas={[
-              { etiqueta: `Orden de traslado de M.P. (${s.mp}) a sala`, valor: `${s.traslado}${f.traslado} · ${fmtFecha(f.fechaTraslado)}${f.trasladoAbierto ? ' · abierta (la OC sale en Operativo cuando se cierre)' : ''}` },
+              { etiqueta: `Orden de traslado de M.P. (${s.mp}) a sala`, valor: `${s.traslado}${f.traslado} · ${fmtFecha(f.fechaTraslado)}${f.trasladoAbierto ? ' · abierta (la OC sale en Operativo cuando se cierre)' : f.servicio === 'acondicionamiento' && f.trasladoEstado === 'inactivo' ? ' · inactiva (no sale en la estación)' : ''}${f.servicio === 'acondicionamiento' ? ` · ${f.proceso === 'inyectado' ? 'Traslado Inyectado' : 'Traslado Porcionado'}` : ''}` },
               { etiqueta: 'Referencia', valor: `${nombreOrden(f.servicio, f.numero)}-${s.traslado}${f.traslado}` },
             ]}
           />

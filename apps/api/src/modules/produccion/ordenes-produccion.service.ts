@@ -86,6 +86,7 @@ export class OrdenesProduccionService {
       etiquetas: num(f.etiquetas),
       // Acondicionamiento: la OC solo sale en Operativo cuando su OT está cerrada.
       trasladoAbierto: f.traslado_estado != null && String(f.traslado_estado) === 'activo',
+      trasladoEstado: f.traslado_estado != null ? String(f.traslado_estado) : null,
     });
     const filas = [...ops.map((f) => fila(f, 'desposte')), ...ocs.map((f) => fila(f, 'acondicionamiento'))].sort((a, b) => (a.fecha === b.fecha ? b.numero - a.numero : a.fecha < b.fecha ? 1 : -1));
     return { desde, hasta, servicio: filtroServicio, cliente: filtroCliente, clientes: clientes.map((c) => c.cliente), filas };
@@ -129,6 +130,7 @@ export class OrdenesProduccionService {
         tiendas: op._count.tiendas,
         // OD abierta = la estación de Canal Fría aún puede pistolear/quitar canales.
         trasladoAbierto: op.dispatchOrder.status === 'activo',
+        trasladoEstado: op.dispatchOrder.status,
       };
     }
     if (servicio === 'acondicionamiento') {
@@ -164,6 +166,7 @@ export class OrdenesProduccionService {
         etiquetas: oc._count.etiquetas,
         tiendas: 0,
         trasladoAbierto: oc.transferOrder.status === 'activo',
+        trasladoEstado: oc.transferOrder.status,
       };
     }
     throw new BadRequestException('El servicio debe ser desposte o acondicionamiento.');
@@ -298,9 +301,10 @@ export class OrdenesProduccionService {
     const r = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:ot`}))`;
       const aggOt = await tx.transferOrder.aggregate({ _max: { otNumber: true }, where: { plantId: ctx.plantId } });
-      // La OT nace activa aunque la OC se registre cerrada: es la que recibe las postas en la estación.
+      // La OT nace activa aunque la OC se registre cerrada: es la que recibe las postas en la estación
+      // (Traslado Porcionado o Traslado Inyectado, según el tipo de la OC).
       const ot = await tx.transferOrder.create({
-        data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, status: 'activo', createdById: ctx.userId },
+        data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, proceso, status: 'activo', createdById: ctx.userId },
         select: { id: true, otNumber: true },
       });
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oc`}))`;
@@ -393,6 +397,7 @@ export class OrdenesProduccionService {
       // pistolee/quite canales; la OD actual (no la nueva, si se cambió).
       if (dto.otStatus && dto.otStatus !== op.dispatchOrder.status && !data.dispatchOrderId) {
         if (op.dispatchOrder.status === 'inactivo') throw new BadRequestException(`La OD${op.dispatchOrder.odNumber} está inactiva.`);
+        if (dto.otStatus === 'inactivo') throw new BadRequestException('La orden de despacho de Canal Fría solo se abre o se cierra.');
         await this.prisma.dispatchOrder.update({ where: { id: op.dispatchOrder.id }, data: { status: dto.otStatus } });
       }
       if (Object.keys(data).length) await this.prisma.productionOrder.update({ where: { id: op.id }, data });
@@ -408,7 +413,20 @@ export class OrdenesProduccionService {
     await this.prisma.$transaction(async (tx) => {
       const dataOC: Record<string, unknown> = {};
       const dataOT: Record<string, unknown> = {};
-      if (dto.proceso && dto.proceso !== oc.proceso) dataOC.proceso = dto.proceso;
+      // Bloquea la fila de la OT, igual que el pistoleo y los arrumes de Traslado en la estación.
+      if ((dto.proceso && dto.proceso !== oc.proceso) || (dto.otStatus && dto.otStatus !== ot.status)) {
+        await tx.$queryRaw`SELECT id FROM transfer_order WHERE id = ${ot.id}::uuid FOR UPDATE`;
+      }
+      if (dto.proceso && dto.proceso !== oc.proceso) {
+        // La OT pasa al otro módulo de la estación (Traslado Porcionado ↔ Traslado Inyectado). Una OT
+        // ya pesada por arrumes no pasa a Inyectado: allá no se pueden confirmar ni cancelar arrumes.
+        const arrumes = await tx.arrume.count({ where: { transferOrderId: ot.id } });
+        if (arrumes && dto.proceso === 'inyectado') {
+          throw new BadRequestException(`La OT${ot.otNumber} ya tiene arrumes pesados en Traslado Porcionado: no se puede cambiar a inyectado.`);
+        }
+        dataOC.proceso = dto.proceso;
+        dataOT.proceso = dto.proceso;
+      }
       if (dto.fechaSacrificio !== undefined) dataOC.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
       if (dto.status && dto.status !== oc.status) dataOC.status = dto.status;
       if (dto.clienteId && dto.clienteId !== oc.clienteId) {
@@ -419,20 +437,15 @@ export class OrdenesProduccionService {
         dataOT.clienteId = cliente.id;
       }
       if (dto.otStatus && dto.otStatus !== ot.status) {
-        if (ot.status === 'inactivo') throw new BadRequestException(`La OT${ot.otNumber} está anulada.`);
-        if (dto.otStatus === 'facturado') {
-          // Cerrar: la OC queda visible en Rotulado Acondicionamiento.
+        // Activa = se registra en la estación (Traslado Porcionado o Inyectado); cerrada = la OC sale en
+        // Rotulado Acondicionamiento; inactiva = no sale en ningún lado hasta volver a activarla.
+        if (dto.otStatus !== 'activo') {
           const abierto = await tx.arrume.count({ where: { transferOrderId: ot.id, terminadoAt: null } });
-          if (abierto) throw new BadRequestException(`La OT${ot.otNumber} tiene un arrume sin terminar en la estación: termínalo o cancélalo antes de cerrarla.`);
-          dataOT.status = 'facturado';
-          dataOT.closedAt = new Date();
-          dataOT.closedById = ctx.userId;
-        } else {
-          // Reabrir: solo para agregar productos; la OC deja de verse en la estación mientras tanto.
-          dataOT.status = 'activo';
-          dataOT.closedAt = null;
-          dataOT.closedById = null;
+          if (abierto) throw new BadRequestException(`La OT${ot.otNumber} tiene un arrume sin terminar en la estación: termínalo o cancélalo antes de ${dto.otStatus === 'facturado' ? 'cerrarla' : 'inactivarla'}.`);
         }
+        dataOT.status = dto.otStatus;
+        dataOT.closedAt = dto.otStatus === 'facturado' ? new Date() : null;
+        dataOT.closedById = dto.otStatus === 'facturado' ? ctx.userId : null;
       }
       if (Object.keys(dataOC).length) await tx.conditioningOrder.update({ where: { id: oc.id }, data: dataOC });
       if (Object.keys(dataOT).length) await tx.transferOrder.update({ where: { id: ot.id }, data: dataOT });
@@ -467,10 +480,11 @@ export class OrdenesProduccionService {
         await tx.productionOrder.update({ where: { id: op.id }, data: { deletedAt: new Date() } });
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:ot`}))`;
         const aggOt = await tx.transferOrder.aggregate({ _max: { otNumber: true }, where: { plantId: ctx.plantId } });
-        const ot = await tx.transferOrder.create({ data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, status: 'activo', createdById: ctx.userId }, select: { id: true } });
+        const proceso = dto.proceso ?? 'porcionado';
+        const ot = await tx.transferOrder.create({ data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, proceso, status: 'activo', createdById: ctx.userId }, select: { id: true } });
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oc`}))`;
         const aggOc = await tx.conditioningOrder.aggregate({ _max: { ocNumber: true }, where: { plantId: ctx.plantId } });
-        return tx.conditioningOrder.create({ data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : op.fechaSacrificio, clienteId: cliente.id, transferOrderId: ot.id, proceso: dto.proceso ?? 'porcionado', status, createdById: ctx.userId }, select: { id: true } });
+        return tx.conditioningOrder.create({ data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : op.fechaSacrificio, clienteId: cliente.id, transferOrderId: ot.id, proceso, status, createdById: ctx.userId }, select: { id: true } });
       });
       return this.paraEditar(ctx, 'acondicionamiento', r.id);
     }

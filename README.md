@@ -225,7 +225,10 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   **desposte** → se escoge la **OD** que armó Canal Fría (cliente y fecha de sacrificio salen de
   ella; regla de PLANTA: OD activa o cerrada sin OP); **acondicionamiento** → se escoge el
   **cliente** y al guardar, en una sola transacción, se abre la **OT** (traslado de postas a sala)
-  de ese cliente y la **OC** ligada a ella, con tipo porcionado/inyectado. Misma numeración y
+  de ese cliente y la **OC** ligada a ella, con tipo porcionado/inyectado. La OT guarda el mismo
+  tipo (`transfer_order.proceso`) y por eso sale en la estación en **Traslado Porcionado**
+  (arrume pesado como Despacho Posta) o en **Traslado Inyectado** (solo se pistolean las
+  etiquetas); al cambiar el tipo en Editar información, la OT cambia con la OC. Misma numeración y
   bloqueos `pg_advisory_xact_lock(<plant>:op|oc|ot)` que PLANTA. La OP aparece de inmediato en
   Rotulado; la **OC solo aparece en Rotulado Acondicionamiento cuando la OT se cierre** (en la
   estación o desde el administrativo): para eso SIGPRO Operativo y PLANTA listan las OC de la

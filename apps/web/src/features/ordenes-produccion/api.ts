@@ -21,7 +21,11 @@ export interface FilaOrdenProduccion {
   etiquetas: number;
   /** Acondicionamiento: la OT sigue abierta, así que la OC todavía no sale en Operativo. */
   trasladoAbierto: boolean;
+  /** Estado de la OT/OD: activo = abierta, facturado = cerrada, inactivo = no sale en la estación. */
+  trasladoEstado: EstadoTraslado | null;
 }
+
+export type EstadoTraslado = 'activo' | 'facturado' | 'inactivo';
 
 export interface ListaOrdenesProduccion {
   desde: string;
@@ -69,6 +73,7 @@ export interface FichaOrdenProduccion {
   etiquetas: number;
   tiendas: number;
   trasladoAbierto: boolean;
+  trasladoEstado: EstadoTraslado;
 }
 
 export function useFichaOrdenProduccion(servicio: string | undefined, id: string | undefined) {
@@ -161,7 +166,7 @@ export interface EditarOrdenInput {
   clienteId?: string;
   status?: 'activo' | 'inactivo';
   proceso?: 'inyectado' | 'porcionado';
-  otStatus?: 'activo' | 'facturado';
+  otStatus?: EstadoTraslado;
   fechaSacrificio?: string | null;
 }
 

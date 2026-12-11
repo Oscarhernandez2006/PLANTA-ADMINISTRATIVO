@@ -41,7 +41,8 @@ export const GRUPOS_OPERATIVOS: NavGroup[] = [
     title: 'Logística',
     items: [
       { to: '/canal-fria', label: 'Canal fría', icon: Snowflake, disponible: true },
-      { to: '/traslado', label: 'Traslado acondicionamiento', icon: Truck, disponible: true },
+      { to: '/traslado', label: 'Traslado porcionado', icon: Truck, disponible: true },
+      { to: '/traslado-inyectado', label: 'Traslado inyectado', icon: Truck, disponible: true },
       { to: '/despacho-caliente', label: 'Despacho caliente', icon: ThermometerSun, disponible: true },
       { to: '/despacho-frio', label: 'Despacho frío', icon: ThermometerSnowflake, disponible: true },
       { to: '/despacho-posta', label: 'Despacho posta', icon: Beef, disponible: true },

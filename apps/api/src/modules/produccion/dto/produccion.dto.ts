@@ -69,10 +69,10 @@ export class EditarOrdenProduccionDto {
   @IsIn(['inyectado', 'porcionado'])
   proceso?: 'inyectado' | 'porcionado';
 
-  /** Acondicionamiento: estado de la OT (abierta = activo, cerrada = facturado). */
+  /** Acondicionamiento: estado de la OT (activo = abierta en la estación, facturado = cerrada, inactivo = no sale en la estación). */
   @IsOptional()
-  @IsIn(['activo', 'facturado'])
-  otStatus?: 'activo' | 'facturado';
+  @IsIn(['activo', 'facturado', 'inactivo'])
+  otStatus?: 'activo' | 'facturado' | 'inactivo';
   /** Fecha de sacrificio fijada a mano (YYYY-MM-DD). Vacía/null = la estación la calcula. */
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== '')

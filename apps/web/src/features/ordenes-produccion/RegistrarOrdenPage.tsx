@@ -207,7 +207,7 @@ export function RegistrarOrdenProduccionPage() {
               )
             ) : (
               <>
-                Orden de traslado <strong>OT{creada.traslado}</strong> abierta para {creada.cliente} y orden <strong>OC{creada.numero}</strong> ({creada.proceso}) ligada a ella. La OC aparecerá en Rotulado Acondicionamiento cuando se cierre la OT.
+                Orden de traslado <strong>OT{creada.traslado}</strong> abierta para {creada.cliente} y orden <strong>OC{creada.numero}</strong> ({creada.proceso}) ligada a ella. La OT se registra en la estación en <strong>Traslado {creada.proceso === 'inyectado' ? 'Inyectado' : 'Porcionado'}</strong>; la OC aparecerá en Rotulado Acondicionamiento cuando se cierre la OT.
               </>
             )}
           </p>
