@@ -399,8 +399,10 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
     `GeneralBodegasPage.tsx`, `inventario-bodega-export.ts`): botón **B** junto a Actualizar
     (y el ícono de personas para volver por cliente). Mismas existencias por bodega → productos
     de la bodega → órdenes (con **Desposte** = cliente de la orden y REF.) → **canastillas**
-    (código QR, etiquetas, piezas, kg; las etiquetas a granel y los recibos en posta salen en una
-    fila aparte, no trasladable). En el nivel de productos están los tres informes **Reporte de
+    (código QR, etiquetas, piezas, kg; las etiquetas a granel salen en una fila aparte, no
+    trasladable; cada registro de un **recibo en posta** — p. ej. las canastillas cargadas de
+    FrigoAPP — es una canastilla con su rótulo FrigoAPP o `RPn-NN` y sí se traslada: su bodega
+    actual queda en `posta_receipt_item.bodega_id`, nula = la de su recibo). En el nivel de productos están los tres informes **Reporte de
     inventario por bodega**: PDF por orden (subtotal por producto, días y estado en color), Excel
     por orden y Excel por canastilla (`XC`). En el nivel de canastillas, el ícono ⇄ abre el
     **traslado entre bodegas** (modal): una canastilla o todas, bodega destino "cliente - bodega"

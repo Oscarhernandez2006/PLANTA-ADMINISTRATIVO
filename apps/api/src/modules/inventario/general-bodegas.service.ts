@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { DispatchOrderStatus, Prisma } from '@prisma/client';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsOptional, IsString, IsUUID, MaxLength, ValidateNested } from 'class-validator';
 import { Type } from 'class-transformer';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -22,8 +22,9 @@ export class CanastillaTrasladoDto {
   @IsUUID()
   id!: string;
 
-  @IsIn(['desposte', 'acondicionamiento'])
-  tipo!: 'desposte' | 'acondicionamiento';
+  /** posta = registro de un recibo en posta (p. ej. canastilla cargada de FrigoAPP). */
+  @IsIn(['desposte', 'acondicionamiento', 'posta'])
+  tipo!: 'desposte' | 'acondicionamiento' | 'posta';
 }
 
 export class TrasladoBodegaDto {
@@ -180,7 +181,7 @@ export class GeneralBodegasService {
       dias: g.dias,
       /** Otros productos que viajan en la misma canastilla si se traslada. */
       otrosProductos: g.canastillaId ? (otros.get(g.canastillaId) ?? null) : null,
-      trasladable: !!g.canastillaId && g.tipo !== 'posta',
+      trasladable: !!g.canastillaId,
     }));
     return { generadoAt: new Date().toISOString(), fecha: hoy, bodega: { id: bodega.id, code: bodega.code, nombre: bodega.nombre, cliente: bodega.cliente }, producto: filas[0]?.producto ?? { codigo, nombre: '', categoria: null }, orden: orden.toUpperCase(), ordenCliente: filas[0]?.ordenCliente ?? null, canastillas, totales: { canastillas: canastillas.filter((c) => c.canastillaId).length, unidades: canastillas.reduce((s, c) => s + c.unidades, 0), kg: r2(canastillas.reduce((s, c) => s + c.kg, 0)) } };
   }
@@ -202,6 +203,7 @@ export class GeneralBodegasService {
     if (dto.origenBodegaId === dto.destinoBodegaId) throw new BadRequestException('La bodega destino debe ser diferente a la de origen.');
     const desposte = [...new Set(dto.canastillas.filter((c) => c.tipo === 'desposte').map((c) => c.id))];
     const acond = [...new Set(dto.canastillas.filter((c) => c.tipo === 'acondicionamiento').map((c) => c.id))];
+    const posta = [...new Set(dto.canastillas.filter((c) => c.tipo === 'posta').map((c) => c.id))];
     for (let intento = 0; ; intento++) {
       try {
         return await this.prisma.$transaction(
@@ -213,14 +215,36 @@ export class GeneralBodegasService {
             if (!origen || !destino) throw new NotFoundException('Bodega no encontrada.');
             if (!destino.active) throw new BadRequestException('La bodega destino está inactiva.');
             const sel = { id: true, codigo: true, pieza: true, netoKg: true, canastillaId: true, product: { select: { codigo: true, nombre: true } }, tienda: { select: { codigo: true, nombre: true } } } as const;
-            const [etDesposte, etAcond] = await Promise.all([
+            // Recibo en posta: en la bodega de origen (la suya o, si no tiene, la de su recibo) y sin despachar.
+            const postaEnOrigen: Prisma.PostaReceiptItemWhereInput = {
+              plantId: ctx.plantId,
+              id: { in: posta },
+              despacho: { is: null },
+              receiptOrder: { deletedAt: null, status: DispatchOrderStatus.facturado },
+              OR: [{ bodegaId: origen.id }, { bodegaId: null, receiptOrder: { bodegaId: origen.id } }],
+            };
+            const [etDesposte, etAcond, recibidos] = await Promise.all([
               desposte.length ? tx.rotuladoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, canastillaId: { in: desposte }, bodegaId: origen.id, ...rotuladoLibre }, select: sel }) : [],
               acond.length ? tx.acondicionamientoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, canastillaId: { in: acond }, bodegaId: origen.id, ...acondLibre }, select: sel }) : [],
+              posta.length
+                ? tx.postaReceiptItem.findMany({ where: postaEnOrigen, select: { id: true, codigo: true, lote: true, piezas: true, netoKg: true, product: { select: { codigo: true, nombre: true } }, receiptOrder: { select: { receiptNumber: true } } } })
+                : [],
             ]);
             const halladas = new Set([...etDesposte, ...etAcond].map((e) => e.canastillaId));
-            const faltan = [...desposte, ...acond].filter((id) => !halladas.has(id));
+            for (const p of recibidos) halladas.add(p.id);
+            const faltan = [...desposte, ...acond, ...posta].filter((id) => !halladas.has(id));
             if (faltan.length) throw new ConflictException(`${faltan.length} canastilla(s) ya no tienen producto disponible en ${nombreBodega(origen)}. Actualiza la lista e intenta de nuevo.`);
             const todas = [...etDesposte.map((e) => ({ ...e, acond: false })), ...etAcond.map((e) => ({ ...e, acond: true }))];
+            const itemsPosta = recibidos.map((p) => ({
+              postaReceiptItemId: p.id,
+              codigo: p.lote || `RP${p.receiptOrder.receiptNumber}-${String(p.codigo).padStart(2, '0')}`,
+              productCodigo: p.product.codigo,
+              productNombre: p.product.nombre,
+              tiendaCodigo: null,
+              tienda: 'RECIBO EN POSTA',
+              pieza: p.codigo,
+              netoKg: p.netoKg,
+            }));
             const agg = await tx.bodegaTransfer.aggregate({ where: { plantId: ctx.plantId }, _max: { tbbNumber: true } });
             const remision = await tx.bodegaTransfer.create({
               data: {
@@ -232,22 +256,28 @@ export class GeneralBodegasService {
                 destinoBodegaId: destino.id,
                 observaciones: dto.observaciones?.trim() || null,
                 createdById: ctx.userId,
-                items: { create: todas.map((e) => ({ ...(e.acond ? { acondEtiquetaId: e.id } : { etiquetaId: e.id }), codigo: e.codigo, productCodigo: e.product.codigo, productNombre: e.product.nombre, tiendaCodigo: e.tienda.codigo, tienda: e.tienda.nombre, pieza: e.pieza, netoKg: e.netoKg })) },
+                items: {
+                  create: [
+                    ...todas.map((e) => ({ ...(e.acond ? { acondEtiquetaId: e.id } : { etiquetaId: e.id }), codigo: e.codigo, productCodigo: e.product.codigo, productNombre: e.product.nombre, tiendaCodigo: e.tienda.codigo, tienda: e.tienda.nombre, pieza: e.pieza, netoKg: e.netoKg })),
+                    ...itemsPosta,
+                  ],
+                },
               },
               select: { id: true, tbbNumber: true, createdAt: true },
             });
-            const [u1, u2] = await Promise.all([
+            const [u1, u2, u3] = await Promise.all([
               etDesposte.length ? tx.rotuladoEtiqueta.updateMany({ where: { id: { in: etDesposte.map((e) => e.id) }, bodegaId: origen.id }, data: { bodegaId: destino.id } }) : { count: 0 },
               etAcond.length ? tx.acondicionamientoEtiqueta.updateMany({ where: { id: { in: etAcond.map((e) => e.id) }, bodegaId: origen.id }, data: { bodegaId: destino.id } }) : { count: 0 },
+              recibidos.length ? tx.postaReceiptItem.updateMany({ where: { ...postaEnOrigen, id: { in: recibidos.map((p) => p.id) } }, data: { bodegaId: destino.id } }) : { count: 0 },
             ]);
-            if (u1.count + u2.count !== todas.length) throw new ConflictException('Otro usuario movió estas etiquetas. Intenta de nuevo.');
+            if (u1.count + u2.count !== todas.length || u3.count !== recibidos.length) throw new ConflictException('Otro usuario movió estas etiquetas. Intenta de nuevo.');
             return {
               id: remision.id,
               tbb: remision.tbbNumber,
               creadaAt: remision.createdAt.toISOString(),
               canastillas: halladas.size,
-              etiquetas: todas.length,
-              kg: r2(todas.reduce((s, e) => s + Number(e.netoKg), 0)),
+              etiquetas: todas.length + recibidos.length,
+              kg: r2(todas.reduce((s, e) => s + Number(e.netoKg), 0) + recibidos.reduce((s, p) => s + Number(p.netoKg), 0)),
               origen: `${origen.cliente.concepto} · ${nombreBodega(origen)}`,
               destino: `${destino.cliente.concepto} · ${nombreBodega(destino)}`,
               cambiaDueno: origen.clienteId !== destino.clienteId,

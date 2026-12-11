@@ -195,7 +195,7 @@ export function useBodegasDestino(activo: boolean) {
 export interface TrasladoInput {
   origenBodegaId: string;
   destinoBodegaId: string;
-  canastillas: { id: string; tipo: 'desposte' | 'acondicionamiento' }[];
+  canastillas: { id: string; tipo: TipoExistencia }[];
   observaciones?: string;
 }
 

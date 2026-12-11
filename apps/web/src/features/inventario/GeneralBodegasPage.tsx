@@ -477,7 +477,7 @@ function TrasladoDialog({ abierto, d, onCerrar, onHecho }: { abierto: boolean; d
     if (!puedeGuardar || !destino) return;
     setError(null);
     try {
-      const h = await trasladar.mutateAsync({ origenBodegaId: d.bodega.id, destinoBodegaId: destino.id, canastillas: elegidas.map((c) => ({ id: c.canastillaId!, tipo: c.tipo as 'desposte' | 'acondicionamiento' })), observaciones: observaciones.trim() || undefined });
+      const h = await trasladar.mutateAsync({ origenBodegaId: d.bodega.id, destinoBodegaId: destino.id, canastillas: elegidas.map((c) => ({ id: c.canastillaId!, tipo: c.tipo })), observaciones: observaciones.trim() || undefined });
       onHecho(h);
       onCerrar();
     } catch (err) {

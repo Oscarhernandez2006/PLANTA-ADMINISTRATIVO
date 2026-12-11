@@ -51,7 +51,12 @@ export const diasEntre = (desde: string, hasta: string) => Math.round((Date.pars
 
 export async function existenciasProductos(prisma: PrismaService, ctx: AuthContext, filtro: { clienteId?: string; bodegaId?: string } = {}): Promise<Existencia[]> {
   const enBodega = filtro.bodegaId ? { bodegaId: filtro.bodegaId } : filtro.clienteId ? { bodega: { clienteId: filtro.clienteId } } : { bodegaId: { not: null } };
-  const enBodegaRecibo = filtro.bodegaId ? { bodegaId: filtro.bodegaId } : filtro.clienteId ? { bodega: { clienteId: filtro.clienteId } } : {};
+  // Recibo en posta: la bodega del registro (tras un TBB) o, si no tiene, la de su recibo.
+  const enBodegaRecibo: Prisma.PostaReceiptItemWhereInput = filtro.bodegaId
+    ? { OR: [{ bodegaId: filtro.bodegaId }, { bodegaId: null, receiptOrder: { bodegaId: filtro.bodegaId } }] }
+    : filtro.clienteId
+      ? { OR: [{ bodega: { clienteId: filtro.clienteId } }, { bodegaId: null, receiptOrder: { bodega: { clienteId: filtro.clienteId } } }] }
+      : {};
   const sel = {
     id: true, codigo: true, netoKg: true, ref: true, fechaSacrificio: true, fechaEmpaque: true, fechaVencimiento: true,
     product: { select: { id: true, codigo: true, nombre: true, categoria: true } },
@@ -62,10 +67,11 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
     prisma.rotuladoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...rotuladoLibre }, select: { ...sel, productionOrder: { select: { opNumber: true, cliente: { select: { concepto: true } } } } } }),
     prisma.acondicionamientoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...acondLibre }, select: { ...sel, conditioningOrder: { select: { ocNumber: true, cliente: { select: { concepto: true } } } } } }),
     prisma.postaReceiptItem.findMany({
-      where: { plantId: ctx.plantId, receiptOrder: { ...reciboEnInventario, ...enBodegaRecibo }, despacho: { is: null } },
+      where: { plantId: ctx.plantId, receiptOrder: reciboEnInventario, ...enBodegaRecibo, despacho: { is: null } },
       select: {
         id: true, codigo: true, netoKg: true, piezas: true, lote: true, fechaSacrificio: true, fechaVencimiento: true,
         product: { select: { id: true, codigo: true, nombre: true, categoria: true } },
+        bodega: { select: { id: true, code: true, nombre: true, cliente: { select: { id: true, nit: true, concepto: true } } } },
         receiptOrder: { select: { receiptNumber: true, processDate: true, cliente: { select: { concepto: true } }, bodega: { select: { id: true, code: true, nombre: true, cliente: { select: { id: true, nit: true, concepto: true } } } } } },
       },
     }),
@@ -81,8 +87,11 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
     filas.push({ id: e.id, tipo: 'acondicionamiento', codigo: e.codigo, canastillaId: e.canastilla?.id ?? null, canastilla: canastillaDe(e.canastilla), cliente: e.bodega.cliente, bodega: e.bodega, producto: e.product, orden: `OC${e.conditioningOrder.ocNumber}`, ordenCliente: e.conditioningOrder.cliente.concepto, ref: e.ref, fechaSacrificio: e.fechaSacrificio, fechaProduccion: e.fechaEmpaque, fechaVencimiento: e.fechaVencimiento, unidades: 1, kg: Number(e.netoKg) });
   }
   for (const p of posta) {
-    if (!p.receiptOrder.bodega) continue;
-    filas.push({ id: p.id, tipo: 'posta', codigo: String(p.codigo), canastillaId: null, canastilla: null, cliente: p.receiptOrder.bodega.cliente, bodega: p.receiptOrder.bodega, producto: p.product, orden: `RP${p.receiptOrder.receiptNumber}`, ordenCliente: p.receiptOrder.cliente.concepto, ref: p.lote, fechaSacrificio: p.fechaSacrificio, fechaProduccion: p.receiptOrder.processDate, fechaVencimiento: p.fechaVencimiento, unidades: p.piezas, kg: Number(p.netoKg) });
+    const bodega = p.bodega ?? p.receiptOrder.bodega;
+    if (!bodega) continue;
+    // Cada registro del recibo es una "canastilla" (rótulo FrigoAPP o RPn-NN): se traslada entre bodegas por sí solo.
+    const rotulo = p.lote || `RP${p.receiptOrder.receiptNumber}-${String(p.codigo).padStart(2, '0')}`;
+    filas.push({ id: p.id, tipo: 'posta', codigo: String(p.codigo), canastillaId: p.id, canastilla: rotulo, cliente: bodega.cliente, bodega, producto: p.product, orden: `RP${p.receiptOrder.receiptNumber}`, ordenCliente: p.receiptOrder.cliente.concepto, ref: p.lote, fechaSacrificio: p.fechaSacrificio, fechaProduccion: p.receiptOrder.processDate, fechaVencimiento: p.fechaVencimiento, unidades: p.piezas, kg: Number(p.netoKg) });
   }
   // El dueño ve el producto con su PLU y nombre propios.
   const ver = await vistaPorCliente(prisma, filas.map((f) => ({ clienteId: f.cliente.id, productId: f.producto.id })));

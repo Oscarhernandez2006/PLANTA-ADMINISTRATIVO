@@ -286,6 +286,7 @@ model Bodega {
   recibosCanales             CanalReceiptOrder[]
   canalesRecibidas           CanalReceiptItem[]
   recibosPosta               PostaReceiptOrder[]
+  postaRecibidos             PostaReceiptItem[]
   ordenesInventario          InventoryOrder[]
 
   @@unique([clienteId, nombre])
@@ -330,6 +331,7 @@ model BodegaTransferItem {
   acondEtiquetaId    String?  @map("acond_etiqueta_id") @db.Uuid
   canalPiezaId       String?  @map("canal_pieza_id") @db.Uuid
   canalReceiptItemId String?  @map("canal_receipt_item_id") @db.Uuid
+  postaReceiptItemId String?  @map("posta_receipt_item_id") @db.Uuid
   codigo             String?
   productCodigo      String   @map("product_codigo")
   productNombre      String   @map("product_nombre")
@@ -344,12 +346,14 @@ model BodegaTransferItem {
   acondEtiqueta    AcondicionamientoEtiqueta? @relation(fields: [acondEtiquetaId], references: [id])
   canalPieza       CanalPieza?                @relation(fields: [canalPiezaId], references: [id])
   canalReceiptItem CanalReceiptItem?          @relation(fields: [canalReceiptItemId], references: [id])
+  postaReceiptItem PostaReceiptItem?          @relation(fields: [postaReceiptItemId], references: [id])
 
   @@index([bodegaTransferId])
   @@index([etiquetaId])
   @@index([acondEtiquetaId])
   @@index([canalPiezaId])
   @@index([canalReceiptItemId])
+  @@index([postaReceiptItemId])
   @@map("bodega_transfer_item")
 }
 
@@ -1339,16 +1343,21 @@ model PostaReceiptItem {
   conservacion     String?
   fechaSacrificio  DateTime? @map("fecha_sacrificio") @db.Date
   fechaVencimiento DateTime? @map("fecha_vencimiento") @db.Date
+  // Ubicación actual tras un TBB; nula conserva la bodega de su recibo.
+  bodegaId         String?   @map("bodega_id") @db.Uuid
   createdById      String    @map("created_by") @db.Uuid
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   receiptOrder PostaReceiptOrder    @relation(fields: [receiptOrderId], references: [id], onDelete: Cascade)
   plant        Plant                @relation(fields: [plantId], references: [id])
   product      Product              @relation(fields: [productId], references: [id])
+  bodega       Bodega?              @relation(fields: [bodegaId], references: [id])
   createdBy    AppUser              @relation("postaReceiptItemCreatedBy", fields: [createdById], references: [id])
   despacho     DispatchProductItem?
+  transfers    BodegaTransferItem[]
 
   @@index([receiptOrderId])
+  @@index([bodegaId])
   @@map("posta_receipt_item")
 }
 
