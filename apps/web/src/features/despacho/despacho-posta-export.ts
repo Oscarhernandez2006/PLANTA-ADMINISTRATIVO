@@ -132,7 +132,7 @@ export function hojaDespachoPosta(r: DetalleDCPosta, operario: string): HojaSacr
   return { nombre: `reporte-despacho-posta-${r.orden}.xlsx`, anchos: ANCHOS, filas };
 }
 
-/** Excel detallado: una fila por empaque con su referencia; EMPAQUES = empaques del producto. */
+/** Excel detallado: una fila por empaque con su referencia y su barcode; EMPAQUES = empaques del producto. */
 export function hojaDespachoPostaDetallado(r: DetalleDCPosta, operario: string): HojaSacrificio {
   const cols = ANCHOS.length;
   const h = constructorHoja(cols);
@@ -140,8 +140,8 @@ export function hojaDespachoPostaDetallado(r: DetalleDCPosta, operario: string):
   encabezadoHoja(r, h, cols);
   const empaquesDe = new Map(r.productos.map((p) => [p.productoCodigo, p.empaques]));
   const det = detalles(r);
-  fila(lbl('No.'), lbl('REF'), lbl('CODIGO'), lbl('PRODUCTO', { span: 2 }), lbl('EMPAQUES'), lbl('UNDS.'), lbl('PROMEDIO(kg)'), lbl('CANT.(kg)'));
-  det.forEach((i, k) => fila({ valor: pad(k + 1, det.length) }, { valor: i.ref ?? '—' }, { valor: i.productoCodigo }, { valor: i.producto, span: 2, align: 'left' }, { valor: empaquesDe.get(i.productoCodigo) ?? 1 }, { valor: i.unds }, { valor: i.unds ? i.kg / i.unds : null, fmt: '#,##0.00' }, { valor: i.kg, fmt: '#,##0.00' }));
+  fila(lbl('No.'), lbl('REF'), lbl('BARCODE'), lbl('CODIGO'), lbl('PRODUCTO'), lbl('EMPAQUES'), lbl('UNDS.'), lbl('PROMEDIO(kg)'), lbl('CANT.(kg)'));
+  det.forEach((i, k) => fila({ valor: pad(k + 1, det.length) }, { valor: i.ref ?? '—' }, { valor: i.codigo, bold: true }, { valor: i.productoCodigo }, { valor: i.producto, align: 'left' }, { valor: empaquesDe.get(i.productoCodigo) ?? 1 }, { valor: i.unds }, { valor: i.unds ? i.kg / i.unds : null, fmt: '#,##0.00' }, { valor: i.kg, fmt: '#,##0.00' }));
   vacia();
   fila(lbl('EMPAQUES', { span: 4 }), lbl('TOTAL(kg)', { span: 5 }));
   fila({ valor: r.totales.empaques, span: 4, bold: true, size: 12 }, { valor: r.totales.kg, fmt: '#,##0.00', span: 5, bold: true, size: 12 });
