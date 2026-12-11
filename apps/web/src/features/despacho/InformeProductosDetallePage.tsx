@@ -54,7 +54,7 @@ export function InformeProductosDetallePage() {
     setGenerando(true);
     try {
       const r = await fn();
-      setPdf({ url: r.url ?? URL.createObjectURL(r.doc!.output('blob')), nombre: r.nombre, hoja: r.hoja, titulo: `${titulo} · DC${data.dc}` });
+      setPdf({ url: r.url ?? URL.createObjectURL(r.doc!.output('blob')), nombre: r.nombre, hoja: r.hoja, titulo: `${titulo} · ${data.orden}` });
     } finally {
       setGenerando(false);
     }
@@ -81,7 +81,7 @@ export function InformeProductosDetallePage() {
                 Despacho · Productos
               </Link>
             </p>
-            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Orden de despacho {data ? `DC${data.dc}` : ''}</h1>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{data?.tipo === 'OT' ? `Despacho de M.P. a proceso ${data.orden}` : `Orden de despacho ${data?.orden ?? ''}`}</h1>
           </div>
         </div>
         <div role="toolbar" aria-label="Informes de la orden" className="order-3 -mb-1.5 flex basis-full flex-wrap items-center gap-1 sm:order-2 sm:-mb-1 sm:flex-1 sm:basis-auto">
@@ -126,7 +126,22 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
           <Dato etiqueta="Estado" valor={r.cerrada ? `Cerrada${r.cerradaAt ? ` · ${fmtHora(r.cerradaAt)}` : ''}` : r.estado === 'activo' ? 'Abierta' : 'Inactiva'} />
         </dl>
         <dl className="grid grid-cols-2 divide-y divide-border border-t border-border sm:grid-cols-6 sm:divide-x sm:divide-y-0">
-          <Dato etiqueta="Referencia" valor={r.referencias.join(', ') || '—'} />
+          <Dato
+            etiqueta={r.tipo === 'OT' ? 'Orden de acondicionamiento' : 'Referencia'}
+            valor={
+              r.tipo === 'OT' && r.ocs.length ? (
+                <span className="inline-flex flex-wrap justify-center gap-x-2">
+                  {r.ocs.map((oc) => (
+                    <Link key={oc.id} to={`/orden-produccion/informe-acondicionamiento/`} className="font-semibold text-primary underline-offset-2 hover:underline" title="Ver el informe de acondicionamiento">
+                      OC{oc.numero}
+                    </Link>
+                  ))}
+                </span>
+              ) : (
+                r.referencias.join(', ') || '—'
+              )
+            }
+          />
           <Dato etiqueta="Tiendas" valor={r.tiendas.join(', ') || '—'} />
           <Dato etiqueta="Productos" valor={fmtEntero(t.productos)} />
           <Dato etiqueta="Empaques · unds." valor={`${fmtEntero(t.empaques)} · ${fmtEntero(t.unds)}`} />

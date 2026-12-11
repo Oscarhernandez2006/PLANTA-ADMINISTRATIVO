@@ -93,7 +93,7 @@ export function InformeProductosPage() {
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
-                  <th>DC No.</th>
+                  <th>Orden</th>
                   <th>Cliente</th>
                   <th>Destino</th>
                   <th>Referencia</th>
@@ -112,8 +112,13 @@ export function InformeProductosPage() {
                     <tr key={f.id} className="tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2">
                       <td className="font-semibold">
                         <Link to={`${RUTA_INFORME_PRODUCTOS}/${f.id}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                          DC{f.dc}
+                          {f.orden}
                         </Link>
+                        {f.tipo === 'OT' && (
+                          <span className="ml-1.5 rounded-full bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800" title="Orden de traslado: despacho de materia prima a proceso (acondicionamiento)">
+                            A proceso
+                          </span>
+                        )}
                       </td>
                       <td className="max-w-64 truncate" title={f.cliente}>
                         {f.clienteNit ? `${f.clienteNit} - ` : ''}

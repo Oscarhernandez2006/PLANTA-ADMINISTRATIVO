@@ -123,7 +123,12 @@ export function useDetalleDC(id: string | undefined) {
 
 export interface FilaDCPosta {
   id: string;
-  dc: number;
+  /** DC de posta u OT (traslado de materia prima a proceso / acondicionamiento). */
+  tipo: 'DC' | 'OT';
+  /** 'DC12' u 'OT5'. */
+  orden: string;
+  dc: number | null;
+  ot: number | null;
   fecha: string;
   cliente: string;
   clienteNit: string | null;
@@ -177,7 +182,13 @@ export interface ProductoDCPosta {
 
 export interface DetalleDCPosta {
   id: string;
-  dc: number;
+  tipo: 'DC' | 'OT';
+  /** 'DC12' u 'OT5'. */
+  orden: string;
+  dc: number | null;
+  ot: number | null;
+  /** OC de acondicionamiento abiertas con esta OT (solo OT). */
+  ocs: { id: string; numero: number }[];
   fechaRegistro: string;
   fecha: string;
   estado: 'activo' | 'inactivo' | 'facturado';

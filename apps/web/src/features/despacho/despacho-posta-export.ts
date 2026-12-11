@@ -16,7 +16,8 @@ const fmtFecha = (f: string) => {
   return new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(y, m - 1, d));
 };
 const pad = (n: number, total: number) => String(n).padStart(Math.max(2, String(total).length), '0');
-const titulo = (r: DetalleDCPosta, porRef: boolean) => `REPORTE DESPACHO DE POSTA(CORTES) A CLIENTE${porRef ? ' POR REF.' : ''} No. ${r.dc}`;
+const titulo = (r: DetalleDCPosta, porRef: boolean) =>
+  r.tipo === 'OT' ? `REPORTE DESPACHO DE M.P. A PROCESO${porRef ? ' POR REF.' : ''} No. ${r.orden}` : `REPORTE DESPACHO DE POSTA(CORTES) A CLIENTE${porRef ? ' POR REF.' : ''} No. ${r.dc}`;
 const clienteTexto = (r: DetalleDCPosta) => `${r.cliente.nit ? `${r.cliente.nit} - ` : ''}${r.cliente.nombre}`;
 const referencias = (r: DetalleDCPosta) => r.referencias.join(', ') || '—';
 const detalles = (r: DetalleDCPosta) => [...r.items].sort((a, b) => a.producto.localeCompare(b.producto) || a.codigo.localeCompare(b.codigo));
@@ -87,7 +88,7 @@ export async function generarDespachoPostaPdf(r: DetalleDCPosta, operario: strin
   });
   tablaDetalles(r, pdf);
   pie(operario);
-  return { doc, nombre: `reporte-despacho-posta${porRef ? '-por-ref' : ''}-DC${r.dc}.pdf` };
+  return { doc, nombre: `reporte-despacho-posta${porRef ? '-por-ref' : ''}-${r.orden}.pdf` };
 }
 
 export const generarDespachoPostaPorRefPdf = (r: DetalleDCPosta, operario: string) => generarDespachoPostaPdf(r, operario, true);
@@ -128,7 +129,7 @@ export function hojaDespachoPosta(r: DetalleDCPosta, operario: string): HojaSacr
   fila(lbl('OBSERVACIONES', { span: cols }));
   fila({ valor: '', span: cols, align: 'left', alto: 40 });
   pie(operario);
-  return { nombre: `reporte-despacho-posta-DC${r.dc}.xlsx`, anchos: ANCHOS, filas };
+  return { nombre: `reporte-despacho-posta-${r.orden}.xlsx`, anchos: ANCHOS, filas };
 }
 
 /** Excel detallado: una fila por empaque con su referencia; EMPAQUES = empaques del producto. */
@@ -147,7 +148,7 @@ export function hojaDespachoPostaDetallado(r: DetalleDCPosta, operario: string):
   fila(lbl('OBSERVACIONES', { span: cols }));
   fila({ valor: '', span: cols, align: 'left', alto: 40 });
   pie(operario);
-  return { nombre: `reporte-despacho-posta-detallado-DC${r.dc}.xlsx`, anchos: ANCHOS, filas };
+  return { nombre: `reporte-despacho-posta-detallado-${r.orden}.xlsx`, anchos: ANCHOS, filas };
 }
 
 export const generarDespachoPostaExcel = (r: DetalleDCPosta, operario: string) => escribirXlsx(hojaDespachoPosta(r, operario));

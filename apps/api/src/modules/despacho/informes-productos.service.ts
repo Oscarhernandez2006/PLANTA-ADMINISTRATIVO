@@ -26,9 +26,10 @@ export class InformesProductosService {
     const hasta = hastaParam ?? desde;
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
     const filtroCliente = cliente?.trim() || null;
-    const [ordenes, clientes] = await Promise.all([
+    const rango = { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) };
+    const [ordenes, traslados, clientes, clientesOT] = await Promise.all([
       this.prisma.canalDispatchOrder.findMany({
-        where: { plantId: ctx.plantId, tipo: 'posta', deletedAt: null, processDate: { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) }, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+        where: { plantId: ctx.plantId, tipo: 'posta', deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
         orderBy: { dcNumber: 'desc' },
         select: {
           id: true, dcNumber: true, processDate: true, status: true, cerradaAt: true,
@@ -40,32 +41,69 @@ export class InformesProductosService {
           productos: { select: { unds: true, netoKg: true } },
         },
       }),
-      this.prisma.cliente.findMany({ where: { ordenesDespachoCanales: { some: { plantId: ctx.plantId, tipo: 'posta', deletedAt: null } } }, select: { concepto: true }, orderBy: { concepto: 'asc' } }),
+      // Órdenes de traslado (OT): despacho de materia prima a proceso (acondicionamiento), con su OC.
+      this.prisma.transferOrder.findMany({
+        where: { plantId: ctx.plantId, deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+        orderBy: { otNumber: 'desc' },
+        select: {
+          id: true, otNumber: true, processDate: true, status: true, closedAt: true,
+          cliente: { select: { concepto: true, nit: true } },
+          conditioningOrders: { where: { deletedAt: null }, orderBy: { ocNumber: 'asc' }, select: { ocNumber: true } },
+          items: { select: { unds: true, netoKg: true } },
+        },
+      }),
+      this.prisma.cliente.findMany({ where: { ordenesDespachoCanales: { some: { plantId: ctx.plantId, tipo: 'posta', deletedAt: null } } }, select: { concepto: true } }),
+      this.prisma.cliente.findMany({ where: { ordenesTraslado: { some: { plantId: ctx.plantId, deletedAt: null } } }, select: { concepto: true } }),
     ]);
     const nombreTienda = (t: { tiendaCodigo: string | null; tiendaNombre: string | null }) => [t.tiendaCodigo, t.tiendaNombre].filter(Boolean).join(' - ') || null;
+    const filasDC = ordenes.map((o) => {
+      const tiendas = [...new Set(o.pickings.map(nombreTienda).filter((x): x is string => !!x))];
+      return {
+        id: o.id,
+        tipo: 'DC' as const,
+        orden: `DC${o.dcNumber}`,
+        numero: o.dcNumber,
+        dc: o.dcNumber,
+        ot: null as number | null,
+        fecha: d(o.processDate),
+        cliente: o.cliente.concepto,
+        clienteNit: o.cliente.nit,
+        destino: o.puntoEnvio?.razonSocial ?? (o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : tiendas.length === 1 ? tiendas[0] : tiendas.length > 1 ? `${tiendas.length} tiendas` : null),
+        referencias: [...new Set(o.pickings.map((p) => p.ocNumero).filter((x): x is string => !!x))],
+        estado: o.status,
+        cerradaAt: o.cerradaAt?.toISOString() ?? null,
+        guia: o.guiaTransporte ? (o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`) : null,
+        empaques: o.productos.length,
+        unds: o.productos.reduce((s, p) => s + p.unds, 0),
+        kg: r2(o.productos.reduce((s, p) => s + Number(p.netoKg), 0)),
+      };
+    });
+    const filasOT = traslados.map((o) => ({
+      id: o.id,
+      tipo: 'OT' as const,
+      orden: `OT${o.otNumber}`,
+      numero: o.otNumber,
+      dc: null as number | null,
+      ot: o.otNumber,
+      fecha: d(o.processDate),
+      cliente: o.cliente.concepto,
+      clienteNit: o.cliente.nit,
+      destino: `ACONDICIONAMIENTO${o.conditioningOrders.length ? ` · ${o.conditioningOrders.map((c) => `OC${c.ocNumber}`).join(', ')}` : ''}`,
+      referencias: o.conditioningOrders.map((c) => `OC${c.ocNumber}`),
+      estado: o.status,
+      cerradaAt: o.closedAt?.toISOString() ?? null,
+      guia: null as string | null,
+      empaques: o.items.length,
+      unds: o.items.reduce((s, p) => s + p.unds, 0),
+      kg: r2(o.items.reduce((s, p) => s + Number(p.netoKg), 0)),
+    }));
     return {
       desde,
       hasta,
       cliente: filtroCliente,
-      clientes: clientes.map((c) => c.concepto),
-      filas: ordenes.map((o) => {
-        const tiendas = [...new Set(o.pickings.map(nombreTienda).filter((x): x is string => !!x))];
-        return {
-          id: o.id,
-          dc: o.dcNumber,
-          fecha: d(o.processDate),
-          cliente: o.cliente.concepto,
-          clienteNit: o.cliente.nit,
-          destino: o.puntoEnvio?.razonSocial ?? (o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : tiendas.length === 1 ? tiendas[0] : tiendas.length > 1 ? `${tiendas.length} tiendas` : null),
-          referencias: [...new Set(o.pickings.map((p) => p.ocNumero).filter((x): x is string => !!x))],
-          estado: o.status,
-          cerradaAt: o.cerradaAt?.toISOString() ?? null,
-          guia: o.guiaTransporte ? (o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`) : null,
-          empaques: o.productos.length,
-          unds: o.productos.reduce((s, p) => s + p.unds, 0),
-          kg: r2(o.productos.reduce((s, p) => s + Number(p.netoKg), 0)),
-        };
-      }),
+      clientes: [...new Set([...clientes, ...clientesOT].map((c) => c.concepto))].sort((a, b) => a.localeCompare(b, 'es')),
+      // DC y OT mezcladas por fecha de proceso (más reciente primero) y número.
+      filas: [...filasDC, ...filasOT].sort((a, b) => b.fecha.localeCompare(a.fecha) || b.numero - a.numero),
     };
   }
 
@@ -94,7 +132,7 @@ export class InformesProductosService {
         },
       },
     });
-    if (!o) throw new NotFoundException('La orden de despacho no existe.');
+    if (!o) return this.detalleOT(ctx, id);
     const nombreTienda = (t: { tiendaCodigo: string | null; tiendaNombre: string | null } | null | undefined) => (t ? [t.tiendaCodigo, t.tiendaNombre].filter(Boolean).join(' - ') || null : null);
     const tiendaDC = o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : null;
     const ver = await vistaProductosCliente(this.prisma, o.clienteId, o.productos.map((p) => p.product.id));
@@ -118,39 +156,17 @@ export class InformesProductosService {
       at: p.createdAt.toISOString(),
     }));
 
-    // Consolidado por producto (orden por código, como FrigoAPP) con el desglose por referencia.
-    const porProducto = new Map<string, { productoCodigo: string; producto: string; empaques: number; unds: number; kg: number; porRef: Map<string, { empaques: number; unds: number; kg: number }> }>();
-    for (const i of items) {
-      const g = porProducto.get(i.productoCodigo) ?? { productoCodigo: i.productoCodigo, producto: i.producto, empaques: 0, unds: 0, kg: 0, porRef: new Map() };
-      g.empaques += 1;
-      g.unds += i.unds;
-      g.kg += i.kg;
-      const ref = i.ref ?? '—';
-      const r = g.porRef.get(ref) ?? { empaques: 0, unds: 0, kg: 0 };
-      r.empaques += 1;
-      r.unds += i.unds;
-      r.kg += i.kg;
-      g.porRef.set(ref, r);
-      porProducto.set(i.productoCodigo, g);
-    }
-    const productos = [...porProducto.values()]
-      .sort((a, b) => a.productoCodigo.localeCompare(b.productoCodigo))
-      .map((g, k) => ({
-        no: k + 1,
-        productoCodigo: g.productoCodigo,
-        producto: g.producto,
-        empaques: g.empaques,
-        unds: g.unds,
-        promedioKg: g.unds ? r2(g.kg / g.unds) : null,
-        kg: r2(g.kg),
-        porRef: [...g.porRef.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([ref, r]) => ({ ref, empaques: r.empaques, unds: r.unds, kg: r2(r.kg) })),
-      }));
+    const productos = this.consolidar(items);
     const c = o.cliente;
     const p = o.puntoEnvio;
     const tiendas = [...new Set(items.map((i) => i.tienda).filter((x): x is string => !!x))];
     return {
       id: o.id,
-      dc: o.dcNumber,
+      tipo: 'DC' as const,
+      orden: `DC${o.dcNumber}`,
+      dc: o.dcNumber as number | null,
+      ot: null as number | null,
+      ocs: [] as { id: string; numero: number }[],
       fechaRegistro: d(o.registrationDate),
       fecha: d(o.processDate),
       estado: o.status,
@@ -169,13 +185,120 @@ export class InformesProductosService {
       tiendas,
       items,
       productos,
-      totales: {
-        empaques: items.length,
-        unds: items.reduce((s, i) => s + i.unds, 0),
-        kg: r2(items.reduce((s, i) => s + i.kg, 0)),
-        etiquetaKg: r2(items.reduce((s, i) => s + i.etiquetaKg, 0)),
-        productos: productos.length,
-      },
+      totales: this.totales(items, productos.length),
     };
+  }
+
+  /**
+   * Orden de traslado (OT): despacho de materia prima a proceso (acondicionamiento). Misma forma
+   * que el detalle de una DC para compartir la pantalla y los reportes; la referencia es su OC.
+   */
+  private async detalleOT(ctx: AuthContext, id: string) {
+    const o = await this.prisma.transferOrder.findFirst({
+      where: { id, plantId: ctx.plantId, deletedAt: null },
+      select: {
+        id: true, otNumber: true, registrationDate: true, processDate: true, status: true, closedAt: true, createdAt: true,
+        clienteId: true,
+        cliente: { select: { concepto: true, nit: true, direccion: true, ciudad: true, telefono: true, celular: true } },
+        createdBy: { select: { fullName: true } },
+        conditioningOrders: { where: { deletedAt: null }, orderBy: { ocNumber: 'asc' }, select: { id: true, ocNumber: true } },
+        items: {
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true, codigo: true, unds: true, pesoKg: true, taraKg: true, netoKg: true, netoEtiquetaKg: true, createdAt: true,
+            etiquetaId: true, canastillaId: true, acondEtiquetaId: true, acondCanastillaId: true,
+            product: { select: { id: true, codigo: true, nombre: true } },
+            createdBy: { select: { fullName: true } },
+          },
+        },
+      },
+    });
+    if (!o) throw new NotFoundException('La orden de despacho no existe.');
+    const ver = await vistaProductosCliente(this.prisma, o.clienteId, o.items.map((p) => p.product.id));
+    const ocs = o.conditioningOrders.map((c) => ({ id: c.id, numero: c.ocNumber }));
+    const ref = ocs.length ? ocs.map((c) => `OC${c.numero}`).join(', ') : null;
+    const items = o.items.map((p, k) => ({
+      no: k + 1,
+      id: p.id,
+      codigo: p.codigo,
+      tipo: p.canastillaId || p.acondCanastillaId ? ('canastilla' as const) : p.acondEtiquetaId ? ('acondicionamiento' as const) : ('pieza' as const),
+      productoCodigo: ver(p.product).codigo,
+      producto: ver(p.product).nombre,
+      unds: p.unds,
+      brutoKg: Number(p.pesoKg),
+      taraKg: Number(p.taraKg),
+      kg: Number(p.netoKg),
+      etiquetaKg: Number(p.netoEtiquetaKg),
+      lote: null as string | null,
+      ref,
+      tienda: null as string | null,
+      operario: p.createdBy.fullName,
+      at: p.createdAt.toISOString(),
+    }));
+    const productos = this.consolidar(items);
+    const c = o.cliente;
+    return {
+      id: o.id,
+      tipo: 'OT' as const,
+      orden: `OT${o.otNumber}`,
+      dc: null as number | null,
+      ot: o.otNumber as number | null,
+      ocs,
+      fechaRegistro: d(o.registrationDate),
+      fecha: d(o.processDate),
+      estado: o.status,
+      cerrada: o.status === 'facturado',
+      cerradaAt: o.closedAt?.toISOString() ?? null,
+      creadaPor: o.createdBy.fullName,
+      creadaAt: o.createdAt.toISOString(),
+      cliente: { nombre: c.concepto, nit: c.nit },
+      destino: { nombre: `ACONDICIONAMIENTO${ref ? ` · ${ref}` : ''}`, nit: c.nit, direccion: null as string | null, ciudad: null as string | null, telefono: null as string | null, puntoEnvio: false },
+      guia: null,
+      referencias: ref ? [ref] : [],
+      tiendas: [] as string[],
+      items,
+      productos,
+      totales: this.totales(items, productos.length),
+    };
+  }
+
+  private totales(items: { unds: number; kg: number; etiquetaKg: number }[], productos: number) {
+    return {
+      empaques: items.length,
+      unds: items.reduce((s, i) => s + i.unds, 0),
+      kg: r2(items.reduce((s, i) => s + i.kg, 0)),
+      etiquetaKg: r2(items.reduce((s, i) => s + i.etiquetaKg, 0)),
+      productos,
+    };
+  }
+
+  /** Consolidado por producto (orden por código, como FrigoAPP) con el desglose por referencia. */
+  private consolidar(items: { productoCodigo: string; producto: string; unds: number; kg: number; ref: string | null }[]) {
+    const porProducto = new Map<string, { productoCodigo: string; producto: string; empaques: number; unds: number; kg: number; porRef: Map<string, { empaques: number; unds: number; kg: number }> }>();
+    for (const i of items) {
+      const g = porProducto.get(i.productoCodigo) ?? { productoCodigo: i.productoCodigo, producto: i.producto, empaques: 0, unds: 0, kg: 0, porRef: new Map() };
+      g.empaques += 1;
+      g.unds += i.unds;
+      g.kg += i.kg;
+      const ref = i.ref ?? '—';
+      const r = g.porRef.get(ref) ?? { empaques: 0, unds: 0, kg: 0 };
+      r.empaques += 1;
+      r.unds += i.unds;
+      r.kg += i.kg;
+      g.porRef.set(ref, r);
+      porProducto.set(i.productoCodigo, g);
+    }
+    return [...porProducto.values()]
+      .sort((a, b) => a.productoCodigo.localeCompare(b.productoCodigo))
+      .map((g, k) => ({
+        no: k + 1,
+        productoCodigo: g.productoCodigo,
+        producto: g.producto,
+        empaques: g.empaques,
+        unds: g.unds,
+        promedioKg: g.unds ? r2(g.kg / g.unds) : null,
+        kg: r2(g.kg),
+        porRef: [...g.porRef.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([ref, r]) => ({ ref, empaques: r.empaques, unds: r.unds, kg: r2(r.kg) })),
+      }));
   }
 }
