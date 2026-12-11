@@ -15,13 +15,14 @@ import type { HojaSacrificio } from '@/features/informes/sacrificio-excel';
 import { VistaHoja } from '@/features/informes/VistaHoja';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { bloqueado, botonIcono, Campo, fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { estadoVencimiento, RUTA_GENERAL_BODEGAS, RUTA_GENERAL_PRODUCTOS, TIPO_EXISTENCIA, useBodegasDestino, useInvBodegas, useInvCanastillasBodega, useInvOrdenesBodega, useInvProductosBodega, useTrasladarCanastillas, type NivelCanastillasBodega, type NivelProductosBodega, type TrasladoHecho } from './api';
-import { generarInventarioBodegaCanastillasExcel, generarInventarioBodegaExcel, generarInventarioBodegaPdf } from './inventario-bodega-export';
+import { estadoVencimiento, RUTA_GENERAL_BODEGAS, RUTA_GENERAL_PRODUCTOS, TIPO_EXISTENCIA, useBodegasDestino, useInvBodegas, useInvCanastillasBodega, useInvOrdenesBodega, useInvProductosBodega, useTrasladarCanastillas, type NivelCanastillasBodega, type NivelOrdenesBodega, type NivelProductosBodega, type TrasladoHecho } from './api';
+import { generarInventarioBodegaCanastillasExcel, generarInventarioBodegaExcel, generarInventarioBodegaPdf, generarInventarioLoteBodegaExcel, generarInventarioLoteBodegaPdf, generarInventarioProductoBodegaExcel, generarInventarioProductoBodegaPdf } from './inventario-bodega-export';
 
 /* 08B Inventario → General productos → "B": "Existencias (productos) x bodega" de FrigoAPP en
  * cuatro niveles: bodegas (kg) → productos de la bodega (piezas, kg; aquí los informes PDF/Excel
- * "Reporte de inventario por bodega") → órdenes del producto (desposte = cliente de la orden,
- * fechas, días, estado) → canastillas (código QR, piezas, kg). En el nivel de canastillas, el
+ * "Reporte de inventario por bodega") → órdenes/lotes del producto (desposte = cliente de la orden,
+ * fechas, días, estado; informes PDF/Excel por producto) → canastillas (código QR, piezas, kg;
+ * informes PDF/Excel por lote). En el nivel de canastillas, el
  * ícono ⇄ abre el traslado de canastillas a otra bodega (de cualquier cliente): canastilla
  * completa, remisión TBB, misma regla que la estación. */
 
@@ -48,6 +49,7 @@ export function GeneralBodegasPage() {
 
   const [pdf, setPdf] = useState<(DocumentoPdf & { titulo: string; hoja?: HojaSacrificio }) | null>(null);
   const [generando, setGenerando] = useState(false);
+  const [errorReporte, setErrorReporte] = useState<string | null>(null);
   const cerrarPdf = useCallback(() => {
     setPdf((p) => {
       if (p) URL.revokeObjectURL(p.url);
@@ -56,12 +58,24 @@ export function GeneralBodegasPage() {
     setGenerando(false);
   }, []);
   useEffect(() => () => cerrarPdf(), [cerrarPdf]);
-  const generar = async (fn: (r: NivelProductosBodega, op: string) => Promise<{ doc?: { output: (t: 'blob') => Blob }; url?: string; nombre: string; hoja?: HojaSacrificio }>, titulo: string) => {
-    if (!productos.data) return;
+  type DatosReporte = NivelProductosBodega | NivelOrdenesBodega | NivelCanastillasBodega;
+  type ResultadoReporte = { doc?: { output: (t: 'blob') => Blob }; url?: string; nombre: string; hoja?: HojaSacrificio };
+  const generar = async <T extends DatosReporte>(dato: T | undefined, fn: (r: T, op: string) => Promise<ResultadoReporte>, titulo: string) => {
+    if (!dato) return;
+    setErrorReporte(null);
     setGenerando(true);
     try {
-      const r = await fn(productos.data, user?.fullName ?? '');
-      setPdf({ url: r.url ?? URL.createObjectURL(r.doc!.output('blob')), nombre: r.nombre, hoja: r.hoja, titulo: `${titulo} · ${nombreBodega(productos.data.bodega)}` });
+      const r = await fn(dato, user?.fullName ?? '');
+      const url = r.url ?? (r.doc ? URL.createObjectURL(r.doc.output('blob')) : null);
+      if (!url) throw new Error('El reporte no generó un archivo descargable.');
+      const contexto = 'orden' in dato
+        ? `${dato.producto.codigo} - ${dato.producto.nombre} · Lote ${dato.orden}`
+        : 'producto' in dato
+          ? `${dato.producto.codigo} - ${dato.producto.nombre} · ${nombreBodega(dato.bodega)}`
+          : nombreBodega(dato.bodega);
+      setPdf({ url, nombre: r.nombre, hoja: r.hoja, titulo: `${titulo} · ${contexto}` });
+    } catch (error) {
+      setErrorReporte(mensajeError(error, 'No se pudo generar el reporte.'));
     } finally {
       setGenerando(false);
     }
@@ -107,14 +121,34 @@ export function GeneralBodegasPage() {
           </Link>
           {nivel === 2 && (
             <>
-              <button type="button" title="Reporte de inventario por bodega (PDF)" aria-label="Reporte de inventario por bodega en PDF" onClick={() => void generar(generarInventarioBodegaPdf, 'Reporte de inventario por bodega')} disabled={!productos.data || generando} className={cn(botonIcono, !productos.data && 'text-muted-foreground/60')}>
+              <button type="button" title="Reporte de inventario por bodega (PDF)" aria-label="Reporte de inventario por bodega en PDF" onClick={() => void generar(productos.data, generarInventarioBodegaPdf, 'Reporte de inventario por bodega')} disabled={!productos.data || generando} className={cn(botonIcono, !productos.data && 'text-muted-foreground/60')}>
                 <IconoArchivo letra="PDF" />
               </button>
-              <button type="button" title="Reporte de inventario por bodega, por orden (Excel)" aria-label="Reporte de inventario por bodega por orden en Excel" onClick={() => void generar(async (r, op) => generarInventarioBodegaExcel(r, op), 'Reporte de inventario por bodega · Excel')} disabled={!productos.data || generando} className={cn(botonIcono, !productos.data && 'text-muted-foreground/60')}>
+              <button type="button" title="Reporte de inventario por bodega, por orden (Excel)" aria-label="Reporte de inventario por bodega por orden en Excel" onClick={() => void generar(productos.data, async (r, op) => generarInventarioBodegaExcel(r, op), 'Reporte de inventario por bodega · Excel')} disabled={!productos.data || generando} className={cn(botonIcono, !productos.data && 'text-muted-foreground/60')}>
                 <IconoArchivo letra="X" />
               </button>
-              <button type="button" title="Reporte de inventario por bodega, por canastilla (Excel)" aria-label="Reporte de inventario por bodega por canastilla en Excel" onClick={() => void generar(async (r, op) => generarInventarioBodegaCanastillasExcel(r, op), 'Reporte de inventario por bodega por canastilla · Excel')} disabled={!productos.data || generando} className={cn(botonIcono, !productos.data && 'text-muted-foreground/60')}>
+              <button type="button" title="Reporte de inventario por bodega, por canastilla (Excel)" aria-label="Reporte de inventario por bodega por canastilla en Excel" onClick={() => void generar(productos.data, async (r, op) => generarInventarioBodegaCanastillasExcel(r, op), 'Reporte de inventario por bodega por canastilla · Excel')} disabled={!productos.data || generando} className={cn(botonIcono, !productos.data && 'text-muted-foreground/60')}>
                 <IconoArchivo letra="XC" />
+              </button>
+            </>
+          )}
+          {nivel === 3 && (
+            <>
+              <button type="button" title="Reporte de inventario del producto en esta bodega (PDF)" aria-label="Reporte del producto en la bodega en PDF" onClick={() => void generar(ordenes.data, generarInventarioProductoBodegaPdf, 'Inventario por producto en bodega')} disabled={!ordenes.data || generando} className={cn(botonIcono, !ordenes.data && 'text-muted-foreground/60')}>
+                <IconoArchivo letra="PDF" />
+              </button>
+              <button type="button" title="Reporte de inventario del producto en esta bodega (Excel)" aria-label="Reporte del producto en la bodega en Excel" onClick={() => void generar(ordenes.data, generarInventarioProductoBodegaExcel, 'Inventario por producto en bodega · Excel')} disabled={!ordenes.data || generando} className={cn(botonIcono, !ordenes.data && 'text-muted-foreground/60')}>
+                <IconoArchivo letra="X" />
+              </button>
+            </>
+          )}
+          {nivel === 4 && (
+            <>
+              <button type="button" title="Reporte del lote en esta bodega (PDF)" aria-label="Reporte del lote en PDF" onClick={() => void generar(canastillas.data, generarInventarioLoteBodegaPdf, 'Inventario por lote')} disabled={!canastillas.data || generando} className={cn(botonIcono, !canastillas.data && 'text-muted-foreground/60')}>
+                <IconoArchivo letra="PDF" />
+              </button>
+              <button type="button" title="Reporte del lote en esta bodega (Excel)" aria-label="Reporte del lote en Excel" onClick={() => void generar(canastillas.data, generarInventarioLoteBodegaExcel, 'Inventario por lote · Excel')} disabled={!canastillas.data || generando} className={cn(botonIcono, !canastillas.data && 'text-muted-foreground/60')}>
+                <IconoArchivo letra="X" />
               </button>
             </>
           )}
@@ -128,6 +162,15 @@ export function GeneralBodegasPage() {
           <CircleX className="size-6" />
         </Link>
       </header>
+
+      {errorReporte && (
+        <Card role="alert" className="flex items-center gap-3 border-destructive/30 bg-destructive/5 px-4 py-2 text-sm text-destructive">
+          <p className="flex-1">{errorReporte}</p>
+          <button type="button" onClick={() => setErrorReporte(null)} aria-label="Cerrar error del reporte" className={cn(botonIcono, 'size-8')}>
+            <X className="size-4" />
+          </button>
+        </Card>
+      )}
 
       <nav aria-label="Nivel de la existencia" className="flex flex-wrap items-center gap-1 text-sm">
         {migas.map((m, k) => (
