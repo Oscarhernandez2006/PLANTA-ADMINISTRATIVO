@@ -21,6 +21,8 @@ import { RUTA_INFORME_PRODUCTOS } from './InformeProductosPage';
 
 const kg2 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fk = (n: number | null | undefined) => (n == null ? '—' : kg2.format(n));
+// Totales como los muestra FrigoAPP: 039 | 039 | 834.80.
+const pad3 = (n: number) => String(n).padStart(3, '0');
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 const botonBarra = (activo: boolean) => cn(botonIcono, !activo && 'cursor-default text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground/60');
 const TIPO_EMPAQUE: Record<DetalleDCPosta['items'][number]['tipo'], string> = { canastilla: 'Canastilla', acondicionamiento: 'Acondicionamiento', pieza: 'Etiqueta', posta: 'Posta' };
@@ -217,12 +219,13 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
           </table>
         </div>
         <dl className="grid grid-cols-3 divide-x divide-border border-t border-border">
-          <Dato etiqueta="Empaques" valor={fmtEntero(t.empaques)} />
-          <Dato etiqueta="Unds." valor={fmtEntero(t.unds)} />
+          <Dato etiqueta="Empaques" valor={pad3(t.empaques)} destacado />
+          <Dato etiqueta="Unds." valor={pad3(t.unds)} destacado />
           <Dato etiqueta="Total (kg)" valor={fk(t.kg)} destacado />
         </dl>
       </Card>
 
+      {r.tipo !== 'OT' && (
       <Card className="overflow-hidden">
         <h2 className="px-4 pt-3 text-sm font-semibold">Consolidado por producto</h2>
         <div className="scrollbar-app overflow-x-auto">
@@ -274,6 +277,7 @@ function Cuerpo({ r }: { r: DetalleDCPosta }) {
           </table>
         </div>
       </Card>
+      )}
     </>
   );
 }
