@@ -116,7 +116,7 @@ export function InformeSacrificioPage() {
         ) : (
           <div className="scrollbar-app overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+              <thead className="bg-muted/50 text-center text-xs text-muted-foreground">
                 <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2.5 [&>th]:font-semibold">
                   <th>OB No.</th>
                   <th>Fec. de proceso</th>
@@ -124,13 +124,13 @@ export function InformeSacrificioPage() {
                   <th>Proveedor</th>
                   <th>Procedencia</th>
                   <th>Guía</th>
-                  <th className="text-right">N.º animales</th>
-                  <th className="text-right">N.º sacrificados</th>
-                  <th className="text-right">N.º canales</th>
-                  <th className="text-right">Total peso pie</th>
-                  <th className="text-right">Total peso canal</th>
-                  <th className="text-right">Rend.</th>
-                  <th className="text-right">Estado</th>
+                  <th>N.º animales</th>
+                  <th>N.º sacrificados</th>
+                  <th>N.º canales</th>
+                  <th>Total peso pie</th>
+                  <th>Total peso canal</th>
+                  <th>Rend.</th>
+                  <th>Estado</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -139,16 +139,16 @@ export function InformeSacrificioPage() {
                 ))}
               </tbody>
               <tfoot className="border-t border-border bg-muted/30 text-xs font-semibold">
-                <tr className="[&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2.5 tabular-nums">
-                  <td colSpan={6}>
+                <tr className="text-center tabular-nums [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2.5">
+                  <td colSpan={6} className="text-left">
                     {fmtEntero(filas.length)} {filas.length === 1 ? 'orden' : 'órdenes'}
                   </td>
-                  <td className="text-right">{fmtEntero(total.animales)}</td>
-                  <td className="text-right">{fmtEntero(total.sacrificados)}</td>
-                  <td className="text-right">{fmtEntero(total.piezas)}</td>
-                  <td className="text-right">{fmtKgs(total.kgPie)}</td>
-                  <td className="text-right">{fmtKgs(total.kgCanal)}</td>
-                  <td className="text-right">{fmtPct(total.kgPie > 0 && total.kgCanal > 0 ? (total.kgCanal / total.kgPie) * 100 : null)}</td>
+                  <td>{fmtEntero(total.animales)}</td>
+                  <td>{fmtEntero(total.sacrificados)}</td>
+                  <td>{fmtEntero(total.piezas)}</td>
+                  <td>{fmtKgs(total.kgPie)}</td>
+                  <td>{fmtKgs(total.kgCanal)}</td>
+                  <td>{fmtPct(total.kgPie > 0 && total.kgCanal > 0 ? (total.kgCanal / total.kgPie) * 100 : null)}</td>
                   <td />
                 </tr>
               </tfoot>
@@ -164,34 +164,26 @@ function FilaOS({ f }: { f: FilaSacrificio }) {
   const estado = ESTADO[f.estado] ?? { texto: f.estado, clase: 'bg-muted text-muted-foreground' };
   const incompleta = f.sacrificados < f.animales;
   return (
-    <tr className="tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2">
+    <tr className="text-center tabular-nums hover:bg-accent/60 [&>td]:px-2 [&>td]:py-2 [&>td]:align-middle">
       <td className="font-semibold">
         <Link to={`/recibo-materia-prima/informe-sacrificio/${f.ob}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           OB{f.ob}
         </Link>
       </td>
       <td className="whitespace-nowrap">{fmtFecha(f.fecha)}</td>
-      <td className="max-w-48 truncate" title={f.cliente}>
-        {f.cliente}
-      </td>
-      <td className="max-w-40 truncate" title={f.proveedor ?? undefined}>
-        {f.proveedor ?? '—'}
-      </td>
-      <td className="max-w-36 truncate" title={f.procedencia ?? undefined}>
-        {f.procedencia ?? '—'}
-      </td>
-      <td className="max-w-36 truncate text-xs" title={f.guias.join(', ')}>
-        {f.guias.length ? f.guias.join(', ') : '—'}
-      </td>
-      <td className="text-right">{fmtEntero(f.animales)}</td>
-      <td className={cn('text-right', incompleta && 'text-[oklch(0.45_0.12_70)]')} title={incompleta ? `${f.animales - f.sacrificados} sin sacrificar` : undefined}>
+      <td className="min-w-44 whitespace-normal">{f.cliente}</td>
+      <td className="min-w-40 whitespace-normal">{f.proveedor ?? '—'}</td>
+      <td className="min-w-36 whitespace-normal">{f.procedencia ?? '—'}</td>
+      <td className="whitespace-normal text-xs">{f.guias.length ? f.guias.map((g) => <div key={g}>{g}</div>) : '—'}</td>
+      <td className="whitespace-nowrap">{fmtEntero(f.animales)}</td>
+      <td className={cn('whitespace-nowrap', incompleta && 'text-[oklch(0.45_0.12_70)]')} title={incompleta ? `${f.animales - f.sacrificados} sin sacrificar` : undefined}>
         {fmtEntero(f.sacrificados)}
       </td>
-      <td className="text-right">{fmtEntero(f.piezas)}</td>
-      <td className="text-right">{fmtKgs(f.kgPie)}</td>
-      <td className="text-right">{fmtKgs(f.kgCanal)}</td>
-      <td className="text-right">{fmtPct(f.rendimiento)}</td>
-      <td className="text-right">
+      <td className="whitespace-nowrap">{fmtEntero(f.piezas)}</td>
+      <td className="whitespace-nowrap">{fmtKgs(f.kgPie)}</td>
+      <td className="whitespace-nowrap">{fmtKgs(f.kgCanal)}</td>
+      <td className="whitespace-nowrap">{fmtPct(f.rendimiento)}</td>
+      <td>
         <span className={cn('whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-semibold', estado.clase)}>{estado.texto}</span>
       </td>
     </tr>
