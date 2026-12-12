@@ -30,7 +30,7 @@ export class CanalCalienteEdicionService {
         eventos: {
           orderBy: { sequence: 'asc' },
           select: {
-            id: true, sequence: true, turnoDia: true, stunnedAt: true, pesoPielKg: true, canalAnimalTipo: true, canalTipo: true, conCola: true,
+            id: true, sequence: true, stunnedAt: true, pesoPielKg: true, canalAnimalTipo: true, canalTipo: true, conCola: true,
             canalPiezas: {
               select: {
                 id: true, pieza: true, pesoKg: true, turno: true, bodega: true, cava: true, destino: true, observaciones: true,

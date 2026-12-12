@@ -470,8 +470,6 @@ export class InformesService {
           select: {
             id: true,
             sequence: true,
-            // Turno del día que asignó el Box al tumbarlo (el de Pieles, Canal Caliente y el precinto).
-            turnoDia: true,
             stunnedAt: true,
             pesoPielKg: true,
             canalAnimalTipo: true,
