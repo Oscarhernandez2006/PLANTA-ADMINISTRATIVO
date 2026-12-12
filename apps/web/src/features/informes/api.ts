@@ -301,6 +301,52 @@ export function useInformeDesposte(tipo: TipoInforme, filtro: FiltroSacrificio) 
   });
 }
 
+/* Reporte control mermas y frío del Informe desposte: las OD de las OP filtradas, pieza por pieza. */
+
+export interface PiezaMermaFrio {
+  /** Momento en que se pistoleó la canal hacia la sala. */
+  at: string;
+  lote: string;
+  fechaSacrificio: string;
+  codigo: string | null;
+  turno: number | null;
+  barcode: string | null;
+  productoCodigo: string | null;
+  producto: string;
+  calienteKg: number;
+  frioKg: number | null;
+  mermaKg: number | null;
+  mermaPct: number | null;
+  /** Días en frío (FrigoAPP: días entre beneficio y despacho menos uno). */
+  dias: number;
+}
+
+export interface OrdenMermaFrio {
+  id: string;
+  op: number;
+  od: number;
+  /** Consecutivo OP-OD. */
+  orden: string;
+  fecha: string;
+  cliente: string;
+  clienteNit: string | null;
+  piezas: PiezaMermaFrio[];
+}
+
+export interface InformeMermaFrio {
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  ordenes: OrdenMermaFrio[];
+}
+
+export async function obtenerMermaFrioDesposte(filtro: FiltroSacrificio) {
+  const { data } = await api.get<InformeMermaFrio>('/despacho/informes/canales/traslados-desposte', {
+    params: { desde: filtro.desde, hasta: filtro.hasta, cliente: filtro.cliente || undefined },
+  });
+  return data;
+}
+
 /** Informe de producción de una OP (icono de la hoja). */
 export interface InformeProduccion {
   tipo: TipoInforme;

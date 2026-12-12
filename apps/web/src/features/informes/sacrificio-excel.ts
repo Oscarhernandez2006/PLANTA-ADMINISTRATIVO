@@ -33,6 +33,10 @@ export interface HojaSacrificio {
   /** Ancho de cada columna en caracteres de Excel. */
   anchos: number[];
   filas: CeldaHoja[][];
+  /** Nombre de la pestaña en Excel (por defecto "Reporte beneficio"). */
+  pestana?: string;
+  /** Hoja ancha: se imprime en horizontal. */
+  horizontal?: boolean;
 }
 
 export type Celda = Partial<Omit<CeldaHoja, 'valor'>> & { valor: CeldaHoja['valor'] };
@@ -325,8 +329,8 @@ export function hojaSacrificioDetallado(d: DetalleSacrificio, operario: string, 
 export async function escribirXlsx(hoja: HojaSacrificio) {
   const { default: ExcelJS } = await import('exceljs');
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Reporte beneficio', {
-    pageSetup: { paperSize: 9, orientation: 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
+  const ws = wb.addWorksheet(hoja.pestana ?? 'Reporte beneficio', {
+    pageSetup: { paperSize: 9, orientation: hoja.horizontal ? 'landscape' : 'portrait', fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
   hoja.anchos.forEach((w, i) => (ws.getColumn(i + 1).width = w));
 

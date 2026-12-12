@@ -181,15 +181,22 @@ export class InformesCanalesService {
     };
   }
 
-  /** Filas pieza por pieza (con datos del sacrificio) y totales, para una DC o una OD. */
-  private async piezasDe(ctx: AuthContext, items: ItemCanal[]) {
+  /** Filas pieza por pieza (con datos del sacrificio) y totales, para una DC o una OD. `animales` se comparte entre órdenes para no repetir lotes. */
+  private async piezasDe(ctx: AuthContext, items: ItemCanal[], animales = new Map<number, Map<string, { codigo: string; sexo: string | null; tipo: string | null }>>()) {
     // Código del animal y sexo salen del informe de la orden de beneficio (una consulta por lote).
     const lotes = [...new Set(items.map((i) => i.canalPieza.evento.ordenBeneficio.reference))];
     const animalPorEvento = new Map<string, { codigo: string; sexo: string | null; tipo: string | null }>();
-    for (const ref of lotes) {
-      const det = await this.informes.detalleOrden(ctx, String(ref)).catch(() => null);
-      det?.animales.forEach((a) => animalPorEvento.set(a.eventoId, { codigo: a.codigo, sexo: a.sexo, tipo: a.tipo }));
+    // Los lotes que faltan se consultan de a 6 en paralelo (cada informe de OB es una consulta pesada).
+    const faltan = lotes.filter((ref) => !animales.has(ref));
+    for (let k = 0; k < faltan.length; k += 6) {
+      await Promise.all(
+        faltan.slice(k, k + 6).map(async (ref) => {
+          const det = await this.informes.detalleOrden(ctx, String(ref)).catch(() => null);
+          animales.set(ref, new Map((det?.animales ?? []).map((a) => [a.eventoId, { codigo: a.codigo, sexo: a.sexo, tipo: a.tipo }])));
+        }),
+      );
     }
+    for (const ref of lotes) animales.get(ref)?.forEach((v, k) => animalPorEvento.set(k, v));
     const piezas = items.map((i, k) => {
       const ev = i.canalPieza.evento;
       const ob = ev.ordenBeneficio;
@@ -253,6 +260,70 @@ export class InformesCanalesService {
     const op = await this.prisma.productionOrder.findFirst({ where: { id: opId, plantId: ctx.plantId, deletedAt: null }, select: { opNumber: true, dispatchOrderId: true } });
     if (!op) throw new NotFoundException('La orden de producción no existe.');
     return this.detalleOD(ctx, op.dispatchOrderId, op.opNumber);
+  }
+
+  /**
+   * Reporte control mermas y frío del Informe desposte (como el de FrigoAPP): para cada OP del
+   * rango de fecha de proceso (y cliente), su OD de traslado de canales a sala pieza por pieza
+   * (lote, fecha de beneficio, código, turno, barcode, producto, peso caliente y frío, merma) y
+   * los días en frío (FrigoAPP: días entre beneficio y despacho menos uno). También van las
+   * canales recibidas de otra planta que se trasladaron en esa OD.
+   */
+  async trasladosDesposte(ctx: AuthContext, desdeParam?: string, hastaParam?: string, cliente?: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
+    if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) throw new BadRequestException('Las fechas deben tener el formato AAAA-MM-DD.');
+    const desde = desdeParam ?? plantToday();
+    const hasta = hastaParam ?? desde;
+    if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
+    const filtroCliente = cliente?.trim() || null;
+    const ops = await this.prisma.productionOrder.findMany({
+      where: { plantId: ctx.plantId, deletedAt: null, processDate: { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) }, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+      // Igual que la tabla del informe: más reciente primero.
+      orderBy: [{ processDate: 'desc' }, { opNumber: 'desc' }],
+      select: {
+        id: true, opNumber: true, processDate: true,
+        cliente: { select: { concepto: true, nit: true } },
+        dispatchOrder: {
+          select: {
+            id: true, odNumber: true,
+            items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
+            canalesRecibidas: {
+              orderBy: [{ despachadoAt: 'asc' }, { codigo: 'asc' }],
+              select: { id: true, codigo: true, lote: true, identificacion: true, barcodeExterno: true, productoExterno: true, fechaBeneficio: true, pesoKg: true, despachoKg: true, despachadoAt: true, createdAt: true, receiptOrder: { select: { receiptNumber: true, processDate: true } } },
+            },
+          },
+        },
+      },
+    });
+    const animales = new Map<number, Map<string, { codigo: string; sexo: string | null; tipo: string | null }>>();
+    // Precarga de una vez los lotes de todas las OD (en paralelo); luego cada orden usa la caché.
+    await this.piezasDe(ctx, ops.flatMap((o) => o.dispatchOrder.items), animales);
+    const diasFrio = (sacrificio: string, despacho: string) => Math.max(0, Math.round((Date.parse(despacho) - Date.parse(sacrificio)) / 86_400_000) - 1);
+    const ordenes = [];
+    for (const op of ops) {
+      const od = op.dispatchOrder;
+      const fecha = d(op.processDate);
+      const { piezas } = await this.piezasDe(ctx, od.items, animales);
+      const filas = [
+        ...piezas.map((p) => ({
+          at: p.at, lote: String(p.lote), fechaSacrificio: p.fechaSacrificio, codigo: p.codigoAnimal, turno: p.turno, barcode: p.precinto, productoCodigo: p.productoCodigo, producto: p.producto,
+          calienteKg: p.calienteKg, frioKg: p.frioKg, mermaKg: p.mermaKg, mermaPct: p.mermaPct, dias: diasFrio(p.fechaSacrificio, fecha),
+        })),
+        ...od.canalesRecibidas.map((r) => {
+          const caliente = Number(r.pesoKg);
+          const frio = r.despachoKg == null ? null : Number(r.despachoKg);
+          const merma = frio == null ? null : r2(caliente - frio);
+          const sacrificio = d(r.fechaBeneficio ?? r.receiptOrder.processDate);
+          return {
+            at: (r.despachadoAt ?? r.createdAt).toISOString(), lote: r.lote?.trim() || `RC${r.receiptOrder.receiptNumber}`, fechaSacrificio: sacrificio, codigo: r.identificacion?.trim() || String(r.codigo), turno: null,
+            barcode: r.barcodeExterno, productoCodigo: null, producto: r.productoExterno?.toUpperCase() ?? 'CANAL RECIBIDA',
+            calienteKg: caliente, frioKg: frio, mermaKg: merma, mermaPct: merma == null || !caliente ? null : r2((merma / caliente) * 100), dias: diasFrio(sacrificio, fecha),
+          };
+        }),
+      ];
+      ordenes.push({ id: op.id, op: op.opNumber, od: od.odNumber, orden: `OP${op.opNumber}-OD${od.odNumber}`, fecha, cliente: op.cliente.concepto, clienteNit: op.cliente.nit, piezas: filas });
+    }
+    return { desde, hasta, cliente: filtroCliente, ordenes };
   }
 
   /** La OD (traslado de canales a proceso) con la forma de una DC de canal fría; `opNumber` = OP desde la que se abrió, si aplica. */

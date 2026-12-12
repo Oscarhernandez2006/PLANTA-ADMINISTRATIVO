@@ -24,6 +24,12 @@ export class DespachoController {
     return this.service.detalleTrasladoOD(user, opId);
   }
 
+  /** Informe desposte → reporte control mermas y frío: las OD de las OP del rango, pieza por pieza. */
+  @Get('traslados-desposte')
+  trasladosDesposte(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
+    return this.service.trasladosDesposte(user, desde, hasta, cliente);
+  }
+
   /** Detalle pieza por pieza de una DC (datos de los reportes de traslado y de despacho a cliente). */
   @Get(':id')
   detalle(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {

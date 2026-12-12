@@ -1,14 +1,21 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Barcode, CalendarDays, FileText, Filter, ListOrdered, LoaderCircle, Lock, LockOpen, ShoppingBasket, Tag, Users, type LucideIcon } from 'lucide-react';
+import { IconoArchivo } from '@/components/icons/IconoArchivo';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
+import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/features/auth/auth-context';
 import { fmtEntero } from '@/features/dashboard/formato';
-import { useInformeDesposte, type FilaDesposte, type FiltroSacrificio } from './api';
+import { botonIcono } from '@/features/ordenes-beneficio/campos';
+import { obtenerMermaFrioDesposte, useInformeDesposte, type FilaDesposte, type FiltroSacrificio } from './api';
+import { generarMermaFrioPorRemisionExcel, generarMermaFrioTotalExcel } from './mermas-frio-export';
+import type { HojaSacrificio } from './sacrificio-excel';
 import { TIPOS, consecutivo, lote, trasladoNo, type ConfigTipo, type TipoInforme } from './tipo-informe';
+import { VistaHoja } from './VistaHoja';
 
 /* 01.6 Informe desposte: lista de órdenes de producción (OP) con su orden de traslado de M.P. a
  * sala (la OD que se pistolea en Canal Fría), como en FrigoAPP: rango de fechas + cliente → tabla.
@@ -26,6 +33,7 @@ const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);
   return new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(y, m - 1, d));
 };
+const botonBarra = (activo: boolean) => cn(botonIcono, !activo && 'cursor-default text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground/60');
 
 // Archivos por orden, con los iconos de FrigoAPP: en el encabezado documento, código de barras y
 // canastilla; en cada fila el documento (informe de producción) y dos etiquetas (detalle de
@@ -51,16 +59,60 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
   const filas = data?.filas ?? [];
   const total = filas.reduce((a, f) => ({ canales: a.canales + f.canales, kgEntrada: a.kgEntrada + f.kgEntrada, etiquetas: a.etiquetas + f.etiquetas }), { canales: 0, kgEntrada: 0, etiquetas: 0 });
 
+  // Reporte control mermas y frío (solo desposte): todas las OD del filtro aplicado en un Excel,
+  // por remisión o total, con vista previa antes de descargar.
+  const { user } = useAuth();
+  const [archivo, setArchivo] = useState<(DocumentoPdf & { titulo: string; hoja: HojaSacrificio }) | null>(null);
+  const [generando, setGenerando] = useState(false);
+  const [errorArchivo, setErrorArchivo] = useState<string | null>(null);
+  const cerrarArchivo = useCallback(() => {
+    setArchivo((a) => {
+      if (a) URL.revokeObjectURL(a.url);
+      return null;
+    });
+    setGenerando(false);
+  }, []);
+  useEffect(() => () => cerrarArchivo(), [cerrarArchivo]);
+  const hayCanales = c.tipo === 'desposte' && total.canales > 0;
+  const generarMermaFrio = async (porRemision: boolean) => {
+    setGenerando(true);
+    setErrorArchivo(null);
+    try {
+      const informe = await obtenerMermaFrioDesposte(filtro);
+      const r = await (porRemision ? generarMermaFrioPorRemisionExcel : generarMermaFrioTotalExcel)(informe, user?.fullName ?? '');
+      const rango = filtro.desde === filtro.hasta ? fmtFecha(filtro.desde) : `${fmtFecha(filtro.desde)} al ${fmtFecha(filtro.hasta)}`;
+      setArchivo({ url: r.url, nombre: r.nombre, hoja: r.hoja, titulo: `Control mermas y frío · ${porRemision ? 'Por remisión' : 'Informe total'} · ${rango}${filtro.cliente ? ` · ${filtro.cliente}` : ''}` });
+    } catch {
+      setErrorArchivo('No se pudo generar el informe. Revisa la conexión con el servidor y vuelve a intentar.');
+    } finally {
+      setGenerando(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
-          <ListOrdered className="size-6" />
-        </span>
-        <div>
-          <p className="text-sm text-muted-foreground">{c.titulo}</p>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{c.tituloLista.replace(/^Lista de ó/, 'Ó')}</h1>
+      <VisorPdf documento={archivo} cargando={generando} titulo={archivo?.titulo ?? 'Generando informe…'} contenido={archivo ? <VistaHoja hoja={archivo.hoja} /> : undefined} onCerrar={cerrarArchivo} />
+      <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
+            <ListOrdered className="size-6" />
+          </span>
+          <div>
+            <p className="text-sm text-muted-foreground">{c.titulo}</p>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{c.tituloLista.replace(/^Lista de ó/, 'Ó')}</h1>
+          </div>
         </div>
+        {c.tipo === 'desposte' && (
+          <div role="toolbar" aria-label="Reporte control mermas y frío" className="-mb-1.5 flex basis-full flex-wrap items-center gap-1 sm:-mb-1 sm:flex-1 sm:basis-auto">
+            <button type="button" title="Control mermas y frío por remisión (Excel): cada OP-OD por separado con su total" aria-label="Reporte control mermas y frío por remisión en Excel" onClick={() => void generarMermaFrio(true)} disabled={!hayCanales || generando} className={botonBarra(hayCanales)}>
+              <IconoArchivo letra="X" />
+            </button>
+            <button type="button" title="Control mermas y frío, informe total (Excel): todas las canales en una sola tabla" aria-label="Reporte control mermas y frío total en Excel" onClick={() => void generarMermaFrio(false)} disabled={!hayCanales || generando} className={botonBarra(hayCanales)}>
+              <IconoArchivo letra="XT" />
+            </button>
+            {errorArchivo && <p className="basis-full text-xs text-destructive">{errorArchivo}</p>}
+          </div>
+        )}
       </header>
 
       <Card className="p-3 sm:p-4">
