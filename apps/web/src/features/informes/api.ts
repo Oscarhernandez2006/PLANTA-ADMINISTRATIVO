@@ -10,15 +10,38 @@ export interface FilaSacrificio {
   procedencia: string | null;
   guias: string[];
   animales: number;
+  machos: number;
+  hembras: number;
   sacrificados: number;
   pieles: number;
+  kgPiel: number;
   piezas: number;
+  /** Animales con al menos una canal pesada. */
+  conCanal: number;
   kgPie: number;
   kgCanal: number;
   rendimiento: number | null;
+  /** Rendimiento histórico del proveedor (120 días antes del rango) y con cuántas órdenes. */
+  referenciaProveedor: { rendimiento: number; ordenes: number } | null;
   estado: string;
   cerrada: boolean;
+  pielesCerrada: boolean;
+  /** Horas que lleva activa (null si ya no está activa). */
+  horasAbierta: number | null;
+  /** Reses tumbadas o canales pesadas en ráfaga: la orden se digitó después desde planilla. */
+  digitadaPosterior: boolean;
   observaciones: string | null;
+}
+
+export interface ResumenPeriodo {
+  desde: string;
+  hasta: string;
+  ordenes: number;
+  reses: number;
+  kgPie: number;
+  kgCanal: number;
+  kgPiel: number;
+  rendimiento: number | null;
 }
 
 export interface InformeSacrificio {
@@ -26,6 +49,8 @@ export interface InformeSacrificio {
   hasta: string;
   cliente: string | null;
   clientes: string[];
+  /** Periodo anterior de la misma duración (para las variaciones del panel). */
+  anterior: ResumenPeriodo;
   filas: FilaSacrificio[];
 }
 
@@ -53,6 +78,8 @@ export interface SacrificioAnimal {
   procedencia: string | null;
   lote: string | null;
   tipo: string | null;
+  /** Sexo de báscula en pie (MACHO/HEMBRA), aparte de la clasificación de la canal. */
+  sexo: string | null;
   canalAnimalTipo: CanalAnimalTipo | null;
   canalTipo: CanalTipo | null;
   conCola: boolean | null;
@@ -91,6 +118,16 @@ export interface DetalleSacrificio {
   pielesCerrada: boolean;
   canalCalienteCerrada: boolean;
   animales: SacrificioAnimal[];
+  /** Últimas 5 órdenes anteriores del mismo proveedor, para comparar esta remesa. */
+  historicoProveedor: {
+    proveedor: string;
+    ordenes: { ob: number; fecha: string; finca: string | null; reses: number; rendimiento: number; pepProm: number }[];
+    reses: number;
+    rendimiento: number;
+    pepProm: number | null;
+    pecProm: number | null;
+    pielPct: number | null;
+  } | null;
   totales: {
     animales: number;
     pepKg: number;

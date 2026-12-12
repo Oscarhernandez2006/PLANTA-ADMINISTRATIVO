@@ -37,18 +37,31 @@ export class InformesService {
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
     const plantId = ctx.plantId;
     const filtroCliente = cliente?.trim() ? cliente.trim() : null;
+    // Periodo anterior de la misma duración, para las variaciones del panel.
+    const dias = Math.round((Date.parse(hasta) - Date.parse(desde)) / 86_400_000) + 1;
+    const sumarDias = (f: string, n: number) => new Date(Date.parse(f) + n * 86_400_000).toISOString().slice(0, 10);
+    const antDesde = sumarDias(desde, -dias);
+    const antHasta = sumarDias(desde, -1);
+    const histDesde = sumarDias(desde, -120);
 
-    const [filas, clientes] = await Promise.all([
+    const [filas, clientes, anterior, historicoProveedor] = await Promise.all([
       this.prisma.$queryRaw<Record<string, unknown>[]>`
         select ob.reference, ob.date, ob.cliente, ob.guias, ob.animal_count, ob.status::text status, ob.observaciones,
-               ob.pieles_cerrada_at, ob.canal_caliente_cerrada_at,
+               ob.pieles_cerrada_at, ob.canal_caliente_cerrada_at, ob.created_at,
                (select string_agg(distinct pe.proveedor, ', ') from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null) proveedor,
                (select string_agg(distinct pe.procedencia, ', ') from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null) procedencia,
                (select coalesce(sum(pe.peso_total_kg), 0) from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null)::float kg_pie,
+               (select count(*) from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null and upper(pe.tipo_animal) like 'MACHO%')::int machos,
+               (select count(*) from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null and upper(pe.tipo_animal) like 'HEMBRA%')::int hembras,
                (select count(*) from orden_beneficio_evento e where e.orden_beneficio_id = ob.id)::int sacrificados,
                (select count(*) from orden_beneficio_evento e where e.orden_beneficio_id = ob.id and e.pielado_at is not null)::int pieles,
+               (select coalesce(sum(e.peso_piel_kg), 0) from orden_beneficio_evento e where e.orden_beneficio_id = ob.id)::float kg_piel,
                (select count(*) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::int piezas,
-               (select coalesce(sum(cp.peso_kg), 0) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::float kg_canal
+               (select count(distinct e.id) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::int con_canal,
+               (select coalesce(sum(cp.peso_kg), 0) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::float kg_canal,
+               (select min(e.stunned_at) from orden_beneficio_evento e where e.orden_beneficio_id = ob.id) box_inicio,
+               (select extract(epoch from max(e.stunned_at) - min(e.stunned_at)) from orden_beneficio_evento e where e.orden_beneficio_id = ob.id)::float box_segundos,
+               (select extract(epoch from max(cp.weighed_at) - min(cp.weighed_at)) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::float canal_segundos
         from orden_beneficio ob
         where ob.plant_id = ${plantId}::uuid and ob.deleted_at is null
           and ob.date between ${plantDateOnly(desde)} and ${plantDateOnly(hasta)}
@@ -56,32 +69,88 @@ export class InformesService {
         order by ob.date desc, ob.reference desc`,
       this.prisma.$queryRaw<{ cliente: string }[]>`
         select distinct cliente from orden_beneficio where plant_id = ${plantId}::uuid and deleted_at is null order by 1`,
+      // Periodo anterior (misma duración): totales para las variaciones del panel.
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        with o as (
+          select ob.id from orden_beneficio ob
+          where ob.plant_id = ${plantId}::uuid and ob.deleted_at is null
+            and ob.date between ${plantDateOnly(antDesde)} and ${plantDateOnly(antHasta)}
+            and (${filtroCliente}::text is null or ob.cliente = ${filtroCliente}))
+        select (select count(*) from o)::int ordenes,
+               (select count(*) from orden_beneficio_evento e where e.orden_beneficio_id in (select id from o))::int reses,
+               (select coalesce(sum(pe.peso_total_kg), 0) from peso_en_pie pe where pe.orden_beneficio_id in (select id from o) and pe.deleted_at is null)::float kg_pie,
+               (select coalesce(sum(cp.peso_kg), 0) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id in (select id from o))::float kg_canal,
+               (select coalesce(sum(e.peso_piel_kg), 0) from orden_beneficio_evento e where e.orden_beneficio_id in (select id from o))::float kg_piel`,
+      // Referencia por proveedor: rendimiento de sus órdenes de los 120 días anteriores al rango.
+      this.prisma.$queryRaw<{ proveedor: string; ordenes: number; rendimiento: number | null }[]>`
+        with o as (
+          select ob.id, (select string_agg(distinct pe.proveedor, ', ') from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null) proveedor,
+                 (select coalesce(sum(pe.peso_total_kg), 0) from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null)::float kg_pie,
+                 (select coalesce(sum(cp.peso_kg), 0) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::float kg_canal
+          from orden_beneficio ob
+          where ob.plant_id = ${plantId}::uuid and ob.deleted_at is null and ob.date between ${plantDateOnly(histDesde)} and ${plantDateOnly(antHasta)})
+        select proveedor, count(*)::int ordenes, (sum(kg_canal) / nullif(sum(kg_pie), 0) * 100)::float rendimiento
+        from o where proveedor is not null and kg_pie > 0 and kg_canal > 0 group by proveedor`,
     ]);
+
+    const ant = anterior[0] ?? {};
+    const antKgPie = num(ant.kg_pie);
+    const antKgCanal = num(ant.kg_canal);
+    const refProveedor = new Map(historicoProveedor.map((h) => [h.proveedor, { ordenes: h.ordenes, rendimiento: h.rendimiento == null ? null : Number(h.rendimiento) }]));
+    const ahora = Date.now();
 
     return {
       desde,
       hasta,
       cliente: filtroCliente,
       clientes: clientes.map((c) => c.cliente),
+      anterior: {
+        desde: antDesde,
+        hasta: antHasta,
+        ordenes: num(ant.ordenes),
+        reses: num(ant.reses),
+        kgPie: antKgPie,
+        kgCanal: antKgCanal,
+        kgPiel: num(ant.kg_piel),
+        rendimiento: antKgPie > 0 && antKgCanal > 0 ? (antKgCanal / antKgPie) * 100 : null,
+      },
       filas: filas.map((f) => {
         const kgPie = num(f.kg_pie);
         const kgCanal = num(f.kg_canal);
+        const sacrificados = num(f.sacrificados);
+        const boxSeg = f.box_segundos == null ? null : num(f.box_segundos);
+        const canalSeg = f.canal_segundos == null ? null : num(f.canal_segundos);
+        const proveedor = f.proveedor ? String(f.proveedor) : null;
+        const ref = proveedor ? refProveedor.get(proveedor) : undefined;
+        const activa = String(f.status) === 'activo';
         return {
           ob: num(f.reference),
           fecha: (f.date as Date).toISOString().slice(0, 10),
           cliente: String(f.cliente),
-          proveedor: f.proveedor ? String(f.proveedor) : null,
+          proveedor,
           procedencia: f.procedencia ? String(f.procedencia) : null,
           guias: (f.guias as string[]) ?? [],
           animales: num(f.animal_count),
-          sacrificados: num(f.sacrificados),
+          machos: num(f.machos),
+          hembras: num(f.hembras),
+          sacrificados,
           pieles: num(f.pieles),
+          kgPiel: num(f.kg_piel),
           piezas: num(f.piezas),
+          /** Animales con al menos una canal pesada. */
+          conCanal: num(f.con_canal),
           kgPie,
           kgCanal,
           rendimiento: kgPie > 0 && kgCanal > 0 ? (kgCanal / kgPie) * 100 : null,
+          /** Rendimiento histórico del proveedor (120 días antes del rango) y con cuántas órdenes. */
+          referenciaProveedor: ref?.rendimiento != null ? { rendimiento: ref.rendimiento, ordenes: ref.ordenes } : null,
           estado: String(f.status),
           cerrada: !!f.canal_caliente_cerrada_at,
+          pielesCerrada: !!f.pieles_cerrada_at,
+          /** Horas que lleva activa desde su creación (solo si sigue activa). */
+          horasAbierta: activa ? Math.floor((ahora - (f.created_at as Date).getTime()) / 3_600_000) : null,
+          // Digitación posterior: 5 o más reses tumbadas (o canales pesadas) en menos de 20 s por res.
+          digitadaPosterior: sacrificados >= 5 && ((boxSeg != null && boxSeg < sacrificados * 20) || (canalSeg != null && num(f.con_canal) >= 5 && canalSeg < num(f.con_canal) * 20)),
           observaciones: f.observaciones ? String(f.observaciones) : null,
         };
       }),
@@ -619,6 +688,41 @@ export class InformesService {
     const pecAmbos = conAmbos.reduce((s, a) => s + a.pecKg!, 0);
     const pecKg = suma('pecKg');
 
+    // Comparación con las últimas 5 órdenes anteriores del mismo proveedor (y finca si coincide).
+    const proveedorOB = camiones[0]?.proveedor ?? animalesPie[0]?.proveedor ?? null;
+    const previas5 = proveedorOB
+      ? await this.prisma.$queryRaw<Record<string, unknown>[]>`
+          with o as (
+            select ob.id, ob.reference, ob.date,
+                   (select string_agg(distinct pe.proveedor, ', ') from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null) proveedor,
+                   (select string_agg(distinct pe.procedencia, ', ') from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null) finca,
+                   (select count(*) from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null)::int reses,
+                   (select coalesce(sum(pe.peso_total_kg), 0) from peso_en_pie pe where pe.orden_beneficio_id = ob.id and pe.deleted_at is null)::float kg_pie,
+                   (select coalesce(sum(cp.peso_kg), 0) from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id where e.orden_beneficio_id = ob.id)::float kg_canal,
+                   (select coalesce(sum(e.peso_piel_kg), 0) from orden_beneficio_evento e where e.orden_beneficio_id = ob.id)::float kg_piel
+            from orden_beneficio ob
+            where ob.plant_id = ${plantId}::uuid and ob.deleted_at is null and ob.id <> ${orden.id}::uuid
+              and (ob.date < ${orden.date} or (ob.date = ${orden.date} and ob.reference < ${orden.reference})))
+          select reference, date, finca, reses, kg_pie, kg_canal, kg_piel from o
+          where proveedor = ${proveedorOB} and kg_pie > 0 and kg_canal > 0
+          order by date desc, reference desc limit 5`
+      : [];
+    const histReses = previas5.reduce((s, p) => s + num(p.reses), 0);
+    const histPie = previas5.reduce((s, p) => s + num(p.kg_pie), 0);
+    const histCanal = previas5.reduce((s, p) => s + num(p.kg_canal), 0);
+    const histPiel = previas5.reduce((s, p) => s + num(p.kg_piel), 0);
+    const historicoProveedor = previas5.length
+      ? {
+          proveedor: proveedorOB,
+          ordenes: previas5.map((p) => ({ ob: num(p.reference), fecha: (p.date as Date).toISOString().slice(0, 10), finca: p.finca ? String(p.finca) : null, reses: num(p.reses), rendimiento: r1((num(p.kg_canal) / num(p.kg_pie)) * 100), pepProm: r1(num(p.kg_pie) / Math.max(1, num(p.reses))) })),
+          reses: histReses,
+          rendimiento: r1((histCanal / histPie) * 100),
+          pepProm: histReses ? r1(histPie / histReses) : null,
+          pecProm: histReses ? r1(histCanal / histReses) : null,
+          pielPct: histPie ? r1((histPiel / histPie) * 100) : null,
+        }
+      : null;
+
     return {
       id: orden.id,
       reference: orden.reference,
@@ -634,6 +738,7 @@ export class InformesService {
       pielesCerrada: !!orden.pielesCerradaAt,
       canalCalienteCerrada: !!orden.canalCalienteCerradaAt,
       animales,
+      historicoProveedor,
       totales: {
         animales: animales.length,
         pepKg: suma('pepKg'),

@@ -1,13 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CircleX, FileText, LoaderCircle, RefreshCw, TrendingUp } from 'lucide-react';
+import { ArrowRight, Check, CircleX, FileText, Handshake, LoaderCircle, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { IconoArchivo } from '@/components/icons/IconoArchivo';
 import { Card } from '@/components/ui/card';
 import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn } from '@/lib/utils';
 import { fmtEntero, fmtPct } from '@/features/dashboard/formato';
 import { useAuth } from '@/features/auth/auth-context';
-import { useDetalleSacrificio, type SacrificioAnimal } from './api';
+import { useDetalleSacrificio, type DetalleSacrificio, type SacrificioAnimal } from './api';
+import { estadisticaPie, generarInformeProveedorPdf, sexos } from './informe-proveedor-export';
 import { generarSacrificioPdf } from './sacrificio-export';
 import { generarSacrificioDetalladoCompletoExcel, generarSacrificioDetalladoExcel, generarSacrificioExcel, generarSacrificioMediasExcel, type HojaSacrificio } from './sacrificio-excel';
 import { generarSacrificioLogisticaPdf } from './sacrificio-logistica-export';
@@ -138,6 +140,16 @@ export function InformeSacrificioDetallePage() {
           >
             <TrendingUp className="size-6" />
           </button>
+          <button
+            type="button"
+            title="Informe para el proveedor (PDF): resumen de la remesa, comparación con sus remesas anteriores y detalle por animal"
+            aria-label="Informe para el proveedor en PDF"
+            aria-disabled={!data}
+            onClick={data ? () => void verPdf('Informe para el proveedor', generarInformeProveedorPdf) : undefined}
+            className={botonBarra(!!data)}
+          >
+            <Handshake className="size-6" />
+          </button>
           <button type="button" title="Actualizar" onClick={() => void refetch()} className={botonBarra(true)}>
             <RefreshCw className={cn('size-6', isFetching && 'animate-spin')} />
           </button>
@@ -181,6 +193,8 @@ export function InformeSacrificioDetallePage() {
             {data.observaciones && <Dato etiqueta="Observaciones" valor={data.observaciones} className="sm:col-span-2 lg:col-span-4" />}
           </Card>
 
+          <FichaRemesa data={data} />
+
           <Card className="overflow-hidden">
             <div className="scrollbar-app overflow-x-auto">
               <table className="w-full text-sm">
@@ -197,6 +211,7 @@ export function InformeSacrificioDetallePage() {
                     <th className="text-right">PEC (kg)</th>
                     <th className="text-right">Piel (kg)</th>
                     <th className="text-right">Rnd. (%)</th>
+                    <th>Ruta</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -224,6 +239,13 @@ export function InformeSacrificioDetallePage() {
 
 function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: number }) {
   const sinPesar = a.pecKg == null;
+  const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' });
+  const pasos: { texto: string; ok: boolean; detalle: string }[] = [
+    { texto: 'Pie', ok: a.pepKg != null, detalle: a.pepKg != null ? `Báscula en pie: ${fmtKg1(a.pepKg)} kg` : 'Sin peso en pie' },
+    { texto: `Box T${a.turno}`, ok: true, detalle: `Sacrificado ${hora(a.stunnedAt)} · turno ${a.turno}` },
+    { texto: 'Piel', ok: a.pielKg != null, detalle: a.pielKg != null ? `Piel: ${fmtKg1(a.pielKg)} kg` : 'Piel sin pesar' },
+    { texto: 'Canal', ok: !sinPesar, detalle: sinPesar ? 'Canal sin pesar' : `Precinto ${a.gancho} · ${a.piezas.map((p) => `${p.pieza === 'canal' ? 'completa' : p.pieza === 'cizq' ? 'izq.' : 'der.'} ${fmtKg1(p.pesoKg)} kg`).join(' + ')}` },
+  ];
   return (
     <tr className={cn('tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2', sinPesar && 'text-muted-foreground')}>
       <td className="font-semibold">{a.turno}</td>
@@ -236,14 +258,169 @@ function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: 
       </td>
       <td>{a.lote ?? `OB${ob}`}</td>
       <td>{titulo(a.tipo)}</td>
-      <td>{a.codigo}</td>
+      <td>
+        <Link to={`/recibo-materia-prima/consultar-animal?codigo=${a.codigo}`} title="Ver la trazabilidad completa del animal" className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          {a.codigo}
+        </Link>
+      </td>
       <td className="text-right">{fmtKg1(a.pepKg)}</td>
       <td className="text-right" title={a.canalTipo ? `${a.canalTipo === 'canal_completa' ? 'Canal completa' : 'Medias canales'}${a.conCola == null ? '' : a.conCola ? ' · con cola' : ' · sin cola'}` : undefined}>
         {sinPesar ? <span className="text-xs">sin pesar</span> : fmtKg1(a.pecKg)}
       </td>
       <td className="text-right">{fmtKg1(a.pielKg)}</td>
       <td className={cn('text-right font-semibold', a.rendimiento != null && a.rendimiento < 48 && 'text-[oklch(0.45_0.12_70)]')}>{a.rendimiento == null ? '—' : a.rendimiento.toFixed(1)}</td>
+      <td>
+        <span className="inline-flex items-center gap-0.5 text-[11px]">
+          {pasos.map((p, i) => (
+            <span key={p.texto} className="inline-flex items-center gap-0.5">
+              {i > 0 && <ArrowRight className="size-3 text-muted-foreground/60" />}
+              <span title={p.detalle} className={cn('inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-medium', p.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-muted text-muted-foreground line-through')}>
+                {p.ok && <Check className="size-3" />}
+                {p.texto}
+              </span>
+            </span>
+          ))}
+        </span>
+      </td>
     </tr>
+  );
+}
+
+/** Resumen visual de la remesa: distribución de pesos, sexos, promedios y comparación con el proveedor. */
+function FichaRemesa({ data }: { data: DetalleSacrificio }) {
+  const e = useMemo(() => estadisticaPie(data), [data]);
+  const sx = useMemo(() => sexos(data), [data]);
+  const bins = useMemo(() => {
+    const pesos = data.animales.map((a) => a.pepKg).filter((x): x is number => x != null && x > 0);
+    if (!pesos.length) return [];
+    const ancho = 25;
+    const ini = Math.floor(Math.min(...pesos) / ancho) * ancho;
+    const fin = Math.floor(Math.max(...pesos) / ancho) * ancho;
+    const out: { rango: string; desde: number; reses: number }[] = [];
+    for (let d = ini; d <= fin; d += ancho) out.push({ rango: `${d}–${d + ancho - 1}`, desde: d, reses: pesos.filter((p) => p >= d && p < d + ancho).length });
+    return out;
+  }, [data]);
+  const t = data.totales;
+  const pielPct = t.pepKg ? (t.pielKg / t.pepKg) * 100 : null;
+  const h = data.historicoProveedor;
+  const dif = h && t.rendimiento != null ? t.rendimiento - h.rendimiento : null;
+  const Comparado = ({ actual, previo, puntos, dec = 0 }: { actual: number | null; previo: number | null; puntos?: boolean; dec?: number }) => {
+    if (actual == null || previo == null) return <span className="text-muted-foreground">—</span>;
+    const d = actual - previo;
+    const Icono = d > 0.05 ? TrendingUp : d < -0.05 ? TrendingDown : Check;
+    return (
+      <span className={cn('inline-flex items-center gap-1 font-semibold', d > 0.05 ? 'text-emerald-700' : d < -0.05 ? 'text-red-700' : 'text-muted-foreground')}>
+        <Icono className="size-3.5" />
+        {d > 0 ? '+' : ''}
+        {d.toFixed(puntos ? 1 : dec)}
+        {puntos ? ' pts' : ''}
+      </span>
+    );
+  };
+  return (
+    <div className="grid gap-5 lg:grid-cols-5">
+      <Card className="p-4 lg:col-span-3">
+        <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+          <h2 className="text-sm font-semibold">Resumen de la remesa</h2>
+          <span className="text-xs text-muted-foreground">
+            {fmtEntero(sx.machos)} machos · {fmtEntero(sx.hembras)} hembras{sx.sinDato ? ` · ${sx.sinDato} sin dato` : ''}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+          <Indicador etiqueta="Peso en pie promedio" valor={e.prom == null ? '—' : `${fmtKg1(e.prom)} kg`} sub={e.desv == null ? undefined : `± ${fmtKg1(e.desv)} · ${fmtKg1(e.min)}–${fmtKg1(e.max)}`} />
+          <Indicador etiqueta="Canal promedio" valor={t.promedioKg == null ? '—' : `${fmtKg1(t.promedioKg)} kg`} sub={`${fmtEntero(t.animales)} reses`} />
+          <Indicador etiqueta="Rendimiento" valor={fmtPct(t.rendimiento)} sub="canal / pie" destacado />
+          <Indicador etiqueta="Piel" valor={pielPct == null ? '—' : `${pielPct.toFixed(1)} %`} sub={`${fmtKg1(t.pielKg)} kg · ${fmtKg1(t.animales ? t.pielKg / t.animales : null)} kg por res`} />
+        </div>
+        {bins.length > 0 && (
+          <div className="mt-3 h-36">
+            <p className="mb-1 text-[11px] uppercase tracking-wide text-muted-foreground">Distribución del peso en pie (kg)</p>
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={bins} margin={{ top: 4, right: 4, bottom: 0, left: -24 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
+                <XAxis dataKey="rango" tick={{ fontSize: 10 }} />
+                <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
+                <Tooltip formatter={(v: number) => [`${v} ${v === 1 ? 'res' : 'reses'}`, '']} labelFormatter={(l) => `${l} kg`} contentStyle={{ fontSize: 12 }} />
+                <Bar dataKey="reses" fill="#006b5b" radius={[4, 4, 0, 0]} maxBarSize={48} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+      </Card>
+      <Card className="p-4 lg:col-span-2">
+        <h2 className="text-sm font-semibold">Comparado con el proveedor</h2>
+        {!h ? (
+          <p className="mt-3 text-sm text-muted-foreground">Es la primera remesa registrada de este proveedor: todavía no hay con qué comparar.</p>
+        ) : (
+          <>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Últimas {h.ordenes.length} remesas de <b>{h.proveedor}</b> · {fmtEntero(h.reses)} reses
+            </p>
+            <div className={cn('mt-3 rounded-xl border px-3 py-2', dif == null ? 'border-border' : Math.abs(dif) <= 1.5 ? 'border-emerald-200 bg-emerald-50' : dif > 0 ? 'border-emerald-300 bg-emerald-50' : 'border-amber-300 bg-amber-50')}>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Rendimiento</span>
+                <Comparado actual={t.rendimiento} previo={h.rendimiento} puntos />
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-2 text-lg font-bold tabular-nums">
+                {fmtPct(t.rendimiento)} <span className="text-sm font-normal text-muted-foreground">esta remesa</span>
+                <span className="text-sm font-normal text-muted-foreground">· {fmtPct(h.rendimiento)} anteriores</span>
+              </div>
+            </div>
+            <table className="mt-3 w-full text-sm tabular-nums">
+              <tbody className="divide-y divide-border">
+                <tr className="[&>td]:py-1.5">
+                  <td className="text-muted-foreground">Peso en pie promedio</td>
+                  <td className="text-right">{e.prom == null ? '—' : `${fmtKg1(e.prom)} kg`}</td>
+                  <td className="text-right text-muted-foreground">{h.pepProm == null ? '—' : `${fmtKg1(h.pepProm)} kg`}</td>
+                  <td className="text-right">
+                    <Comparado actual={e.prom} previo={h.pepProm} dec={1} />
+                  </td>
+                </tr>
+                <tr className="[&>td]:py-1.5">
+                  <td className="text-muted-foreground">Canal promedio</td>
+                  <td className="text-right">{t.promedioKg == null ? '—' : `${fmtKg1(t.promedioKg)} kg`}</td>
+                  <td className="text-right text-muted-foreground">{h.pecProm == null ? '—' : `${fmtKg1(h.pecProm)} kg`}</td>
+                  <td className="text-right">
+                    <Comparado actual={t.promedioKg} previo={h.pecProm} dec={1} />
+                  </td>
+                </tr>
+                <tr className="[&>td]:py-1.5">
+                  <td className="text-muted-foreground">Piel (% del pie)</td>
+                  <td className="text-right">{pielPct == null ? '—' : `${pielPct.toFixed(1)} %`}</td>
+                  <td className="text-right text-muted-foreground">{h.pielPct == null ? '—' : `${h.pielPct.toFixed(1)} %`}</td>
+                  <td className="text-right">
+                    <Comparado actual={pielPct} previo={h.pielPct} puntos />
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <ul className="mt-3 space-y-1 text-xs text-muted-foreground">
+              {h.ordenes.map((o) => (
+                <li key={o.ob} className="flex items-center justify-between gap-2">
+                  <Link to={`/recibo-materia-prima/informe-sacrificio/${o.ob}`} className="text-primary hover:underline">
+                    OB{o.ob}
+                  </Link>
+                  <span className="truncate">
+                    {fmtFecha(o.fecha)} · {o.finca ?? '—'} · {o.reses} reses
+                  </span>
+                  <span className="font-semibold tabular-nums text-foreground">{o.rendimiento.toFixed(1)} %</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Indicador({ etiqueta, valor, sub, destacado }: { etiqueta: string; valor: string; sub?: string; destacado?: boolean }) {
+  return (
+    <div className={cn('rounded-xl border border-border px-3 py-2', destacado && 'border-primary/30 bg-primary/5')}>
+      <p className="text-[11px] uppercase tracking-wide text-muted-foreground">{etiqueta}</p>
+      <p className={cn('text-xl font-bold tabular-nums', destacado && 'text-primary')}>{valor}</p>
+      {sub && <p className="text-[11px] text-muted-foreground">{sub}</p>}
+    </div>
   );
 }
 
