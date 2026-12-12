@@ -124,11 +124,11 @@ export function InformeSacrificioPage() {
                   <th>Proveedor</th>
                   <th>Procedencia</th>
                   <th>Guía</th>
-                  <th className="text-right">Animales</th>
-                  <th className="text-right">Sacrificados</th>
-                  <th className="text-right">Canales</th>
-                  <th className="text-right">Kg en pie</th>
-                  <th className="text-right">Kg canal</th>
+                  <th className="text-right">N.º animales</th>
+                  <th className="text-right">N.º sacrificados</th>
+                  <th className="text-right">N.º canales</th>
+                  <th className="text-right">Total peso pie</th>
+                  <th className="text-right">Total peso canal</th>
                   <th className="text-right">Rend.</th>
                   <th className="text-right">Estado</th>
                 </tr>
