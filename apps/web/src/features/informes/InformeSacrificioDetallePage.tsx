@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowRight, Check, CircleX, FileText, Handshake, LoaderCircle, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
+import { Check, CircleX, FileText, Handshake, LoaderCircle, RefreshCw, TrendingDown, TrendingUp } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { IconoArchivo } from '@/components/icons/IconoArchivo';
 import { Card } from '@/components/ui/card';
@@ -211,7 +211,6 @@ export function InformeSacrificioDetallePage() {
                     <th className="text-right">PEC (kg)</th>
                     <th className="text-right">Piel (kg)</th>
                     <th className="text-right">Rnd. (%)</th>
-                    <th>Ruta</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -239,13 +238,6 @@ export function InformeSacrificioDetallePage() {
 
 function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: number }) {
   const sinPesar = a.pecKg == null;
-  const hora = (iso: string) => new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' });
-  const pasos: { texto: string; ok: boolean; detalle: string }[] = [
-    { texto: 'Pie', ok: a.pepKg != null, detalle: a.pepKg != null ? `Báscula en pie: ${fmtKg1(a.pepKg)} kg` : 'Sin peso en pie' },
-    { texto: `Box T${a.turno}`, ok: true, detalle: `Sacrificado ${hora(a.stunnedAt)} · turno ${a.turno}` },
-    { texto: 'Piel', ok: a.pielKg != null, detalle: a.pielKg != null ? `Piel: ${fmtKg1(a.pielKg)} kg` : 'Piel sin pesar' },
-    { texto: 'Canal', ok: !sinPesar, detalle: sinPesar ? 'Canal sin pesar' : `Precinto ${a.gancho} · ${a.piezas.map((p) => `${p.pieza === 'canal' ? 'completa' : p.pieza === 'cizq' ? 'izq.' : 'der.'} ${fmtKg1(p.pesoKg)} kg`).join(' + ')}` },
-  ];
   return (
     <tr className={cn('tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2', sinPesar && 'text-muted-foreground')}>
       <td className="font-semibold">{a.turno}</td>
@@ -269,19 +261,6 @@ function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: 
       </td>
       <td className="text-right">{fmtKg1(a.pielKg)}</td>
       <td className={cn('text-right font-semibold', a.rendimiento != null && a.rendimiento < 48 && 'text-[oklch(0.45_0.12_70)]')}>{a.rendimiento == null ? '—' : a.rendimiento.toFixed(1)}</td>
-      <td>
-        <span className="inline-flex items-center gap-0.5 text-[11px]">
-          {pasos.map((p, i) => (
-            <span key={p.texto} className="inline-flex items-center gap-0.5">
-              {i > 0 && <ArrowRight className="size-3 text-muted-foreground/60" />}
-              <span title={p.detalle} className={cn('inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-medium', p.ok ? 'bg-emerald-50 text-emerald-800' : 'bg-muted text-muted-foreground line-through')}>
-                {p.ok && <Check className="size-3" />}
-                {p.texto}
-              </span>
-            </span>
-          ))}
-        </span>
-      </td>
     </tr>
   );
 }

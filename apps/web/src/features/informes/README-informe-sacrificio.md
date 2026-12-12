@@ -30,13 +30,12 @@ despacho de canales, días en cava) no va en este módulo**: vive en Despacho �
 
 **Detalle de la orden** (`InformeSacrificioDetallePage.tsx`, API `GET /informes/sacrificio/:ob`)
 
-- Filas en el orden de sacrificio (turno del Box); sin columna "No.".
+- Filas en el orden de sacrificio (turno del Box); sin columna "No."; el código del animal enlaza a
+  Consultar animal (trazabilidad completa).
 - Ficha de la remesa: peso en pie promedio ± desviación, canal promedio, rendimiento, piel (% del
   pie y kg por res), machos/hembras y distribución de pesos en pie (histograma de 25 kg).
 - Comparación con las últimas 5 remesas del mismo proveedor (`historicoProveedor`): rendimiento,
   peso en pie, canal y piel, con la lista de esas OB.
-- Ruta por animal: Pie → Box (turno y hora) → Piel → Canal (precinto y piezas), con lo que falta
-  tachado; el código del animal enlaza a Consultar animal (trazabilidad completa).
 - **Informe para el proveedor** en PDF (`informe-proveedor-export.ts`, icono del apretón de manos):
   datos de la remesa, resumen, comparación con sus remesas anteriores y detalle por animal, listo
   para enviar por WhatsApp.
