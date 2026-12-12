@@ -222,3 +222,59 @@ export function useDetalleDCPosta(id: string | undefined) {
     enabled: !!id,
   });
 }
+
+/* Consolidados de todas las órdenes del filtro (Excel por remisión / total). */
+
+export interface PiezaConsolidado {
+  /** Momento en que se pistoleó la pieza. */
+  at: string;
+  lote: string;
+  fechaSacrificio: string;
+  codigo: string | null;
+  turno: number | null;
+  barcode: string | null;
+  productoCodigo: string | null;
+  producto: string;
+  calienteKg: number;
+  frioKg: number | null;
+  mermaKg: number | null;
+  mermaPct: number | null;
+  /** Días en frío (FrigoAPP: días entre beneficio y despacho menos uno). */
+  dias: number;
+}
+
+export interface OrdenConsolidadoCanales {
+  id: string;
+  /** 'DC42' u 'OD12 (OP11)'. */
+  orden: string;
+  fecha: string;
+  cliente: string;
+  clienteNit: string | null;
+  destino: string;
+  direccion: string | null;
+  ciudad: string | null;
+  piezas: PiezaConsolidado[];
+}
+
+export interface ConsolidadoCanales {
+  tipo: TipoCanalDC;
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  ordenes: OrdenConsolidadoCanales[];
+}
+
+export async function obtenerConsolidadoCanales(tipo: TipoCanalDC, f: FiltroDC) {
+  return (await api.get<ConsolidadoCanales>('/despacho/informes/canales/consolidado', { params: { tipo, desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data;
+}
+
+export interface ConsolidadoProductos {
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  ordenes: DetalleDCPosta[];
+}
+
+export async function obtenerConsolidadoProductos(f: FiltroDC) {
+  return (await api.get<ConsolidadoProductos>('/despacho/informes/productos/consolidado', { params: { desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data;
+}

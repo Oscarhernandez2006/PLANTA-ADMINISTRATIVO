@@ -9,7 +9,9 @@ import { cn } from '@/lib/utils';
 import { plantToday } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { TIPOS_DC, useListaDC, type FiltroDC, type TipoCanalDC } from './api';
+import { obtenerConsolidadoCanales, TIPOS_DC, useListaDC, type FiltroDC, type TipoCanalDC } from './api';
+import { BarraConsolidado } from './BarraConsolidado';
+import { generarConsolidadoCanalesExcel } from './consolidado-export';
 
 /* 08A Despacho → 01.7 Informes → Canal caliente / Canal fría: la "Lista de órdenes de despacho"
  * de FrigoAPP (DC No., cliente, destino, tipo, fecha de proceso, estado) por rango de fecha y
@@ -40,14 +42,22 @@ function InformeCanalesBase({ tipo }: { tipo: TipoCanalDC }) {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
-          <FileText className="size-6" />
-        </span>
-        <div>
-          <p className="text-sm text-muted-foreground">Despacho · Informes</p>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Órdenes de despacho · {c.nombre}</h1>
+      <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
+            <FileText className="size-6" />
+          </span>
+          <div>
+            <p className="text-sm text-muted-foreground">Despacho · Informes</p>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Órdenes de despacho · {c.nombre}</h1>
+          </div>
         </div>
+        <BarraConsolidado
+          titulo={tipo === 'frio' ? 'Control mermas y frío' : 'Despacho de canal caliente'}
+          filtro={filtro}
+          habilitado={totalPiezas > 0}
+          generar={async (f, operario, modo) => generarConsolidadoCanalesExcel(await obtenerConsolidadoCanales(tipo, f), operario, modo)}
+        />
       </header>
 
       <Card className="p-3 sm:p-4">

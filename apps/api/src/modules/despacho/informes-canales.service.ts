@@ -263,67 +263,92 @@ export class InformesCanalesService {
   }
 
   /**
-   * Reporte control mermas y frío del Informe desposte (como el de FrigoAPP): para cada OP del
-   * rango de fecha de proceso (y cliente), su OD de traslado de canales a sala pieza por pieza
-   * (lote, fecha de beneficio, código, turno, barcode, producto, peso caliente y frío, merma) y
-   * los días en frío (FrigoAPP: días entre beneficio y despacho menos uno). También van las
-   * canales recibidas de otra planta que se trasladaron en esa OD.
+   * Consolidado "Reporte control mermas y frío" (como el de FrigoAPP) de todas las órdenes del
+   * filtro: las DC del tipo (y en frío también las OD de traslado de canales a proceso), pieza por
+   * pieza, con datos del sacrificio, precinto, pesos caliente/frío, merma y días en frío.
    */
-  async trasladosDesposte(ctx: AuthContext, desdeParam?: string, hastaParam?: string, cliente?: string) {
-    await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
+  async consolidado(ctx: AuthContext, tipoParam: string, desdeParam?: string, hastaParam?: string, cliente?: string) {
+    const { tipo, modulo } = this.tipoDe(tipoParam);
+    await asegurarModulo(this.prisma, ctx, modulo);
     if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) throw new BadRequestException('Las fechas deben tener el formato AAAA-MM-DD.');
     const desde = desdeParam ?? plantToday();
     const hasta = hastaParam ?? desde;
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
     const filtroCliente = cliente?.trim() || null;
-    const ops = await this.prisma.productionOrder.findMany({
-      where: { plantId: ctx.plantId, deletedAt: null, processDate: { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) }, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
-      // Igual que la tabla del informe: más reciente primero.
-      orderBy: [{ processDate: 'desc' }, { opNumber: 'desc' }],
-      select: {
-        id: true, opNumber: true, processDate: true,
-        cliente: { select: { concepto: true, nit: true } },
-        dispatchOrder: {
-          select: {
-            id: true, odNumber: true,
-            items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
-            canalesRecibidas: {
-              orderBy: [{ despachadoAt: 'asc' }, { codigo: 'asc' }],
-              select: { id: true, codigo: true, lote: true, identificacion: true, barcodeExterno: true, productoExterno: true, fechaBeneficio: true, pesoKg: true, despachoKg: true, despachadoAt: true, createdAt: true, receiptOrder: { select: { receiptNumber: true, processDate: true } } },
-            },
-          },
+    const rango = { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) };
+    const [dcs, ods] = await Promise.all([
+      this.prisma.canalDispatchOrder.findMany({
+        where: { plantId: ctx.plantId, tipo, deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+        orderBy: [{ processDate: 'desc' }, { dcNumber: 'desc' }],
+        select: {
+          id: true, dcNumber: true, processDate: true, createdAt: true,
+          cliente: { select: { concepto: true, nit: true, direccion: true, ciudad: true } },
+          puntoEnvio: { select: { razonSocial: true, direccion: true, municipio: true, departamento: true } },
+          tienda: { select: { codigo: true, nombre: true } },
+          items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
+          canalesRecibidas: { orderBy: [{ despachadoAt: 'asc' }, { codigo: 'asc' }], select: canalRecibidaSelect },
         },
-      },
-    });
+      }),
+      tipo === 'frio'
+        ? this.prisma.dispatchOrder.findMany({
+            where: { plantId: ctx.plantId, deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
+            orderBy: [{ processDate: 'desc' }, { odNumber: 'desc' }],
+            select: {
+              id: true, odNumber: true, processDate: true, createdAt: true,
+              cliente: { select: { concepto: true, nit: true } },
+              productionOrders: { where: { deletedAt: null }, select: { opNumber: true }, orderBy: { opNumber: 'asc' } },
+              items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
+              canalesRecibidas: { orderBy: [{ despachadoAt: 'asc' }, { codigo: 'asc' }], select: canalRecibidaSelect },
+            },
+          })
+        : [],
+    ]);
+    // Los lotes de todas las órdenes se consultan una sola vez (caché compartida).
     const animales = new Map<number, Map<string, { codigo: string; sexo: string | null; tipo: string | null }>>();
-    // Precarga de una vez los lotes de todas las OD (en paralelo); luego cada orden usa la caché.
-    await this.piezasDe(ctx, ops.flatMap((o) => o.dispatchOrder.items), animales);
+    await this.piezasDe(ctx, [...dcs, ...ods].flatMap((o) => o.items), animales);
     const diasFrio = (sacrificio: string, despacho: string) => Math.max(0, Math.round((Date.parse(despacho) - Date.parse(sacrificio)) / 86_400_000) - 1);
-    const ordenes = [];
-    for (const op of ops) {
-      const od = op.dispatchOrder;
-      const fecha = d(op.processDate);
-      const { piezas } = await this.piezasDe(ctx, od.items, animales);
-      const filas = [
+    const filasDe = async (items: ItemCanal[], recibidas: CanalRecibida[], fecha: string) => {
+      const { piezas } = await this.piezasDe(ctx, items, animales);
+      return [
         ...piezas.map((p) => ({
-          at: p.at, lote: String(p.lote), fechaSacrificio: p.fechaSacrificio, codigo: p.codigoAnimal, turno: p.turno, barcode: p.precinto, productoCodigo: p.productoCodigo, producto: p.producto,
+          at: p.at, lote: String(p.lote), fechaSacrificio: p.fechaSacrificio, codigo: p.codigoAnimal, turno: p.turno as number | null, barcode: p.precinto, productoCodigo: p.productoCodigo as string | null, producto: p.producto,
           calienteKg: p.calienteKg, frioKg: p.frioKg, mermaKg: p.mermaKg, mermaPct: p.mermaPct, dias: diasFrio(p.fechaSacrificio, fecha),
         })),
-        ...od.canalesRecibidas.map((r) => {
+        ...recibidas.map((r) => {
           const caliente = Number(r.pesoKg);
           const frio = r.despachoKg == null ? null : Number(r.despachoKg);
           const merma = frio == null ? null : r2(caliente - frio);
           const sacrificio = d(r.fechaBeneficio ?? r.receiptOrder.processDate);
           return {
-            at: (r.despachadoAt ?? r.createdAt).toISOString(), lote: r.lote?.trim() || `RC${r.receiptOrder.receiptNumber}`, fechaSacrificio: sacrificio, codigo: r.identificacion?.trim() || String(r.codigo), turno: null,
-            barcode: r.barcodeExterno, productoCodigo: null, producto: r.productoExterno?.toUpperCase() ?? 'CANAL RECIBIDA',
+            at: (r.despachadoAt ?? r.createdAt).toISOString(), lote: r.lote?.trim() || `RC${r.receiptOrder.receiptNumber}`, fechaSacrificio: sacrificio, codigo: r.identificacion?.trim() || String(r.codigo), turno: null as number | null,
+            barcode: r.barcodeExterno, productoCodigo: null as string | null, producto: r.productoExterno?.toUpperCase() ?? 'CANAL RECIBIDA',
             calienteKg: caliente, frioKg: frio, mermaKg: merma, mermaPct: merma == null || !caliente ? null : r2((merma / caliente) * 100), dias: diasFrio(sacrificio, fecha),
           };
         }),
       ];
-      ordenes.push({ id: op.id, op: op.opNumber, od: od.odNumber, orden: `OP${op.opNumber}-OD${od.odNumber}`, fecha, cliente: op.cliente.concepto, clienteNit: op.cliente.nit, piezas: filas });
+    };
+    const ordenes = [];
+    for (const o of dcs) {
+      const fecha = d(o.processDate);
+      const p = o.puntoEnvio;
+      ordenes.push({
+        id: o.id, orden: `DC${o.dcNumber}`, fecha, creadaAt: o.createdAt, cliente: o.cliente.concepto, clienteNit: o.cliente.nit,
+        destino: p?.razonSocial ?? (o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : 'PRINCIPAL'),
+        direccion: p?.direccion ?? o.cliente.direccion ?? null,
+        ciudad: p ? [p.municipio, p.departamento].filter(Boolean).join(' / ') || null : (o.cliente.ciudad ?? null),
+        piezas: await filasDe(o.items, o.canalesRecibidas, fecha),
+      });
     }
-    return { desde, hasta, cliente: filtroCliente, ordenes };
+    for (const o of ods) {
+      const fecha = d(o.processDate);
+      ordenes.push({
+        id: o.id, orden: `OD${o.odNumber}${o.productionOrders.length ? ` (${o.productionOrders.map((x) => `OP${x.opNumber}`).join(', ')})` : ''}`, fecha, creadaAt: o.createdAt, cliente: o.cliente.concepto, clienteNit: o.cliente.nit,
+        destino: 'DESPACHO DE M.P A PROCESO', direccion: 'SALA DE PROCESO', ciudad: 'MALAMBO / ATLÁNTICO',
+        piezas: await filasDe(o.items, o.canalesRecibidas, fecha),
+      });
+    }
+    ordenes.sort((a, b) => b.fecha.localeCompare(a.fecha) || b.creadaAt.getTime() - a.creadaAt.getTime());
+    return { tipo, desde, hasta, cliente: filtroCliente, ordenes: ordenes.map(({ creadaAt: _c, ...o }) => o) };
   }
 
   /** La OD (traslado de canales a proceso) con la forma de una DC de canal fría; `opNumber` = OP desde la que se abrió, si aplica. */
@@ -371,3 +396,10 @@ const itemCanalSelect = {
   canalPieza: { select: { pieza: true, turno: true, pesoKg: true, evento: { select: { id: true, sequence: true, canalTipo: true, canalAnimalTipo: true, ordenBeneficio: { select: { reference: true, date: true, cliente: true } } } } } },
 } as const;
 type ItemCanal = Prisma.DispatchOrderItemGetPayload<{ select: typeof itemCanalSelect }>;
+
+/** Canal recibida de otra planta que salió en la orden (se pistolea con su barcode original). */
+const canalRecibidaSelect = {
+  id: true, codigo: true, lote: true, identificacion: true, barcodeExterno: true, productoExterno: true, fechaBeneficio: true, pesoKg: true, despachoKg: true, despachadoAt: true, createdAt: true,
+  receiptOrder: { select: { receiptNumber: true, processDate: true } },
+} as const;
+type CanalRecibida = Prisma.CanalReceiptItemGetPayload<{ select: typeof canalRecibidaSelect }>;

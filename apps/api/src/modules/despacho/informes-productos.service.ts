@@ -107,6 +107,20 @@ export class InformesProductosService {
     };
   }
 
+  /**
+   * Consolidado de todas las órdenes del filtro (DC de posta y OT a proceso) con su detalle
+   * empaque por empaque, para el Excel por remisión / total de Despacho → Informes → Productos.
+   */
+  async consolidado(ctx: AuthContext, desdeParam?: string, hastaParam?: string, cliente?: string) {
+    const lista = await this.listar(ctx, desdeParam, hastaParam, cliente);
+    const ordenes = [];
+    // De a 5 en paralelo: cada detalle es una consulta grande.
+    for (let k = 0; k < lista.filas.length; k += 5) {
+      ordenes.push(...(await Promise.all(lista.filas.slice(k, k + 5).map((f) => this.detalle(ctx, f.id)))));
+    }
+    return { desde: lista.desde, hasta: lista.hasta, cliente: lista.cliente, ordenes };
+  }
+
   async detalle(ctx: AuthContext, id: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_PRODUCTOS);
     const o = await this.prisma.canalDispatchOrder.findFirst({

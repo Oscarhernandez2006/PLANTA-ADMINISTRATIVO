@@ -8,7 +8,9 @@ import { Input } from '@/components/ui/input';
 import { cn, plantToday } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { useListaDCPosta, type FiltroDC } from './api';
+import { obtenerConsolidadoProductos, useListaDCPosta, type FiltroDC } from './api';
+import { BarraConsolidado } from './BarraConsolidado';
+import { generarConsolidadoProductosExcel } from './consolidado-export';
 
 /* 08A Despacho → 01.7 Informes → Productos: las órdenes de despacho de posta (productos
  * empacados: canastillas, etiquetas de desposte y acondicionamiento) por rango de fecha y
@@ -34,14 +36,17 @@ export function InformeProductosPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <header className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
-          <Package className="size-6" />
-        </span>
-        <div>
-          <p className="text-sm text-muted-foreground">Despacho · Informes</p>
-          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Órdenes de despacho · Productos</h1>
+      <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
+        <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
+            <Package className="size-6" />
+          </span>
+          <div>
+            <p className="text-sm text-muted-foreground">Despacho · Informes</p>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Órdenes de despacho · Productos</h1>
+          </div>
         </div>
+        <BarraConsolidado titulo="Despacho de productos" filtro={filtro} habilitado={tot.empaques > 0} generar={async (f, operario, modo) => generarConsolidadoProductosExcel(await obtenerConsolidadoProductos(f), operario, modo)} />
       </header>
 
       <Card className="p-3 sm:p-4">

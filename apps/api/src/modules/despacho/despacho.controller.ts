@@ -24,10 +24,10 @@ export class DespachoController {
     return this.service.detalleTrasladoOD(user, opId);
   }
 
-  /** Informe desposte → reporte control mermas y frío: las OD de las OP del rango, pieza por pieza. */
-  @Get('traslados-desposte')
-  trasladosDesposte(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
-    return this.service.trasladosDesposte(user, desde, hasta, cliente);
+  /** Consolidado "control mermas y frío" de todas las órdenes del filtro (Excel por remisión / total). */
+  @Get('consolidado')
+  consolidado(@CurrentUser() user: AuthContext, @Query('tipo') tipo = 'caliente', @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
+    return this.service.consolidado(user, tipo, desde, hasta, cliente);
   }
 
   /** Detalle pieza por pieza de una DC (datos de los reportes de traslado y de despacho a cliente). */
@@ -46,6 +46,12 @@ export class DespachoProductosController {
   @Get()
   listar(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
     return this.service.listar(user, desde, hasta, cliente);
+  }
+
+  /** Consolidado de todas las órdenes del filtro con su detalle (Excel por remisión / total). */
+  @Get('consolidado')
+  consolidado(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
+    return this.service.consolidado(user, desde, hasta, cliente);
   }
 
   @Get(':id')
