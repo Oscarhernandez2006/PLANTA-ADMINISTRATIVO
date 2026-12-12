@@ -186,7 +186,7 @@ export function InformeSacrificioDetallePage() {
               <table className="w-full text-sm">
                 <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                   <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2.5 [&>th]:font-semibold">
-                    <th>No.</th>
+                    <th>Turno</th>
                     <th>Fecha</th>
                     <th>Proveedor</th>
                     <th>Finca</th>
@@ -194,7 +194,6 @@ export function InformeSacrificioDetallePage() {
                     <th>Tipo</th>
                     <th>Animal</th>
                     <th className="text-right">PEP (kg)</th>
-                    <th className="text-right">Turno</th>
                     <th className="text-right">PEC (kg)</th>
                     <th className="text-right">Piel (kg)</th>
                     <th className="text-right">Rnd. (%)</th>
@@ -227,7 +226,7 @@ function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: 
   const sinPesar = a.pecKg == null;
   return (
     <tr className={cn('tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2', sinPesar && 'text-muted-foreground')}>
-      <td className="font-semibold">{String(a.sequence).padStart(2, '0')}</td>
+      <td className="font-semibold">{a.turno}</td>
       <td>{fmtFecha(fecha)}</td>
       <td className="max-w-44 truncate" title={a.proveedor ?? undefined}>
         {a.proveedor ?? '—'}
@@ -239,7 +238,6 @@ function FilaAnimal({ a, fecha, ob }: { a: SacrificioAnimal; fecha: string; ob: 
       <td>{titulo(a.tipo)}</td>
       <td>{a.codigo}</td>
       <td className="text-right">{fmtKg1(a.pepKg)}</td>
-      <td className="text-right">{a.turno}</td>
       <td className="text-right" title={a.canalTipo ? `${a.canalTipo === 'canal_completa' ? 'Canal completa' : 'Medias canales'}${a.conCola == null ? '' : a.conCola ? ' · con cola' : ' · sin cola'}` : undefined}>
         {sinPesar ? <span className="text-xs">sin pesar</span> : fmtKg1(a.pecKg)}
       </td>

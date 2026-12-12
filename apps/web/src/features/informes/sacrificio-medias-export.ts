@@ -104,10 +104,10 @@ export async function generarSacrificioMediasPdf(d: DetalleSacrificio, operario:
     ],
     ['GUÍA', 'HORA', 'REF.', 'CÓDIGO', 'TURNO', 'BARCODE', 'TIPO', 'PIEZA', 'PEP(kg)', 'PEC(kg)', 'PIEL(kg)'],
   ];
-  const body = d.animales.map((a) => {
+  const body = d.animales.map((a, i) => {
     const piezas = a.piezas.length ? a.piezas : [null];
     return [
-      a.sequence,
+      i + 1,
       a.guia ?? '—',
       hora(a.stunnedAt),
       a.referencia ?? '—',

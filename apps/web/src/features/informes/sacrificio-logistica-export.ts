@@ -71,8 +71,8 @@ export async function generarSacrificioLogisticaPdf(d: DetalleSacrificio, operar
       14: { cellWidth: 18 },
     },
     head,
-    body: d.animales.map((a) => [
-      a.sequence,
+    body: d.animales.map((a, i) => [
+      i + 1,
       a.guia ?? '—',
       hora(a.stunnedAt),
       a.referencia ?? '—',

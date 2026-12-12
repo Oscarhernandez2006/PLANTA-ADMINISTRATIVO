@@ -44,8 +44,9 @@ export const pad = (n: number, w = 2) => String(n).padStart(w, '0');
 
 /** Filas del informe (iguales en pantalla, PDF y Excel). */
 export function filasSacrificio(d: DetalleSacrificio) {
-  return d.animales.map((a) => ({
-    no: a.sequence,
+  return d.animales.map((a, i) => ({
+    // Número de fila (el informe va en orden de sacrificio); el animal se identifica por su código.
+    no: i + 1,
     ref: a.referencia ?? '—',
     tipo: a.tipo ?? '—',
     // Código del animal tomado en báscula en pie (año + semana + consecutivo semanal).

@@ -116,9 +116,9 @@ export function hojaSacrificio(d: DetalleSacrificio, operario: string): HojaSacr
   vacia();
   fila(lbl('No.', { rowSpan: 2 }), lbl('SACRIFICIO', { span: 3 }), lbl('ANIMAL', { span: 3 }), lbl('PESAJE', { span: 3 }), lbl('RND(%)', { rowSpan: 2 }), lbl('LOGÍSTICA', { span: 3 }));
   fila(...['GUÍA', 'HORA', 'REF.', 'TIPO', 'CÓDIGO', 'TURNO', 'PEP(kg)', 'PEC(kg)', 'PIEL(kg)', 'OBSERVACIÓN', 'UBICACIÓN', 'DESTINO'].map((t) => lbl(t)));
-  for (const a of d.animales) {
+  for (const [i, a] of d.animales.entries()) {
     fila(
-      { valor: a.sequence },
+      { valor: i + 1 },
       { valor: a.guia ?? '—' },
       { valor: hora(a.stunnedAt) },
       { valor: a.referencia ?? '—' },
@@ -182,10 +182,10 @@ export function hojaSacrificioMedias(d: DetalleSacrificio, operario: string): Ho
   vacia();
   fila(lbl('No.', { rowSpan: 2 }), lbl('SACRIFICIO', { span: 3 }), lbl('ANIMAL', { span: 5 }), lbl('PESAJE', { span: 3 }), lbl('DESTINO', { rowSpan: 2 }));
   fila(...['GUÍA', 'HORA', 'REF.', 'CÓDIGO', 'TURNO', 'BARCODE', 'TIPO', 'PIEZA', 'PEP(kg)', 'PEC(kg)', 'PIEL(kg)'].map((t) => lbl(t)));
-  for (const a of d.animales) {
+  for (const [i, a] of d.animales.entries()) {
     const piezas = a.piezas.length ? a.piezas : [null];
     fila(
-      { valor: a.sequence },
+      { valor: i + 1 },
       { valor: a.guia ?? '—' },
       { valor: hora(a.stunnedAt) },
       { valor: a.referencia ?? '—' },
@@ -282,11 +282,11 @@ export function hojaSacrificioDetallado(d: DetalleSacrificio, operario: string, 
     ].map((t) => lbl(t)),
   );
   const mermas: number[] = [];
-  for (const a of d.animales) {
+  for (const [i, a] of d.animales.entries()) {
     const mermaPct = a.mermaFrioKg != null && a.pecKg ? r1((a.mermaFrioKg / a.pecKg) * 100) : null;
     if (mermaPct != null) mermas.push(mermaPct);
     fila(
-      { valor: a.sequence },
+      { valor: i + 1 },
       { valor: a.destino ?? d.cliente },
       { valor: hora(a.stunnedAt) },
       { valor: a.tipo ?? '—' },
