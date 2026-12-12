@@ -608,6 +608,9 @@ export class InformesService {
         destino: unicos(piezas.map((p) => p.destino)),
       };
     });
+    // En el orden en que se sacrificaron (turno del Box = orden del riel, Pieles y Canal Caliente),
+    // no en el de la báscula en pie: así la columna Turno va 1, 2, 3… en pantalla, PDF y Excel.
+    animales.sort((a, b) => a.turno - b.turno || a.sequence - b.sequence);
 
     const suma = (k: 'pepKg' | 'pecKg' | 'pecfKg' | 'pielKg') => r1(animales.reduce((s, a) => s + (a[k] ?? 0), 0));
     // El rendimiento total solo cuenta animales con PEP y PEC.
