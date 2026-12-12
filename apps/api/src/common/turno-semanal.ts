@@ -68,14 +68,13 @@ export function consecutivoBasesSemana(db: Db, plantId: string, dates: Date[]) {
 }
 
 /**
- * Turno diario de un animal: base del día (animales de las órdenes previas de ese día, por
- * referencia) + su número en la orden (No., orden de la báscula en pie), que es el orden en que
- * entran. No depende del orden en que se toquen las tarjetas en el Box; `turnoDia` guardado por
- * versiones anteriores (orden de toque) se ignora.
+ * Turno diario de un animal tumbado: el que asignó el Box al tumbarlo
+ * (`turnoDia`, orden real de sacrificio en el día). Eventos anteriores a esa
+ * columna no lo tienen: se usa base del día + secuencia, como antes.
  */
 export function turnoDiario(
   evento: { turnoDia?: number | null; sequence: number },
   baseDia: number | undefined,
 ) {
-  return (baseDia ?? 0) + evento.sequence;
+  return evento.turnoDia ?? (baseDia ?? 0) + evento.sequence;
 }
