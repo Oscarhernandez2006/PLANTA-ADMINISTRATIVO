@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -6,6 +6,7 @@ import { InformesService } from './informes.service';
 import { TrazabilidadService } from './trazabilidad.service';
 import { InformeAcondicionamientoService } from './informe-acondicionamiento.service';
 import { ConsolidadoHistoricoService } from './consolidado-historico.service';
+import { InformeDesposteService } from './informe-desposte.service';
 import { EditarHistoricoDto } from './consolidado-historico.dto';
 
 @UseGuards(JwtAuthGuard)
@@ -16,6 +17,7 @@ export class InformesController {
     private readonly trazabilidad: TrazabilidadService,
     private readonly acond: InformeAcondicionamientoService,
     private readonly consolidado: ConsolidadoHistoricoService,
+    private readonly desposteSvc: InformeDesposteService,
   ) {}
 
   /** 02.0 Informe sacrificio: órdenes de beneficio entre `desde` y `hasta` (YYYY-MM-DD), opcionalmente de un cliente. */
@@ -83,13 +85,25 @@ export class InformesController {
   /** 01.6 Informe desposte: órdenes de producción entre `desde` y `hasta`, opcionalmente de un cliente. */
   @Get('desposte')
   desposte(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
-    return this.service.desposte(user, desde, hasta, cliente);
+    return this.desposteSvc.lista(user, desde, hasta, cliente);
   }
 
-  /** Informe de producción de una OP. */
+  /** Consolidado del periodo por cliente y producto (2.0). */
+  @Get('desposte/consolidado')
+  desposteConsolidado(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
+    return this.desposteSvc.consolidado(user, desde, hasta, cliente);
+  }
+
+  /** Id de la OP por número (para /informe-desposte?op=11). */
+  @Get('desposte/por-numero/:op')
+  despostePorNumero(@CurrentUser() user: AuthContext, @Param('op', ParseIntPipe) op: number) {
+    return this.desposteSvc.porNumero(user, op);
+  }
+
+  /** Informe de producción 2.0 de una OP. */
   @Get('desposte/:id')
   desposteDetalle(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
-    return this.service.desposteDetalle(user, id);
+    return this.desposteSvc.detalle(user, id);
   }
 
   /** Informe detallado de embalaje de una OP: una fila por etiqueta impresa. */

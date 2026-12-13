@@ -479,6 +479,18 @@ export function useTrazabilidadAnimal(codigo: string) {
 
 /* 01.6 Informe desposte / Informe acondicionamiento (mismas formas; ver tipo-informe.ts). */
 
+export type EstadoRealOP = 'programada' | 'en_proceso' | 'etiquetada' | 'cerrada';
+export interface AvisoOP {
+  texto: string;
+  grave: boolean;
+}
+export interface RangosDesposte {
+  rendimiento: { min: number; max: number; graveMin: number; graveMax: number };
+  eliminadasPct: { aviso: number; grave: number };
+  horasSinActividad: number;
+  horasAbierta: number;
+}
+
 export interface FilaDesposte {
   id: string;
   /** Número de la orden: OP en desposte, OC en acondicionamiento. */
@@ -496,6 +508,19 @@ export interface FilaDesposte {
   kgEtiquetado: number;
   /** kg etiquetados / kg que entraron (balance de masa del desposte). */
   rendimiento: number | null;
+  /* ---- 2.0 (solo desposte; en acondicionamiento vienen vacíos) ---- */
+  estadoReal?: EstadoRealOP;
+  cerradaAt?: string | null;
+  mermaKg?: number;
+  eliminadas?: number;
+  retomas?: number;
+  sobrantes?: number;
+  canastillas?: { cerradas: number; abiertas: number; trasladadas: number; despachadas: number };
+  tiempos?: { primera: string | null; ultima: string | null; duracionMin: number | null; kgHora: number | null; etiquetasHora: number | null };
+  estaciones?: number;
+  operarios?: number;
+  tiendas?: number;
+  avisos?: AvisoOP[];
 }
 
 export interface InformeDesposte {
@@ -504,6 +529,7 @@ export interface InformeDesposte {
   hasta: string;
   cliente: string | null;
   clientes: string[];
+  rangos?: RangosDesposte;
   filas: FilaDesposte[];
 }
 
@@ -515,10 +541,89 @@ export function useInformeDesposte(tipo: TipoInforme, filtro: FiltroSacrificio) 
       return data;
     },
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 }
 
-/** Informe de producción de una OP (icono de la hoja). */
+export function useOpPorNumero(op: number | null) {
+  return useQuery({
+    queryKey: ['informes', 'desposte', 'por-numero', op],
+    queryFn: async () => (await api.get<{ id: string }>(`/informes/desposte/por-numero/${op}`)).data,
+    enabled: op != null && op > 0,
+    retry: false,
+  });
+}
+
+export interface ProductoProduccion {
+  codigo: string;
+  producto: string;
+  categoria: string | null;
+  empaque: string;
+  canastillas: number;
+  unds: number;
+  kg: number;
+  rnd: number | null;
+  /* 2.0 */
+  sinPlu?: boolean;
+  esperadas?: number | null;
+  diferencia?: number | null;
+  retomas?: number;
+  sobrantes?: number;
+  primera?: string | null;
+  ultima?: string | null;
+  historico?: { ops: number; rnd: number | null; diferenciaRnd: number | null } | null;
+}
+
+export interface GrupoProduccion {
+  nombre: string;
+  productos: number;
+  canastillas: number;
+  unds: number;
+  kg: number;
+  rnd: number | null;
+}
+
+export interface OperarioOP {
+  usuario: string;
+  etiquetas: number;
+  kg: number;
+  canastillas: number;
+  productos: number;
+  primera: string;
+  ultima: string;
+}
+export interface EstacionOP {
+  estacion: string;
+  etiquetas: number;
+  kg: number;
+  pct: number;
+  canastillas: number;
+  primera: string;
+  ultima: string;
+  duracionMin: number;
+  kgHora: number | null;
+  operarios: OperarioOP[];
+}
+
+export interface DocumentoSalidaOP {
+  tipo: 'ot' | 'dc';
+  numero: number;
+  fecha: string;
+  estado: string;
+  destino: string | null;
+  canastillas: number;
+  kg: number;
+  productos: number;
+}
+
+export interface EntradaBitacoraOP {
+  fecha: string;
+  usuario: string;
+  accion: string;
+  detalle: string;
+}
+
+/** Informe de producción de una OP (icono de la hoja). Los campos 2.0 son opcionales: acondicionamiento no los trae. */
 export interface InformeProduccion {
   tipo: TipoInforme;
   id: string;
@@ -534,10 +639,36 @@ export interface InformeProduccion {
   fechaRegistro: string;
   cerrada: boolean;
   cerradaAt: string | null;
-  traslado: { codigo: string; producto: string; piezas: number; kg: number }[];
-  totalesTraslado: { piezas: number; kg: number };
-  produccion: { codigo: string; producto: string; categoria: string | null; empaque: string; canastillas: number; unds: number; kg: number; rnd: number | null }[];
-  totales: { canastillas: number; unds: number; kg: number; mermaKg: number; mermaPct: number | null };
+  traslado: { codigo: string; producto: string; piezas: number; kg: number; kgCaliente?: number | null; conFrio?: number }[];
+  totalesTraslado: { piezas: number; kg: number; canalesEquivalentes?: number; conFrio?: number };
+  produccion: ProductoProduccion[];
+  totales: { canastillas: number; unds: number; kg: number; mermaKg: number; mermaPct: number | null; esperadas?: number | null };
+  /* ---- 2.0 ---- */
+  estadoReal?: EstadoRealOP;
+  canales?: number;
+  kgEntrada?: number;
+  etiquetas?: number;
+  kgEtiquetado?: number;
+  rendimiento?: number | null;
+  eliminadas?: number;
+  retomas?: number;
+  sobrantes?: number;
+  canastillas?: { cerradas: number; abiertas: number; trasladadas: number; despachadas: number };
+  tiempos?: { primera: string | null; ultima: string | null; duracionMin: number | null; kgHora: number | null; etiquetasHora: number | null };
+  creadaPor?: string;
+  cerradaPor?: string | null;
+  anterior?: { id: string; opNumber: number } | null;
+  siguiente?: { id: string; opNumber: number } | null;
+  porCategoria?: GrupoProduccion[];
+  porEmpaque?: GrupoProduccion[];
+  comparativo?: { ops: number; rnd: number | null; kgPromedio: number } | null;
+  personal?: EstacionOP[];
+  porHora?: { hora: string; etiquetas: number; kg: number }[];
+  salida?: { documentos: DocumentoSalidaOP[]; bodegas: { bodega: string; etiquetas: number; kg: number; canastillas: number }[]; enInventario: number; inventarios: { oi: number; estado: string; fecha: string | null; canastillas: number; cerrada: boolean }[] };
+  tiendasPreparacion?: { codigo: string; nombre: string; canales: number }[];
+  bitacora?: EntradaBitacoraOP[];
+  avisos?: AvisoOP[];
+  rangos?: RangosDesposte;
 }
 
 export function useInformeProduccion(tipo: TipoInforme, id: string | undefined) {
@@ -549,6 +680,26 @@ export function useInformeProduccion(tipo: TipoInforme, id: string | undefined) 
   });
 }
 
+/** Consolidado del periodo (desposte 2.0): por cliente y producto, con el periodo anterior. */
+export interface ConsolidadoDesposte {
+  desde: string;
+  hasta: string;
+  cliente: string | null;
+  anterior: { desde: string; hasta: string; ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; rendimiento: number | null };
+  totales: { ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; rendimiento: number | null; kgHora: number | null };
+  clientes: { cliente: string; ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; avisos: number; graves: number; rendimiento: number | null; kgHora: number | null }[];
+  productos: { cliente: string; codigo: string; producto: string; categoria: string | null; ops: number; unds: number; canastillas: number; kg: number; rnd: number | null; anteriorKg: number | null; variacionPct: number | null }[];
+  ops: { id: string; op: number; od: number; cliente: string; fecha: string; estadoReal: EstadoRealOP; canales: number; kgEntrada: number; kgEtiquetado: number; rendimiento: number | null; etiquetas: number; avisos: number; graves: number; duracionMin: number | null; kgHora: number | null }[];
+}
+
+export function useConsolidadoDesposte(filtro: FiltroSacrificio, habilitado: boolean) {
+  return useQuery({
+    queryKey: ['informes', 'desposte', 'consolidado', filtro],
+    queryFn: async () => (await api.get<ConsolidadoDesposte>('/informes/desposte/consolidado', { params: { desde: filtro.desde, hasta: filtro.hasta, cliente: filtro.cliente || undefined } })).data,
+    enabled: habilitado,
+    staleTime: 60_000,
+  });
+}
 /* Preparación de la OP: reparto de canales por tienda (el clip). */
 export interface PreparacionOP {
   op: number;
@@ -612,7 +763,7 @@ export interface EtiquetaEmbalaje {
   canastillaCerrada: boolean;
 }
 
-export interface InformeEmbalaje extends InformeProduccion {
+export interface InformeEmbalaje extends Omit<InformeProduccion, 'etiquetas'> {
   etiquetas: EtiquetaEmbalaje[];
   porProducto: { codigo: string; producto: string; unds: number; kg: number }[];
   tiendas: { codigo: string; nombre: string; ciudad: string | null; canales: number }[];

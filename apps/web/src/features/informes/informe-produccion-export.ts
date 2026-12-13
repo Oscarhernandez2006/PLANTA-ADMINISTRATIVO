@@ -18,6 +18,16 @@ const titulo = (r: InformeProduccion) => `${cfg(r).reporte} ORDEN/LOTE No. ${lot
 const referencia = (r: InformeProduccion) => consecutivo(r);
 const estado = (r: InformeProduccion) => (r.cerrada ? 'FINALIZADA' : 'ACTIVA');
 const mermaTexto = (r: InformeProduccion) => `${r.totales.mermaKg >= 0 ? '+' : ''}${num(r.totales.mermaKg, 2)} kg | ${r.totales.mermaPct == null ? '—' : `${r.totales.mermaPct >= 0 ? '+' : ''}${num(r.totales.mermaPct, 2)}%`}`;
+const hora = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }) : '—');
+const duracion = (min: number | null | undefined) => (min == null ? '—' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`);
+/** Campos 2.0 (solo el desposte los trae). */
+const dos = (r: InformeProduccion) => !!r.estadoReal;
+const hayEsperadas = (r: InformeProduccion) => r.produccion.some((p) => p.esperadas != null);
+const hayHist = (r: InformeProduccion) => r.produccion.some((p) => p.historico?.rnd != null);
+const rendimientoTexto = (r: InformeProduccion) => `${r.totales.mermaPct == null ? '—' : `${num(100 + r.totales.mermaPct, 2)} %`}${r.comparativo?.rnd != null ? ` (prom. cliente ${num(r.comparativo.rnd, 2)} % en ${r.comparativo.ops} OP)` : ''}`;
+const tiempoTexto = (r: InformeProduccion) => `${duracion(r.tiempos?.duracionMin)} · ${r.tiempos?.kgHora ? num(r.tiempos.kgHora, 0) : '—'} kg/h · ${r.personal?.length ?? 0} estaciones`;
+const undsTexto = (p: InformeProduccion['produccion'][number]) => (p.esperadas != null ? `${p.unds} / ${p.esperadas}` : String(p.unds));
+const rndTexto = (p: InformeProduccion['produccion'][number]) => (p.historico?.rnd != null ? `${num(p.rnd, 2)} · ${num(p.historico.rnd, 2)}` : num(p.rnd, 2));
 const LEYENDA = 'Canastillas = canastillas cerradas; UNDS = unidades etiquetadas (empaques al vacío o canastillas a granel); RND = kg del producto sobre los kg que entraron a sala; MERMA = kg etiquetados - kg de entrada.';
 
 export async function generarInformeProduccionPdf(r: InformeProduccion, operario: string) {
@@ -34,6 +44,7 @@ export async function generarInformeProduccionPdf(r: InformeProduccion, operario
       [r.clienteNit ?? '—', r.cliente, estado(r)],
       ['FEC. SACRIFICIO', `FEC. ${cfg(r).fechaProceso.toUpperCase()}`, 'REF.'].map((h) => ({ content: h, styles: lbl })),
       [r.fechasSacrificio.map(fmtFecha).join(', ') || '—', fmtFecha(r.fechaIngreso), referencia(r)],
+      ...(dos(r) && r.tiempos ? [['INICIO – FIN', 'TIEMPO · KG/HORA', 'RENDIMIENTO'].map((h) => ({ content: h, styles: lbl })), [`${hora(r.tiempos.primera)} – ${hora(r.tiempos.ultima)}`, tiempoTexto(r), rendimientoTexto(r)]] : []),
     ],
   });
 
@@ -54,10 +65,10 @@ export async function generarInformeProduccionPdf(r: InformeProduccion, operario
     ...base,
     startY: finalY(doc) + 3,
     headStyles: cabecera,
-    head: [[{ content: `ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, colSpan: 7 }], ['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', 'UNDS', 'CANT.(kg)', 'RND(%)']],
-    columnStyles: { 0: { cellWidth: 12 }, 1: { cellWidth: 20 }, 3: { cellWidth: 26 }, 4: { cellWidth: 18 }, 5: { cellWidth: 26, halign: 'right' }, 6: { cellWidth: 22 } },
+    head: [[{ content: `ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, colSpan: 7 }], ['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', hayEsperadas(r) ? 'UNDS / ESP.' : 'UNDS', 'CANT.(kg)', hayHist(r) ? 'RND(%) · PROM' : 'RND(%)']],
+    columnStyles: { 0: { cellWidth: 12 }, 1: { cellWidth: 20 }, 3: { cellWidth: 24 }, 4: { cellWidth: hayEsperadas(r) ? 24 : 18 }, 5: { cellWidth: 26, halign: 'right' }, 6: { cellWidth: hayHist(r) ? 30 : 22 } },
     body: [
-      ...r.produccion.map((p, i) => [pad2(i + 1), p.codigo, p.producto, String(p.canastillas), String(p.unds), num(p.kg, 2), num(p.rnd, 2)]),
+      ...r.produccion.map((p, i) => [pad2(i + 1), p.codigo, p.producto, String(p.canastillas), undsTexto(p), num(p.kg, 2), rndTexto(p)]),
       [
         { content: 'TOTALES', colSpan: 3, styles: { ...negrita, halign: 'right' as const } },
         { content: String(t.canastillas), styles: negrita },
@@ -70,6 +81,23 @@ export async function generarInformeProduccionPdf(r: InformeProduccion, operario
       [{ content: LEYENDA, colSpan: 7, styles: { halign: 'left' as const, fontSize: 6.5 } }],
     ],
   });
+
+  if (dos(r) && r.personal?.length) {
+    autoTable(doc, {
+      ...base,
+      startY: finalY(doc) + 3,
+      headStyles: cabecera,
+      head: [[{ content: 'TIEMPOS Y PERSONAL', colSpan: 6 }], ['ESTACIÓN / OPERARIO', 'ETIQUETAS', 'CANASTILLAS', 'KG', 'INICIO – FIN', 'KG/H']],
+      columnStyles: { 0: { halign: 'left' } },
+      body: r.personal.flatMap((e) => [
+        [{ content: `${e.estacion} (${num(e.pct, 1)} %)`, styles: negrita }, { content: String(e.etiquetas), styles: negrita }, { content: String(e.canastillas), styles: negrita }, { content: num(e.kg, 0), styles: negrita }, { content: `${hora(e.primera)} – ${hora(e.ultima)}`, styles: negrita }, { content: e.kgHora ? num(e.kgHora, 0) : '—', styles: negrita }],
+        ...e.operarios.map((o) => [`    ${o.usuario}`, String(o.etiquetas), String(o.canastillas), num(o.kg, 0), `${hora(o.primera)} – ${hora(o.ultima)}`, '']),
+      ]),
+    });
+  }
+  if (dos(r) && r.avisos?.length) {
+    autoTable(doc, { ...base, startY: finalY(doc) + 3, headStyles: cabecera, head: [['AVISOS']], columnStyles: { 0: { halign: 'left' } }, body: r.avisos.map((a) => [`${a.grave ? '(!) ' : ''}${a.texto}`]) });
+  }
 
   pie(operario);
   return { doc, nombre: `reporte-${r.tipo}-${consecutivo(r)}.pdf` };
@@ -90,6 +118,10 @@ export function hojaInformeProduccion(r: InformeProduccion, operario: string): H
   fila({ valor: r.clienteNit ?? '—', span: 2 }, { valor: r.cliente, span: 3 }, { valor: estado(r), span: 2 });
   fila(lbl('FEC. SACRIFICIO', { span: 2 }), lbl(`FEC. ${cfg(r).fechaProceso.toUpperCase()}`, { span: 3 }), lbl('REF.', { span: 2 }));
   fila({ valor: r.fechasSacrificio.map(fmtFecha).join(', ') || '—', span: 2 }, { valor: fmtFecha(r.fechaIngreso), span: 3 }, { valor: referencia(r), span: 2 });
+  if (dos(r) && r.tiempos) {
+    fila(lbl('INICIO – FIN', { span: 2 }), lbl('TIEMPO · KG/HORA', { span: 3 }), lbl('RENDIMIENTO', { span: 2 }));
+    fila({ valor: `${hora(r.tiempos.primera)} – ${hora(r.tiempos.ultima)}`, span: 2 }, { valor: tiempoTexto(r), span: 3 }, { valor: rendimientoTexto(r), span: 2 });
+  }
 
   vacia();
   fila(lbl(`ORDEN DE TRASLADO DE M.P (${cfg(r).materiaPrima.toUpperCase()}) A SALA No. ${trasladoNo(r)}`, { span: n }));
@@ -100,12 +132,26 @@ export function hojaInformeProduccion(r: InformeProduccion, operario: string): H
   vacia();
   const t = r.totales;
   fila(lbl(`ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, { span: n }));
-  fila(...['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', 'UNDS', 'CANT.(kg)', 'RND(%)'].map((h) => lbl(h)));
-  r.produccion.forEach((p, i) => fila({ valor: pad2(i + 1) }, { valor: p.codigo }, { valor: p.producto }, { valor: p.canastillas }, { valor: p.unds }, { valor: p.kg, fmt: '#,##0.00' }, { valor: p.rnd, fmt: '0.00' }));
+  fila(...['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', hayEsperadas(r) ? 'UNDS / ESPERADAS' : 'UNDS', 'CANT.(kg)', hayHist(r) ? 'RND(%) · PROM' : 'RND(%)'].map((h) => lbl(h)));
+  r.produccion.forEach((p, i) => fila({ valor: pad2(i + 1) }, { valor: p.codigo }, { valor: p.producto }, { valor: p.canastillas }, p.esperadas != null ? { valor: undsTexto(p) } : { valor: p.unds }, { valor: p.kg, fmt: '#,##0.00' }, p.historico?.rnd != null ? { valor: rndTexto(p) } : { valor: p.rnd, fmt: '0.00' }));
   fila({ valor: 'TOTALES', span: 3, bold: true, align: 'right' }, { valor: t.canastillas, bold: true }, { valor: t.unds, bold: true }, { valor: t.kg, fmt: '#,##0.00', bold: true }, { valor: `MERMA\n${mermaTexto(r)}`, bold: true });
   fila(lbl('OBSERVACIONES', { span: n }));
   fila({ valor: '', span: n, align: 'left', alto: 40 });
   fila({ valor: LEYENDA, span: n, align: 'left' });
+  if (dos(r) && r.personal?.length) {
+    vacia();
+    fila(lbl('TIEMPOS Y PERSONAL', { span: n }));
+    fila(lbl('ESTACIÓN / OPERARIO', { span: 2 }), lbl('ETIQUETAS'), lbl('CANASTILLAS'), lbl('KG'), lbl('INICIO – FIN'), lbl('KG/H'));
+    for (const e of r.personal) {
+      fila({ valor: `${e.estacion} (${num(e.pct, 1)} %)`, span: 2, bold: true, align: 'left' }, { valor: e.etiquetas, bold: true }, { valor: e.canastillas, bold: true }, { valor: e.kg, fmt: '#,##0', bold: true }, { valor: `${hora(e.primera)} – ${hora(e.ultima)}`, bold: true }, { valor: e.kgHora, fmt: '#,##0', bold: true });
+      for (const o of e.operarios) fila({ valor: `    ${o.usuario}`, span: 2, align: 'left' }, { valor: o.etiquetas }, { valor: o.canastillas }, { valor: o.kg, fmt: '#,##0' }, { valor: `${hora(o.primera)} – ${hora(o.ultima)}` }, { valor: '' });
+    }
+  }
+  if (dos(r) && r.avisos?.length) {
+    vacia();
+    fila(lbl('AVISOS', { span: n }));
+    for (const a of r.avisos) fila({ valor: `${a.grave ? '(!) ' : ''}${a.texto}`, span: n, align: 'left' });
+  }
 
   pie(operario);
   return { nombre: `reporte-${r.tipo}-${consecutivo(r)}.xlsx`, anchos: ANCHOS, filas };
