@@ -109,8 +109,7 @@ export function EditarOrdenPage() {
   if (form.estado !== data.status) cambios.status = form.estado;
   if (form.fecha !== data.date) cambios.date = form.fecha;
   if ((form.observaciones.trim() || null) !== data.observaciones) cambios.observaciones = form.observaciones.trim() || null;
-  if (form.subproductos !== data.subproductoDestino) cambios.subproductoDestino = form.subproductos;
-  if (form.cabezasPatas !== data.cabezasPatas) cambios.cabezasPatas = form.cabezasPatas;
+  // Destino de subproductos y cabeza y patas quedan "Próximamente" hasta que exista el módulo de subproductos: no se envían.
   if (ordenDiaNum !== data.ordenDia) cambios.ordenDia = ordenDiaNum;
   if ((form.corralSalida.trim().toUpperCase() || null) !== data.corralSalida) cambios.corralSalida = form.corralSalida.trim() || null;
   const nCambios = Object.keys(cambios).length;
@@ -214,13 +213,16 @@ export function EditarOrdenPage() {
             )}
           </Campo>
           <Campo etiqueta="Destino de subproductos" htmlFor="ob-subproductos">
-            <Select id="ob-subproductos" value={form.subproductos} onChange={(e) => set('subproductos', e.target.value as SubproductoDestino)}>
-              {SUBPRODUCTOS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </Select>
+            <div className="relative">
+              <Select id="ob-subproductos" value={form.subproductos} disabled className="pr-28 opacity-70">
+                {SUBPRODUCTOS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </Select>
+              <Proximamente />
+            </div>
           </Campo>
           <Campo etiqueta="Observaciones" htmlFor="ob-observaciones">
             <Input id="ob-observaciones" value={form.observaciones} onChange={(e) => set('observaciones', e.target.value)} placeholder="Lo que deba saber la planta de este lote" maxLength={500} />
@@ -233,11 +235,12 @@ export function EditarOrdenPage() {
               <Input id="ob-corral-salida" value={form.corralSalida} onChange={(e) => set('corralSalida', e.target.value)} placeholder="—" className="text-center uppercase" maxLength={40} title="La ve el Box" />
             </Campo>
           </div>
-          <label className="flex items-center gap-2 text-sm sm:col-span-2">
-            <input type="checkbox" checked={form.cabezasPatas} onChange={(e) => set('cabezasPatas', e.target.checked)} className="size-4 accent-primary" />
+          <label className="flex items-center gap-2 text-sm text-muted-foreground sm:col-span-2" title="Se habilita cuando esté el módulo de subproductos">
+            <input type="checkbox" checked={form.cabezasPatas} disabled className="size-4 accent-primary" />
             <span>
               <b>Cabeza y patas</b> · el Box imprime un tiquete por animal con su información y las 4 patas
             </span>
+            <Proximamente estatico />
           </label>
           <Campo etiqueta="Motivo del cambio (opcional, queda en la bitácora)" htmlFor="ob-motivo" className="sm:col-span-2">
             <Input id="ob-motivo" value={form.motivo} onChange={(e) => set('motivo', e.target.value)} placeholder="Ej. el cliente pidió cambiar la guía" maxLength={300} />
@@ -247,9 +250,10 @@ export function EditarOrdenPage() {
           <ul className="space-y-1 text-xs sm:col-span-2">
             {soloLectura && (
               <Aviso nivel="info">
-                {data.status === 'procesado' ? 'La orden está procesada (cerrada en Box): la guía y el cliente no se cambian; se puede reabrir, ajustar observaciones, subproductos y planeación.' : `La orden ya tiene ${data.insensibilizados} ${data.insensibilizados === 1 ? 'animal sacrificado' : 'animales sacrificados'}: la guía, el cliente y la fecha no se cambian. Para devolver animales no sacrificados usa − en la cantidad o Mover animales.`}
+                {data.status === 'procesado' ? 'La orden está procesada (cerrada en Box): la guía y el cliente no se cambian; se puede reabrir, ajustar observaciones y planeación.' : `La orden ya tiene ${data.insensibilizados} ${data.insensibilizados === 1 ? 'animal sacrificado' : 'animales sacrificados'}: la guía, el cliente y la fecha no se cambian. Para devolver animales no sacrificados usa − en la cantidad o Mover animales.`}
               </Aviso>
             )}
+            <Aviso nivel="info">Destino de subproductos y cabeza y patas se habilitan cuando esté el módulo de subproductos.</Aviso>
             {cambiaGuia && guiaSel && (
               <Aviso nivel="aviso">
                 Al guardar se liberan los {data.animalCount} animales de la guía {data.guia} y la orden toma {n} de la guía {guiaSel.guia} ({guiaSel.proveedor ?? '—'} · {guiaSel.procedencia ?? '—'} · {kg.format(guiaSel.kgLibres)} kg){n < guiaSel.disponibles ? `; quedan ${guiaSel.disponibles - n} libres` : ''}.
@@ -329,6 +333,10 @@ export function EditarOrdenPage() {
 }
 
 /* ---------------------------------- Piezas ---------------------------------- */
+
+function Proximamente({ estatico = false }: { estatico?: boolean }) {
+  return <span className={cn('rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-900', !estatico && 'pointer-events-none absolute right-2 top-1/2 -translate-y-1/2')}>Próximamente</span>;
+}
 
 function Aviso({ nivel, children }: { nivel: 'info' | 'aviso' | 'error'; children: React.ReactNode }) {
   const Icono = nivel === 'info' ? Info : AlertTriangle;
