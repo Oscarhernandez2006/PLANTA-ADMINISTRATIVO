@@ -6,6 +6,7 @@ import { asegurarAccion } from '../../common/auth/acciones';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { EditarHistoricoDto } from './consolidado-historico.dto';
+import { nombreVisible } from '../../common/fantasma';
 
 export const MODULO_CONSOLIDADO_HISTORICO = '/recibo-materia-prima/consolidado-historico';
 
@@ -280,8 +281,8 @@ export class ConsolidadoHistoricoService {
     if (!lote) throw new NotFoundException('El lote no existe.');
     const lista = await this.prisma.historicoBeneficioEdicion.findMany({ where: { historicoId: id }, orderBy: { editedAt: 'desc' } });
     const ids = [...new Set(lista.map((e) => e.editedById))];
-    const usuarios = ids.length ? await this.prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }) : [];
-    const nombre = new Map(usuarios.map((u) => [u.id, u.fullName]));
+    const usuarios = ids.length ? await this.prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, role: true } }) : [];
+    const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
     return lista.map((e) => ({
       id: e.id,
       campo: e.campo,

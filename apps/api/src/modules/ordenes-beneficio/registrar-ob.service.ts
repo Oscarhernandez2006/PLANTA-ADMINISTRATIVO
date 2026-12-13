@@ -7,6 +7,7 @@ import { asegurarModulo } from '../../common/auth/modulos';
 import { jornadaDe, plantDateOnly } from '../../common/plant-date';
 import { CrearLoteDto, EliminarOrdenDto, PlanearDto } from './dto/registrar-ob.dto';
 import { anotar } from './bitacora';
+import { nombreVisible } from '../../common/fantasma';
 import { resumirOrdenes } from './resumen-ob';
 import { MODULO_REGISTRAR_OB, OrdenesBeneficioService } from './ordenes-beneficio.service';
 
@@ -118,8 +119,8 @@ export class RegistrarObService {
     if (!o) throw new NotFoundException('La orden de beneficio no existe.');
     const lista = await this.prisma.ordenBeneficioBitacora.findMany({ where: { ordenBeneficioId: id }, orderBy: { createdAt: 'desc' } });
     const ids = [...new Set(lista.map((e) => e.userId))];
-    const usuarios = ids.length ? await this.prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }) : [];
-    const nombre = new Map(usuarios.map((u) => [u.id, u.fullName]));
+    const usuarios = ids.length ? await this.prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, role: true } }) : [];
+    const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
     return lista.map((e) => ({ id: e.id, accion: e.accion, detalle: e.detalle, motivo: e.motivo, usuario: nombre.get(e.userId) ?? '—', fecha: e.createdAt.toISOString() }));
   }
 }

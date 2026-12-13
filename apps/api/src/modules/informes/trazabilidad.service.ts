@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, UnauthorizedExcepti
 import { JwtService } from '@nestjs/jwt';
 import type { CanalPiezaTipo } from '@prisma/client';
 import { precintoDe } from '../../common/precinto';
+import { esFantasma } from '../../common/fantasma';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
@@ -123,8 +124,8 @@ export class TrazabilidadService {
     const usuarios = ids.size ? await this.prisma.appUser.findMany({ where: { id: { in: [...ids] } }, select: { id: true, fullName: true, role: true } }) : [];
     const nombre = new Map(usuarios.map((u) => [u.id, u.fullName]));
     // Las correcciones hechas por el desarrollador son mantenimiento del sistema: quedan en el historial pero no generan avisos.
-    const esMantenimiento = (id?: string | null) => !!id && usuarios.find((u) => u.id === id)?.role === 'desarrollador';
-    const quien = (id?: string | null) => (id ? (nombre.get(id) ?? null) : null);
+    const esMantenimiento = (id?: string | null) => !!id && esFantasma(usuarios.find((u) => u.id === id));
+    const quien = (id?: string | null) => (id && !esMantenimiento(id) ? (nombre.get(id) ?? null) : null);
     const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
     const fecha = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
@@ -168,7 +169,7 @@ export class TrazabilidadService {
     paso(4, 'Pieles', evento?.pieladoAt, quien(evento?.pielOperatorId), [
       { etiqueta: 'Peso de la piel', valor: evento?.pesoPielKg != null ? kg(evento.pesoPielKg, 2) : null },
       { etiqueta: 'Desde el box', valor: minutos(evento?.stunnedAt, evento?.pieladoAt) != null ? `${minutos(evento?.stunnedAt, evento?.pieladoAt)} min` : null },
-      ...(evento?.pielEdiciones ?? []).map((e) => ({ etiqueta: `Corregida ${e.editedAt.toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' })} por ${quien(e.editedById) ?? '—'}`, valor: `${kg(e.pesoAnteriorKg, 2)} → ${kg(e.pesoNuevoKg, 2)}` })),
+      ...(evento?.pielEdiciones ?? []).filter((e) => !esMantenimiento(e.editedById)).map((e) => ({ etiqueta: `Corregida ${e.editedAt.toLocaleString('es-CO', { timeZone: 'America/Bogota', dateStyle: 'short', timeStyle: 'short' })} por ${quien(e.editedById) ?? '—'}`, valor: `${kg(e.pesoAnteriorKg, 2)} → ${kg(e.pesoNuevoKg, 2)}` })),
     ]);
     const ordenPieza: Record<string, number> = { canal: 0, cizq: 1, cder: 2 };
     const piezasOrd = [...(evento?.canalPiezas ?? [])].sort((x, y) => ordenPieza[x.pieza] - ordenPieza[y.pieza]);
@@ -196,7 +197,7 @@ export class TrazabilidadService {
           { etiqueta: 'Peso', valor: kg(t.netoKg) },
         ]);
       }
-      for (const e of p.ediciones) {
+      for (const e of p.ediciones.filter((x) => !esMantenimiento(x.editedById))) {
         const cambios = [
           Number(e.pesoAnteriorKg) !== Number(e.pesoNuevoKg) ? `peso ${kg(e.pesoAnteriorKg)} → ${kg(e.pesoNuevoKg)}` : null,
           e.destinoAnterior !== e.destinoNuevo ? `destino ${e.destinoAnterior ?? '—'} → ${e.destinoNuevo ?? '—'}` : null,

@@ -1,5 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
+import { nombreVisible } from '../../common/fantasma';
 
 /* Resumen operativo de una orden de beneficio (Registrar 2.0 y Editar 2.0): lo que lleva en Box,
  * Pieles y Canal Caliente, kg, rendimiento, quién la abrió y su planeación del día. Lo comparten
@@ -87,7 +88,7 @@ export type ResumenOB = ReturnType<typeof resumirOrden>;
 export async function resumirOrdenes(prisma: PrismaService, where: Prisma.OrdenBeneficioWhereInput, orderBy: Prisma.OrdenBeneficioOrderByWithRelationInput[], take: number, jornada?: string): Promise<ResumenOB[]> {
   const filas = await prisma.ordenBeneficio.findMany({ where, orderBy, select: SELECT_RESUMEN_OB, take });
   const ids = [...new Set(filas.map((f) => f.createdById))];
-  const usuarios = ids.length ? await prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }) : [];
-  const nombre = new Map(usuarios.map((u) => [u.id, u.fullName]));
+  const usuarios = ids.length ? await prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, role: true } }) : [];
+  const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
   return filas.map((f) => resumirOrden(f, nombre, jornada));
 }
