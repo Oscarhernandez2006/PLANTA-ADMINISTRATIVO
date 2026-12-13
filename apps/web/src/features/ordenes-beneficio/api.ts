@@ -79,30 +79,47 @@ export function useCrearOB() {
   });
 }
 
-/* 02.2 Editar información. */
+/* 02.2 Editar información 2.0. */
 
-export interface OrdenBeneficioFila {
-  id: string;
-  reference: number;
-  date: string;
-  cliente: string;
-  guias: string[];
-  animalCount: number;
-  status: OrdenBeneficioStatus;
-  insensibilizados: number;
+export type EstadoReal = 'programada' | 'en_box' | 'en_pieles' | 'en_canal' | 'por_cerrar' | 'cerrada';
+export type SubproductoDestino = 'empresa' | 'firmante';
+
+/** Fila de la lista (la misma ficha resumida que usa Registrar → Órdenes del día). */
+export type OrdenBeneficioFila = OrdenDia & { insensibilizados: number };
+
+export interface AnimalOB {
+  pieId: string;
+  sequence: number | null;
+  codigo: string | null;
+  referencia: number;
+  guia: string | null;
+  corral: string | null;
+  tipo: string | null;
+  pesoKg: number | null;
+  promediado: boolean;
+  turno: number | null;
+  stunnedAt: string | null;
+  pielKg: number | null;
+  canalTipo: string | null;
+  piezas: number;
+  canalKg: number | null;
+  /** Aún no pasó por el Box: se puede devolver a la guía o mover. */
+  movible: boolean;
 }
 
-export interface OrdenBeneficioDetalle {
-  id: string;
-  reference: number;
-  date: string;
-  cliente: string;
+export interface OrdenBeneficioDetalle extends OrdenDia {
   guia: string | null;
-  animalCount: number;
-  status: OrdenBeneficioStatus;
   insensibilizados: number;
-  /** Falso cuando ya hay animales sacrificados o la orden está procesada: solo se edita el estado. */
+  /** Falso cuando ya hay animales sacrificados o la orden está procesada. */
   editableGuia: boolean;
+  editableFecha: boolean;
+  /** Animales libres de su misma guía con los que se puede ampliar. */
+  libresGuia: number;
+  /** Animales de la orden que aún se pueden devolver (no sacrificados). */
+  devolvibles: number;
+  anterior: { id: string; reference: number } | null;
+  siguiente: { id: string; reference: number } | null;
+  animales: AnimalOB[];
   opciones: ClienteCandidato[];
 }
 
@@ -110,6 +127,7 @@ export function useOrdenesBeneficio(desde: string, hasta: string, para: 'editar'
   return useQuery({
     queryKey: ['ordenes-beneficio', 'lista', para, desde, hasta],
     queryFn: async () => (await api.get<{ desde: string; hasta: string; filas: OrdenBeneficioFila[] }>('/ordenes-beneficio', { params: { desde, hasta, para } })).data,
+    refetchInterval: 60_000,
   });
 }
 
@@ -121,18 +139,40 @@ export function useOrdenBeneficio(id: string | undefined) {
   });
 }
 
+export function useOrdenPorReferencia(ref: number | null) {
+  return useQuery({
+    queryKey: ['ordenes-beneficio', 'por-referencia', ref],
+    queryFn: async () => (await api.get<{ id: string }>(`/ordenes-beneficio/por-referencia/${ref}`)).data,
+    enabled: ref != null && ref > 0,
+    retry: false,
+  });
+}
+
+export interface EditarOBInput {
+  cliente?: string;
+  guia?: string;
+  status?: OrdenBeneficioStatus;
+  date?: string;
+  animalCount?: number;
+  observaciones?: string | null;
+  subproductoDestino?: SubproductoDestino;
+  cabezasPatas?: boolean;
+  ordenDia?: number | null;
+  corralSalida?: string | null;
+  motivo?: string;
+}
+
 export function useEditarOB(id: string | undefined) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { cliente?: string; guia?: string; status?: OrdenBeneficioStatus }) =>
-      (await api.patch<{ id: string; reference: number; cliente: string; guia: string | null; animalCount: number; status: OrdenBeneficioStatus; guiaCambiada: boolean }>(`/ordenes-beneficio/${id}`, input)).data,
+    mutationFn: async (input: EditarOBInput) =>
+      (await api.patch<{ id: string; reference: number; date: string; cliente: string; guia: string | null; animalCount: number; status: OrdenBeneficioStatus; guiaCambiada: boolean; cambios: string[] }>(`/ordenes-beneficio/${id}`, input)).data,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['ordenes-beneficio'] });
       void qc.invalidateQueries({ queryKey: ['informes'] });
     },
   });
 }
-
 /* Mover animales. */
 
 export interface AnimalMovible {
@@ -184,8 +224,12 @@ export interface OrdenDia {
   guias: string[];
   animalCount: number;
   status: OrdenBeneficioStatus;
+  estadoReal: EstadoReal;
   ordenDia: number | null;
   corralSalida: string | null;
+  observaciones: string | null;
+  subproductoDestino: SubproductoDestino;
+  cabezasPatas: boolean;
   creadaAt: string;
   creadaPor: string;
   proveedor: string | null;

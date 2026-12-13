@@ -10,9 +10,10 @@ import { cn } from '@/lib/utils';
 import { usePuede } from '@/lib/permisos';
 import { useAuth } from '@/features/auth/auth-context';
 import { fmtEntero } from '@/features/dashboard/formato';
-import { mensajeError, useBitacoraOB, useCandidatosOB, useCrearLoteOB, useCrearOB, useEliminarOB, useOrdenesDia, usePlanearOB, useSiguienteOB, type ClienteCandidato, type GuiaCandidata, type OrdenBeneficioCreada, type OrdenBeneficioStatus, type OrdenDia } from './api';
+import { mensajeError, useBitacoraOB, useCandidatosOB, useCrearLoteOB, useCrearOB, useEliminarOB, useOrdenesDia, usePlanearOB, useSiguienteOB, type ClienteCandidato, type OrdenBeneficioCreada, type OrdenBeneficioStatus, type OrdenDia } from './api';
 import { bloqueado, botonIcono, Campo, ESTADOS_OB, fmtFecha } from './campos';
 import { datosDesdeCreada, datosDesdeDia, generarOrdenIngresoPdf, type DatosOrdenIngreso } from './orden-ingreso-pdf';
+import { avisosGuia, type GuiaConCliente } from './avisos-guia';
 
 /* 02.1 Registrar 2.0: la misma orden de ingreso de FrigoAPP, pero con la bandeja de guías que
  * esperan orden (con todo lo que se sabe de cada una), apertura de varias de una vez o partida en
@@ -31,20 +32,6 @@ const textoEspera = (h: number | null) => (h == null ? '—' : h < 1 ? `${Math.r
 const claseEspera = (h: number | null) => (h == null ? 'text-muted-foreground' : h >= 24 ? 'text-red-700' : h >= 4 ? 'text-amber-700' : 'text-emerald-700');
 const CHIP = 'rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors';
 const chipActivo = (on: boolean) => cn(CHIP, on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground');
-
-type GuiaConCliente = GuiaCandidata & { cliente: string; tarifa: number | null; clave: string };
-
-/** Avisos antes de abrir la orden (no bloquean; informan). */
-function avisosGuia(g: GuiaConCliente, cantidad: number, hoy: string): { texto: string; nivel: 'aviso' | 'info' }[] {
-  const out: { texto: string; nivel: 'aviso' | 'info' }[] = [];
-  const diaPesaje = g.pesadoHasta?.slice(0, 10) ?? g.fechaCamion;
-  if (diaPesaje && diaPesaje !== hoy) out.push({ texto: `Pesada otro día (${fmtFecha(diaPesaje)}): la orden queda con fecha de hoy y el histórico tomará el peso en pie de esos animales.`, nivel: 'aviso' });
-  if (g.tipoPesaje !== 'individual') out.push({ texto: g.tipoPesaje === 'promediado' ? 'Pesada por lote: el peso en pie de cada animal es el promedio del lote (el rendimiento individual saldrá plano).' : 'Parte de los animales se pesaron por lote (peso promediado).', nivel: 'info' });
-  if (g.sinCorral > 0) out.push({ texto: `${g.sinCorral} ${g.sinCorral === 1 ? 'animal sin corral' : 'animales sin corral'} en Peso en Pie.`, nivel: 'aviso' });
-  if (g.tarifa == null) out.push({ texto: `${g.cliente} no tiene tarifa de sacrificio en la hoja TARIFAS: el histórico quedará con tarifa 0.`, nivel: 'aviso' });
-  if (cantidad >= 1 && cantidad < g.disponibles) out.push({ texto: `Quedarán ${g.disponibles - cantidad} animales de la guía para otra orden.`, nivel: 'info' });
-  return out;
-}
 
 export function RegistrarOrdenPage() {
   const candidatos = useCandidatosOB();
@@ -616,7 +603,7 @@ function Avance({ n, total, sub, cerrada = false }: { n: number; total: number; 
 
 const ACCION: Record<string, string> = { creada: 'Abierta', editada: 'Editada', planeada: 'Planeada', eliminada: 'Eliminada', movidos: 'Animales movidos', recibidos: 'Animales recibidos' };
 
-function BitacoraDialog({ orden, onCerrar }: { orden: OrdenDia | null; onCerrar: () => void }) {
+export function BitacoraDialog({ orden, onCerrar }: { orden: OrdenDia | null; onCerrar: () => void }) {
   const bitacora = useBitacoraOB(orden?.id ?? null);
   useEffect(() => {
     if (!orden) return;
@@ -663,7 +650,7 @@ function BitacoraDialog({ orden, onCerrar }: { orden: OrdenDia | null; onCerrar:
   );
 }
 
-function EliminarDialog({ orden, onCerrar }: { orden: OrdenDia | null; onCerrar: () => void }) {
+export function EliminarDialog({ orden, onCerrar, onEliminada }: { orden: OrdenDia | null; onCerrar: () => void; onEliminada?: () => void }) {
   const eliminar = useEliminarOB();
   const [motivo, setMotivo] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -677,6 +664,7 @@ function EliminarDialog({ orden, onCerrar }: { orden: OrdenDia | null; onCerrar:
     try {
       await eliminar.mutateAsync({ id: orden.id, motivo: motivo.trim() });
       onCerrar();
+      onEliminada?.();
     } catch (e) {
       setError(mensajeError(e, 'No se pudo eliminar la orden.'));
     }

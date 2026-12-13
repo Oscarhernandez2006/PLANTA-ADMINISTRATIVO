@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -51,6 +51,12 @@ export class OrdenesBeneficioController {
   @Patch('planear')
   planear(@CurrentUser() user: AuthContext, @Body() dto: PlanearDto) {
     return this.registrar.planear(user, dto);
+  }
+
+  /** Id de una orden por su número (para abrir /editar?ob=27). */
+  @Get('por-referencia/:ref')
+  porReferencia(@CurrentUser() user: AuthContext, @Param('ref', ParseIntPipe) ref: number) {
+    return this.service.porReferencia(user, ref);
   }
 
   /** Una orden con sus opciones de cliente/guía. */

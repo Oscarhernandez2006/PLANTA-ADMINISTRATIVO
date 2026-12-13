@@ -7,10 +7,10 @@ import { asegurarModulo } from '../../common/auth/modulos';
 import { jornadaDe, plantDateOnly } from '../../common/plant-date';
 import { CrearLoteDto, EliminarOrdenDto, PlanearDto } from './dto/registrar-ob.dto';
 import { anotar } from './bitacora';
+import { resumirOrdenes } from './resumen-ob';
 import { MODULO_REGISTRAR_OB, OrdenesBeneficioService } from './ordenes-beneficio.service';
 
 const esFecha = (v?: string): v is string => /^\d{4}-\d{2}-\d{2}$/.test(v ?? '');
-const iso = (d: Date) => d.toISOString().slice(0, 10);
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 /**
@@ -32,74 +32,13 @@ export class RegistrarObService {
     const jornada = fechaParam ?? jornadaDe();
     const dia = plantDateOnly(jornada);
     const hace7 = new Date(dia.getTime() - 7 * 86_400_000);
-    const filas = await this.prisma.ordenBeneficio.findMany({
-      where: {
-        plantId: ctx.plantId,
-        deletedAt: null,
-        OR: [{ date: dia }, { date: { lt: dia, gte: hace7 }, status: OrdenBeneficioStatus.activo, canalCalienteCerradaAt: null }],
-      },
-      orderBy: [{ date: 'asc' }, { ordenDia: { sort: 'asc', nulls: 'last' } }, { reference: 'asc' }],
-      select: {
-        id: true,
-        reference: true,
-        date: true,
-        cliente: true,
-        guias: true,
-        animalCount: true,
-        status: true,
-        ordenDia: true,
-        corralSalida: true,
-        createdAt: true,
-        createdById: true,
-        pielesCerradaAt: true,
-        canalCalienteCerradaAt: true,
-        animales: { where: { deletedAt: null }, select: { proveedor: true, procedencia: true, corral: true, pesoTotalKg: true, tipoAnimal: true } },
-        eventos: { select: { stunnedAt: true, pesoPielKg: true, canalPiezas: { select: { pesoKg: true } } } },
-        _count: { select: { bitacora: true } },
-      },
-      take: 500,
-    });
-    const ids = [...new Set(filas.map((f) => f.createdById))];
-    const usuarios = ids.length ? await this.prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true } }) : [];
-    const nombre = new Map(usuarios.map((u) => [u.id, u.fullName]));
-    const unicos = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => x?.trim()).filter((x): x is string => !!x))];
-
-    const ordenes = filas.map((f) => {
-      const tumbados = f.eventos.map((e) => e.stunnedAt.getTime());
-      const conCanal = f.eventos.filter((e) => e.canalPiezas.length > 0);
-      const kgCanal = f.eventos.reduce((s, e) => s + e.canalPiezas.reduce((t, p) => t + Number(p.pesoKg), 0), 0);
-      const kgPie = f.animales.reduce((s, a) => s + Number(a.pesoTotalKg ?? 0), 0);
-      const tipos = new Map<string, number>();
-      for (const a of f.animales) {
-        const t = a.tipoAnimal?.trim().toUpperCase() || 'SIN TIPO';
-        tipos.set(t, (tipos.get(t) ?? 0) + 1);
-      }
-      return {
-        id: f.id,
-        reference: f.reference,
-        date: iso(f.date),
-        deOtroDia: iso(f.date) !== jornada,
-        cliente: f.cliente,
-        guias: f.guias,
-        animalCount: f.animalCount,
-        status: f.status,
-        ordenDia: f.ordenDia,
-        corralSalida: f.corralSalida,
-        creadaAt: f.createdAt.toISOString(),
-        creadaPor: nombre.get(f.createdById) ?? '—',
-        proveedor: unicos(f.animales.map((a) => a.proveedor)).join(' / ') || null,
-        procedencia: unicos(f.animales.map((a) => a.procedencia)).join(' / ') || null,
-        corrales: unicos(f.animales.map((a) => a.corral)),
-        tipos: [...tipos].map(([tipo, cantidad]) => ({ tipo, cantidad })).sort((a, b) => b.cantidad - a.cantidad),
-        kgPie: r1(kgPie),
-        box: { n: f.eventos.length, primera: tumbados.length ? new Date(Math.min(...tumbados)).toISOString() : null, ultima: tumbados.length ? new Date(Math.max(...tumbados)).toISOString() : null },
-        pieles: { n: f.eventos.filter((e) => e.pesoPielKg != null).length, cerradaAt: f.pielesCerradaAt?.toISOString() ?? null },
-        canal: { n: conCanal.length, kg: r1(kgCanal), cerradaAt: f.canalCalienteCerradaAt?.toISOString() ?? null },
-        rendimiento: kgPie > 0 && conCanal.length === f.eventos.length && f.eventos.length > 0 && f.eventos.length === f.animalCount ? r1((kgCanal / kgPie) * 100) : null,
-        bitacora: f._count.bitacora,
-        eliminable: f.eventos.length === 0,
-      };
-    });
+    const ordenes = await resumirOrdenes(
+      this.prisma,
+      { plantId: ctx.plantId, deletedAt: null, OR: [{ date: dia }, { date: { lt: dia, gte: hace7 }, status: OrdenBeneficioStatus.activo, canalCalienteCerradaAt: null }] },
+      [{ date: 'asc' }, { ordenDia: { sort: 'asc', nulls: 'last' } }, { reference: 'asc' }],
+      500,
+      jornada,
+    );
     const sum = (fn: (o: (typeof ordenes)[number]) => number) => ordenes.reduce((s, o) => s + fn(o), 0);
     return {
       jornada,

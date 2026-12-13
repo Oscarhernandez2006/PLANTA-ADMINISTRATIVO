@@ -1,5 +1,5 @@
-import { ArrayNotEmpty, IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Length, Min } from 'class-validator';
-import { OrdenBeneficioStatus } from '@prisma/client';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsEnum, IsInt, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { OrdenBeneficioStatus, SubproductoDestino } from '@prisma/client';
 
 export class CrearOrdenBeneficioDto {
   @IsString()
@@ -21,7 +21,7 @@ export class CrearOrdenBeneficioDto {
   status?: OrdenBeneficioStatus;
 }
 
-/** 02.2 Editar: cliente, guía y estado (activo = guía abierta, inactivo = cerrada). */
+/** 02.2 Editar 2.0: cliente, guía, estado, fecha, cantidad (misma guía), observaciones, subproductos, cabeza y patas y planeación del día. */
 export class EditarOrdenBeneficioDto {
   @IsOptional()
   @IsString()
@@ -36,6 +36,48 @@ export class EditarOrdenBeneficioDto {
   @IsOptional()
   @IsEnum(OrdenBeneficioStatus, { message: 'Estado inválido.' })
   status?: OrdenBeneficioStatus;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'La fecha debe tener el formato AAAA-MM-DD.' })
+  date?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1, { message: 'La cantidad debe ser mayor a cero.' })
+  animalCount?: number;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  @MaxLength(500)
+  observaciones?: string | null;
+
+  @IsOptional()
+  @IsEnum(SubproductoDestino, { message: 'Destino de subproductos inválido.' })
+  subproductoDestino?: SubproductoDestino;
+
+  @IsOptional()
+  @IsBoolean()
+  cabezasPatas?: boolean;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsInt()
+  @Min(1)
+  ordenDia?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  @MaxLength(40)
+  corralSalida?: string | null;
+
+  /** Motivo opcional que queda en la bitácora junto con los cambios. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
 }
 
 /** Mover animales: uno o varios (ids de Peso en Pie) o todos los que aún no se han sacrificado. */

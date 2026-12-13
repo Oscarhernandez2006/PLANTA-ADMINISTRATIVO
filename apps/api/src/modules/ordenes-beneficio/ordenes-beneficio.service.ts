@@ -2,10 +2,13 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { OrdenBeneficioStatus, PesoCamionStatus, Prisma, SubproductoDestino } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
+import { asegurarAccion } from '../../common/auth/acciones';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { jornadaDe, plantDateOnly, plantToday } from '../../common/plant-date';
 import { CrearOrdenBeneficioDto, EditarOrdenBeneficioDto } from './dto/orden-beneficio.dto';
 import { anotar } from './bitacora';
+import { resumirOrdenes } from './resumen-ob';
+import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
 import { MODULO_MOVER_ANIMALES } from './mover-animales.service';
 import { MODULO_EDITAR_CANAL_CALIENTE } from '../edicion/canal-caliente-edicion.service';
 
@@ -242,7 +245,7 @@ export class OrdenesBeneficioService {
     });
   }
 
-  /** Órdenes de beneficio por rango de fecha de proceso (más recientes primero), para Editar o Mover animales. */
+  /** Órdenes de beneficio por rango de fecha de proceso (más recientes primero) con su avance por estación, para Editar, Mover animales o Editar canal caliente. */
   async listar(ctx: AuthContext, desdeParam?: string, hastaParam?: string, para: 'editar' | 'mover' | 'canal' = 'editar') {
     await asegurarModulo(this.prisma, ctx, para === 'mover' ? MODULO_MOVER_ANIMALES : para === 'canal' ? MODULO_EDITAR_CANAL_CALIENTE : MODULO_EDITAR_OB);
     if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) {
@@ -251,47 +254,85 @@ export class OrdenesBeneficioService {
     const desde = desdeParam ?? plantToday();
     const hasta = hastaParam ?? desde;
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
-    const filas = await this.prisma.ordenBeneficio.findMany({
-      where: { plantId: ctx.plantId, deletedAt: null, date: { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) } },
-      orderBy: [{ date: 'desc' }, { reference: 'desc' }],
-      select: { id: true, reference: true, date: true, cliente: true, guias: true, animalCount: true, status: true, _count: { select: { eventos: true } } },
-      take: 1000,
-    });
-    return {
-      desde,
-      hasta,
-      filas: filas.map((f) => ({ id: f.id, reference: f.reference, date: f.date.toISOString().slice(0, 10), cliente: f.cliente, guias: f.guias, animalCount: f.animalCount, status: f.status, insensibilizados: f._count.eventos })),
-    };
+    const filas = await resumirOrdenes(this.prisma, { plantId: ctx.plantId, deletedAt: null, date: { gte: plantDateOnly(desde), lte: plantDateOnly(hasta) } }, [{ date: 'desc' }, { reference: 'desc' }], 1000);
+    return { desde, hasta, filas: filas.map((f) => ({ ...f, insensibilizados: f.box.n })) };
   }
 
-  /** Una orden con las opciones de cliente/guía que puede tomar (incluida la suya). */
+  /** Busca una orden por su número (para abrir /editar?ob=27). */
+  async porReferencia(ctx: AuthContext, reference: number) {
+    await asegurarModulo(this.prisma, ctx, MODULO_EDITAR_OB);
+    const o = await this.prisma.ordenBeneficio.findFirst({ where: { plantId: ctx.plantId, reference, deletedAt: null }, select: { id: true } });
+    if (!o) throw new NotFoundException(`No existe la OB${reference}.`);
+    return { id: o.id };
+  }
+
+  /**
+   * Ficha completa de una orden para Editar 2.0: datos editables, resumen por estación, los
+   * animales (con su turno, piel y canal), animales libres de su misma guía para ampliarla,
+   * la OB anterior y la siguiente, y las opciones de cliente/guía que puede tomar.
+   */
   async detalle(ctx: AuthContext, id: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_EDITAR_OB);
-    const o = await this.prisma.ordenBeneficio.findFirst({
-      where: { id, plantId: ctx.plantId, deletedAt: null },
-      select: { id: true, reference: true, date: true, cliente: true, guias: true, animalCount: true, status: true, _count: { select: { eventos: true } } },
+    const [resumen] = await resumirOrdenes(this.prisma, { id, plantId: ctx.plantId, deletedAt: null }, [], 1);
+    if (!resumen) throw new NotFoundException('La orden de beneficio no existe.');
+    const fecha = plantDateOnly(resumen.date);
+    const [opciones, pies, eventos, bases, vecinos, libresGuia] = await Promise.all([
+      this.calcularCandidatos(ctx, id),
+      this.prisma.pesoEnPie.findMany({ where: { ordenBeneficioId: id, deletedAt: null }, orderBy: { ordenSequence: 'asc' }, select: { id: true, ordenSequence: true, reference: true, guia: true, corral: true, tipoAnimal: true, pesoTotalKg: true, tipoPesaje: true } }),
+      this.prisma.ordenBeneficioEvento.findMany({ where: { ordenBeneficioId: id }, select: { sequence: true, turnoDia: true, stunnedAt: true, pesoPielKg: true, canalAnimalTipo: true, canalPiezas: { select: { pieza: true, pesoKg: true } } } }),
+      consecutivoBasesSemana(this.prisma, ctx.plantId, [fecha]),
+      this.prisma.ordenBeneficio.findMany({ where: { plantId: ctx.plantId, deletedAt: null, reference: { in: [resumen.reference - 1, resumen.reference + 1] } }, select: { id: true, reference: true } }),
+      resumen.guias.length === 1 ? this.prisma.pesoEnPie.count({ where: { plantId: ctx.plantId, deletedAt: null, guia: resumen.guias[0], ordenBeneficioId: null } }) : Promise.resolve(0),
+    ]);
+    const basesDia = await consecutivoBasesDia(this.prisma, ctx.plantId, [fecha]);
+    const baseSemana = bases.get(id) ?? 0;
+    const baseDia = basesDia.get(id) ?? 0;
+    const porSeq = new Map(eventos.map((e) => [e.sequence, e]));
+    const animales = pies.map((p) => {
+      const e = p.ordenSequence != null ? porSeq.get(p.ordenSequence) : undefined;
+      const kgCanal = e ? e.canalPiezas.reduce((s, x) => s + Number(x.pesoKg), 0) : 0;
+      return {
+        pieId: p.id,
+        sequence: p.ordenSequence,
+        codigo: p.ordenSequence != null ? codigoAnimal(fecha, baseSemana + p.ordenSequence) : null,
+        referencia: p.reference,
+        guia: p.guia,
+        corral: p.corral,
+        tipo: p.tipoAnimal,
+        pesoKg: p.pesoTotalKg == null ? null : Number(p.pesoTotalKg),
+        promediado: p.tipoPesaje === 'promediado',
+        turno: e ? turnoDiario({ turnoDia: e.turnoDia, sequence: e.sequence }, baseDia) : null,
+        stunnedAt: e?.stunnedAt.toISOString() ?? null,
+        pielKg: e?.pesoPielKg == null ? null : Number(e.pesoPielKg),
+        canalTipo: e?.canalAnimalTipo ?? null,
+        piezas: e?.canalPiezas.length ?? 0,
+        canalKg: kgCanal || null,
+        movible: p.ordenSequence != null && !e,
+      };
     });
-    if (!o) throw new NotFoundException('La orden de beneficio no existe.');
-    const opciones = await this.calcularCandidatos(ctx, o.id);
+    const insensibilizados = eventos.length;
     return {
-      id: o.id,
-      reference: o.reference,
-      date: o.date.toISOString().slice(0, 10),
-      cliente: o.cliente,
-      guia: o.guias[0] ?? null,
-      animalCount: o.animalCount,
-      status: o.status,
-      insensibilizados: o._count.eventos,
-      // Con animales ya sacrificados solo se puede cambiar el estado.
-      editableGuia: o._count.eventos === 0 && o.status !== OrdenBeneficioStatus.procesado,
+      ...resumen,
+      guia: resumen.guias[0] ?? null,
+      insensibilizados,
+      // Con animales ya sacrificados o la orden procesada solo se cambian estado, observaciones y planeación.
+      editableGuia: insensibilizados === 0 && resumen.status !== OrdenBeneficioStatus.procesado,
+      editableFecha: insensibilizados === 0,
+      libresGuia,
+      devolvibles: animales.filter((a) => a.movible).length,
+      anterior: vecinos.find((v) => v.reference === resumen.reference - 1) ?? null,
+      siguiente: vecinos.find((v) => v.reference === resumen.reference + 1) ?? null,
+      animales,
       opciones,
     };
   }
 
   /**
-   * Cambia cliente, estado o guía. Si cambia la guía (o el cliente), se liberan los animales de
-   * la guía anterior y se amarran los disponibles de la nueva; solo se permite mientras la orden
-   * no tenga animales sacrificados.
+   * Edita una orden: cliente/guía (solo sin sacrificados: libera los animales de la guía anterior y
+   * amarra los de la nueva), estado (reabrir una procesada exige la acción "reabrir"), fecha (solo
+   * sin sacrificados), cantidad dentro de la misma guía (suma libres o devuelve los últimos no
+   * sacrificados), observaciones, destino de subproductos, cabeza y patas, posición y corral de
+   * salida. Cada cambio queda en la bitácora.
    */
   async editar(ctx: AuthContext, id: string, dto: EditarOrdenBeneficioDto) {
     await asegurarModulo(this.prisma, ctx, MODULO_EDITAR_OB);
@@ -299,37 +340,106 @@ export class OrdenesBeneficioService {
       await this.bloquear(tx, ctx);
       const o = await tx.ordenBeneficio.findFirst({
         where: { id, plantId: ctx.plantId, deletedAt: null },
-        select: { id: true, reference: true, date: true, cliente: true, guias: true, animalCount: true, status: true, _count: { select: { eventos: true } } },
+        select: { id: true, reference: true, date: true, cliente: true, guias: true, animalCount: true, status: true, observaciones: true, subproductoDestino: true, cabezasPatas: true, ordenDia: true, corralSalida: true, _count: { select: { eventos: true } } },
       });
       if (!o) throw new NotFoundException('La orden de beneficio no existe.');
+      const sacrificados = o._count.eventos;
 
       const cliente = dto.cliente?.trim() || o.cliente;
       const guia = dto.guia?.trim() || o.guias[0] || '';
       const status = dto.status ?? o.status;
       const cambiaGuia = guia !== (o.guias[0] ?? '') || cliente !== o.cliente;
+      const cambios: string[] = [];
+      const data: Prisma.OrdenBeneficioUpdateInput = {};
 
-      const data: Prisma.OrdenBeneficioUpdateInput = { status };
+      if (status !== o.status) {
+        if (o.status === OrdenBeneficioStatus.procesado && status === OrdenBeneficioStatus.activo) await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OB, 'reabrir');
+        if (status === OrdenBeneficioStatus.procesado && sacrificados < o.animalCount) throw new BadRequestException(`Faltan ${o.animalCount - sacrificados} animales por sacrificar; no se puede cerrar en Box.`);
+        data.status = status;
+        cambios.push(`estado ${o.status} → ${status}`);
+      }
+
       let animalCount = o.animalCount;
       if (cambiaGuia) {
         if (o.status === OrdenBeneficioStatus.procesado) throw new BadRequestException('La orden ya está procesada; no se puede cambiar su guía ni su cliente.');
-        if (o._count.eventos > 0) {
-          throw new BadRequestException(`La orden ya tiene ${o._count.eventos} animales sacrificados; solo se puede cambiar el estado.`);
-        }
+        if (sacrificados > 0) throw new BadRequestException(`La orden ya tiene ${sacrificados} animales sacrificados; la guía y el cliente no se cambian.`);
         const camion = await this.camionDe(tx, ctx, cliente, guia);
         // Libera los animales de la guía anterior: vuelven a estar disponibles para otra orden.
         await tx.pesoEnPie.updateMany({ where: { ordenBeneficioId: o.id }, data: { ordenBeneficioId: null, ordenSequence: null } });
         const { animalesPie, libres } = await this.animalesDeGuia(tx, ctx, guia);
-        await this.amarrar(tx, o.id, libres);
-        animalCount = libres.length;
+        const cantidad = dto.animalCount && dto.animalCount <= libres.length ? dto.animalCount : libres.length;
+        await this.amarrar(tx, o.id, libres.slice(0, cantidad));
+        animalCount = cantidad;
         Object.assign(data, { cliente, guias: [guia], animalCount, pcReference: camion.reference, bpReference: animalesPie[0]?.bpReference ?? null });
+        if (cliente !== o.cliente) cambios.push(`cliente ${o.cliente} → ${cliente}`);
+        cambios.push(`guía ${o.guias[0] ?? '—'} → ${guia} (${animalCount} animales)`);
+      } else if (dto.animalCount != null && dto.animalCount !== o.animalCount) {
+        // Misma guía: sumar los libres de la guía o devolver los últimos que no se han sacrificado.
+        if (o.guias.length !== 1) throw new BadRequestException('La orden tiene varias guías; ajusta la cantidad desde Mover animales.');
+        if (dto.animalCount > o.animalCount) {
+          const faltan = dto.animalCount - o.animalCount;
+          const libres = await tx.pesoEnPie.findMany({ where: { plantId: ctx.plantId, deletedAt: null, guia: o.guias[0], ordenBeneficioId: null }, orderBy: { reference: 'asc' }, select: { id: true }, take: faltan });
+          if (libres.length < faltan) throw new BadRequestException(`La guía ${o.guias[0]} solo tiene ${libres.length} animales libres.`);
+          for (const [j, a] of libres.entries()) await tx.pesoEnPie.update({ where: { id: a.id }, data: { ordenBeneficioId: o.id, ordenSequence: o.animalCount + j + 1 } });
+          cambios.push(`animales ${o.animalCount} → ${dto.animalCount} (se sumaron ${faltan} libres de la guía)`);
+        } else {
+          const sobran = o.animalCount - dto.animalCount;
+          const eventos = await tx.ordenBeneficioEvento.findMany({ where: { ordenBeneficioId: o.id }, select: { sequence: true } });
+          const sacrificadas = new Set(eventos.map((e) => e.sequence));
+          const ultimos = await tx.pesoEnPie.findMany({ where: { ordenBeneficioId: o.id, deletedAt: null }, orderBy: { ordenSequence: 'desc' }, select: { id: true, ordenSequence: true } });
+          const devolver = ultimos.filter((a) => a.ordenSequence != null && !sacrificadas.has(a.ordenSequence)).slice(0, sobran);
+          if (devolver.length < sobran) throw new BadRequestException(`Solo se pueden devolver ${devolver.length} animales (los demás ya están sacrificados).`);
+          // Los últimos de la numeración quedan libres; si quedaran huecos, se renumeran los no sacrificados.
+          await tx.pesoEnPie.updateMany({ where: { id: { in: devolver.map((a) => a.id) } }, data: { ordenBeneficioId: null, ordenSequence: null } });
+          const restantes = await tx.pesoEnPie.findMany({ where: { ordenBeneficioId: o.id, deletedAt: null }, orderBy: { ordenSequence: 'asc' }, select: { id: true, ordenSequence: true } });
+          const maxSacrificada = Math.max(0, ...sacrificadas);
+          let seq = maxSacrificada;
+          for (const a of restantes) {
+            if (a.ordenSequence != null && sacrificadas.has(a.ordenSequence)) continue;
+            seq += 1;
+            if (a.ordenSequence !== seq) await tx.pesoEnPie.update({ where: { id: a.id }, data: { ordenSequence: seq } });
+          }
+          cambios.push(`animales ${o.animalCount} → ${dto.animalCount} (se devolvieron ${sobran} a la guía)`);
+        }
+        animalCount = dto.animalCount;
+        data.animalCount = animalCount;
       }
+
+      if (dto.date !== undefined && dto.date !== o.date.toISOString().slice(0, 10)) {
+        if (sacrificados > 0) throw new BadRequestException('La orden ya tiene animales sacrificados; la fecha no se cambia (de ella cuelga el turno).');
+        data.date = plantDateOnly(dto.date);
+        cambios.push(`fecha ${o.date.toISOString().slice(0, 10)} → ${dto.date}`);
+      }
+      if (dto.observaciones !== undefined && (dto.observaciones?.trim() || null) !== o.observaciones) {
+        data.observaciones = dto.observaciones?.trim() || null;
+        cambios.push(`observaciones: ${o.observaciones ?? '—'} → ${data.observaciones ?? '—'}`);
+      }
+      if (dto.subproductoDestino !== undefined && dto.subproductoDestino !== o.subproductoDestino) {
+        data.subproductoDestino = dto.subproductoDestino;
+        cambios.push(`subproductos ${o.subproductoDestino} → ${dto.subproductoDestino}`);
+      }
+      if (dto.cabezasPatas !== undefined && dto.cabezasPatas !== o.cabezasPatas) {
+        data.cabezasPatas = dto.cabezasPatas;
+        cambios.push(`cabeza y patas ${o.cabezasPatas ? 'sí' : 'no'} → ${dto.cabezasPatas ? 'sí' : 'no'}`);
+      }
+      if (dto.ordenDia !== undefined && dto.ordenDia !== o.ordenDia) {
+        data.ordenDia = dto.ordenDia;
+        cambios.push(`posición ${o.ordenDia ?? '—'} → ${dto.ordenDia ?? '—'}`);
+      }
+      if (dto.corralSalida !== undefined) {
+        const v = dto.corralSalida?.trim().toUpperCase() || null;
+        if (v !== o.corralSalida) {
+          data.corralSalida = v;
+          cambios.push(`corral de salida ${o.corralSalida ?? '—'} → ${v ?? '—'}`);
+        }
+      }
+
+      if (!cambios.length) return { id: o.id, reference: o.reference, date: o.date.toISOString().slice(0, 10), cliente: o.cliente, guia: o.guias[0] ?? null, animalCount: o.animalCount, status: o.status, guiaCambiada: false, cambios: [] as string[] };
       const act = await tx.ordenBeneficio.update({ where: { id: o.id }, data, select: { id: true, reference: true, date: true, cliente: true, guias: true, animalCount: true, status: true } });
-      const cambios = [cambiaGuia && cliente !== o.cliente ? `cliente ${o.cliente} → ${cliente}` : null, cambiaGuia ? `guía ${o.guias[0] ?? '—'} → ${guia} (${animalCount} animales)` : null, status !== o.status ? `estado ${o.status} → ${status}` : null].filter(Boolean);
-      if (cambios.length) await anotar(tx, o.id, ctx.userId, 'editada', cambios.join(' · '));
-      return { id: act.id, reference: act.reference, date: act.date.toISOString().slice(0, 10), cliente: act.cliente, guia: act.guias[0] ?? null, animalCount: act.animalCount, status: act.status, guiaCambiada: cambiaGuia };
+      await anotar(tx, o.id, ctx.userId, 'editada', cambios.join(' · '), dto.motivo);
+      return { id: act.id, reference: act.reference, date: act.date.toISOString().slice(0, 10), cliente: act.cliente, guia: act.guias[0] ?? null, animalCount: act.animalCount, status: act.status, guiaCambiada: cambiaGuia, cambios };
     });
   }
-
   /** Serializa la creación/edición de lotes por planta (consecutivo global y cupos); misma llave que PLANTA. */
   private bloquear(tx: Prisma.TransactionClient, ctx: AuthContext) {
     return tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:ob`}))`;
