@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Factory, Truck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, ChevronLeft, ChevronRight, Factory, Truck } from 'lucide-react';
 import { RotuladoDesposteIcon } from '@/components/icons/RotuladoDesposteIcon';
 import { SacrificioIcon } from '@/components/icons/SacrificioIcon';
 import { cn } from '@/lib/utils';
@@ -108,6 +109,11 @@ function Carrusel({ grupo, alertas }: { grupo: (typeof GRUPOS)[number]; alertas:
             </p>
             <h3 className="mt-0.5 text-base font-semibold leading-snug text-foreground">{a.titulo}</h3>
             <p className="mt-1 text-sm leading-relaxed text-foreground/80">{a.detalle}</p>
+            {a.ruta && (
+              <Link to={a.ruta} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary underline-offset-2 hover:underline">
+                Abrir <ArrowRight className="size-3.5" />
+              </Link>
+            )}
             {total > 1 && (
               <ol className="mt-3 flex gap-1.5" aria-label="Posición">
                 {alertas.map((al, i) => (

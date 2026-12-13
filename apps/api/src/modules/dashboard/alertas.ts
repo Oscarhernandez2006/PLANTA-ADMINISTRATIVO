@@ -13,6 +13,8 @@ export interface Alerta {
   proceso: ProcesoAlerta;
   titulo: string;
   detalle: string;
+  /** Módulo al que lleva la alerta (opcional). */
+  ruta?: string;
 }
 
 /** Lo que las reglas necesitan del resumen (estructural: el servicio entrega un objeto más grande). */
@@ -65,6 +67,7 @@ export interface ResumenParaAlertas {
   };
   pendientes: { tipo: string; numero: number; cliente: string; dias: number }[];
   estaciones: { total: number; encendidas: number };
+  vencimientos?: { vencidas: number; kgVencidos: number; tresDias: number; kgTresDias: number };
 }
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
@@ -99,6 +102,19 @@ const REGLAS: Regla[] = [
             .join(', ')}${r.pendientes.length > 4 ? ' y más' : ''}. Cerrarlas o anularlas para que el inventario cuadre.`,
         }
       : null,
+
+  (r) => {
+    const v = r.vencimientos;
+    if (!v || (!v.vencidas && !v.tresDias)) return null;
+    return {
+      id: 'etiquetas-por-vencer',
+      nivel: v.vencidas ? 'critica' : 'atencion',
+      proceso: 'despacho',
+      titulo: v.vencidas ? `${entero(v.vencidas)} ${v.vencidas === 1 ? 'pieza vencida' : 'piezas vencidas'} en inventario` : `${entero(v.tresDias)} ${v.tresDias === 1 ? 'pieza vence' : 'piezas vencen'} en los próximos 3 días`,
+      detalle: `${v.vencidas ? `Vencidas: ${entero(v.vencidas)} (${kg(v.kgVencidos)}). ` : ''}${v.tresDias ? `Vencen en ≤ 3 días: ${entero(v.tresDias)} (${kg(v.kgTresDias)}). ` : ''}Sacarlas del inventario o despacharlas primero (FEFO).`,
+      ruta: '/embalaje/etiquetas-por-vencer',
+    };
+  },
 
   // ---------- Beneficio ----------
   (r) => {

@@ -129,7 +129,7 @@ export interface ResumenJornada {
   };
   serie: PuntoDiario[];
   /** Alertas generadas por el motor de reglas del servidor, ordenadas por nivel. */
-  alertas: { id: string; nivel: 'critica' | 'atencion' | 'info' | 'bien'; proceso: 'planta' | 'beneficio' | 'desposte' | 'despacho'; titulo: string; detalle: string }[];
+  alertas: { id: string; nivel: 'critica' | 'atencion' | 'info' | 'bien'; proceso: 'planta' | 'beneficio' | 'desposte' | 'despacho'; titulo: string; detalle: string; ruta?: string }[];
   pendientes: { tipo: 'OP' | 'OT' | 'DC'; numero: number; detalle?: string; cliente: string; dias: number; ruta: string }[];
   estaciones: {
     total: number;

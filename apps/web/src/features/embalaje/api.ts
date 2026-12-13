@@ -286,6 +286,7 @@ export function useRestaurarEtiqueta(id: string) {
   });
 }
 
+export type TramoVencimiento = 'sin_fecha' | 'vencida' | 'hoy' | 'd1_3' | 'd4_7' | 'd8_15' | 'mas';
 export interface FilaPorVencer {
   id: string;
   tipo: 'desposte' | 'acondicionamiento';
@@ -294,17 +295,75 @@ export interface FilaPorVencer {
   cliente: string;
   productoCodigo: string;
   productoNombre: string;
+  categoria: string | null;
   tienda: string;
   bodega: string | null;
+  canastillaId: string | null;
   canastilla: number | null;
+  /** Sin canastilla o canastilla abierta: no cuenta en inventario. */
+  pendiente: boolean;
+  retoma: boolean;
   pieza: number;
   empaque: string;
+  conservacion: string;
   netoKg: number;
   fechaEmpaque: string;
+  fechaVencimiento: string | null;
+  /** Días hasta el vencimiento; negativo = vencida; null = sin fecha. */
+  dias: number | null;
+  tramo: TramoVencimiento;
+  edadDias: number;
+  /** % de vida útil consumida (0–100). */
+  vidaPct: number | null;
+  /** Lo que diría la regla del cliente (empaque + días según conservación). */
+  vencimientoEsperado: string | null;
+  reglaDistinta: boolean;
+  sinRegla: boolean;
+  estado: 'vencida' | 'por_vencer' | 'sin_fecha';
+}
+export interface TramoResumen {
+  etiquetas: number;
+  kg: number;
+  canastillas: number;
+}
+export interface SalioJusta {
+  id: string;
+  tipo: string;
+  codigo: string | null;
+  productoCodigo: string;
+  productoNombre: string;
+  netoKg: number;
+  dc: number;
+  cliente: string;
+  despachadaAt: string;
   fechaVencimiento: string;
-  /** Días hasta el vencimiento; negativo = vencida. */
+  diasAlSalir: number;
+}
+export interface FefoRoto {
+  productoCodigo: string;
+  productoNombre: string;
+  vencMinInventario: string;
+  piezasInventario: number;
+  piezasDespachadas: number;
+  vencMinDespachado: string;
+  ultimaSalida: string;
+}
+export interface ProyeccionDia {
+  fecha: string;
   dias: number;
-  estado: 'vencida' | 'por_vencer';
+  etiquetas: number;
+  kg: number;
+  productos: { producto: string; etiquetas: number; kg: number }[];
+}
+export interface ClientePorVencer {
+  cliente: string;
+  etiquetas: number;
+  kg: number;
+  vencidas: number;
+  kgVencidos: number;
+  tresDias: number;
+  kgTresDias: number;
+  bodegas: string[];
 }
 
 export interface EtiquetasPorVencer {
@@ -312,8 +371,15 @@ export interface EtiquetasPorVencer {
   dias: number;
   cliente: string | null;
   clientes: string[];
+  bodegas: string[];
   filas: FilaPorVencer[];
-  totales: { etiquetas: number; vencidas: number; porVencer: number; kg: number; kgVencidos: number };
+  tramos: Record<Exclude<TramoVencimiento, 'sin_fecha'>, TramoResumen>;
+  sinFecha: FilaPorVencer[];
+  reglaDistinta: FilaPorVencer[];
+  fefo: { salieronJustas: SalioJusta[]; roto: FefoRoto[] };
+  proyeccion: ProyeccionDia[];
+  porCliente: ClientePorVencer[];
+  totales: { etiquetas: number; vencidas: number; porVencer: number; kg: number; kgVencidos: number; canastillas: number; sinFecha: number; reglaDistinta: number; pendientes: number; retoma: number };
 }
 
 export function useEtiquetasPorVencer(dias: string, cliente: string) {
@@ -321,9 +387,9 @@ export function useEtiquetasPorVencer(dias: string, cliente: string) {
     queryKey: ['embalaje', 'etiquetas', 'por-vencer', dias, cliente],
     queryFn: async () => (await api.get<EtiquetasPorVencer>('/embalaje/etiquetas/por-vencer', { params: { dias: dias || undefined, cliente: cliente || undefined } })).data,
     placeholderData: keepPreviousData,
+    refetchInterval: 120_000,
   });
 }
-
 /* 07.5 Etiquetas pendientes: paquetes impresos que no quedaron en una canastilla cerrada. */
 export interface EtiquetaPendiente {
   id: string;

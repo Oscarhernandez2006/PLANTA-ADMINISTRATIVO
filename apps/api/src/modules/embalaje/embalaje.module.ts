@@ -6,5 +6,6 @@ import { EtiquetasService } from './etiquetas.service';
 @Module({
   controllers: [EmbalajeController],
   providers: [EtiquetasService],
+  exports: [EtiquetasService],
 })
 export class EmbalajeModule {}

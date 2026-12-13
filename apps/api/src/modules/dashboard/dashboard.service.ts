@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { generarAlertas } from './alertas';
+import { EtiquetasService } from '../embalaje/etiquetas.service';
 
 const num = (d: unknown) => (d == null ? 0 : Number(d));
 const ymd = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
@@ -48,7 +49,10 @@ export interface PuntoDiario {
  */
 @Injectable()
 export class DashboardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly etiquetas: EtiquetasService,
+  ) {}
 
   async resumen(ctx: AuthContext, fechaParam?: string) {
     const fecha = /^\d{4}-\d{2}-\d{2}$/.test(fechaParam ?? '') ? fechaParam! : plantToday();
@@ -705,6 +709,9 @@ export class DashboardService {
         lista: estaciones.map((e) => ({ numero: e.numero, equipo: e.equipo, encendida: encendidas.includes(e), ultimoReporte: e.ultimoReporte?.toISOString() ?? null })),
       },
     };
-    return { ...resumen, alertas: generarAlertas(resumen) };
+    // Vencimientos del inventario de postas (Etiquetas por vencer 2.0): alimenta la alerta del inicio.
+    const vencimientos = await this.etiquetas.resumenVencimientos(ctx.plantId);
+    const completo = { ...resumen, vencimientos };
+    return { ...completo, alertas: generarAlertas(completo) };
   }
 }

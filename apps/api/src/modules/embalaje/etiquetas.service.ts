@@ -15,8 +15,6 @@ import { precintoDe } from '../informes/trazabilidad.service';
 export const MODULO_CONSULTAR_ETIQUETA = '/embalaje/consultar-etiqueta';
 export const MODULO_ETIQUETAS_POR_VENCER = '/embalaje/etiquetas-por-vencer';
 export const MODULO_ETIQUETAS_PENDIENTES = '/embalaje/etiquetas-pendientes';
-/** Días por defecto para considerar una etiqueta "por vencer". */
-const DIAS_POR_VENCER = 3;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 type GuiaNumero = { numero: number; codigo?: string | null };
@@ -1049,77 +1047,213 @@ export class EtiquetasService {
     });
   }
 
+
   /**
-   * 07.4 Etiquetas por vencer: etiquetas en inventario (no eliminadas, no despachadas ni
-   * trasladadas a proceso) vencidas o que vencen dentro de `dias` días, por cliente opcional.
+   * 07.4 Etiquetas por vencer 2.0: todo el inventario (no eliminadas, no despachadas ni en OT) con
+   * vida útil, tramo de vencimiento, bodega, canastilla (pendiente si está abierta), retoma y la
+   * regla de vencimiento del cliente; además lo que no se veía (sin fecha, fecha ≠ regla), el control
+   * FEFO (despachadas con poca vida y "salió lo nuevo habiendo viejo") y la proyección por día.
    */
   async porVencer(ctx: AuthContext, diasParam?: string, cliente?: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_ETIQUETAS_POR_VENCER);
-    const dias = /^\d{1,3}$/.test(diasParam ?? '') ? Number(diasParam) : DIAS_POR_VENCER;
-    const hoy = plantDateOnly();
-    const limite = new Date(hoy.getTime() + dias * 86_400_000);
-    const select = {
-      id: true, codigo: true, pieza: true, netoKg: true, empaque: true, fechaEmpaque: true, fechaVencimiento: true, createdAt: true,
-      product: { select: { codigo: true, nombre: true } },
-      tienda: { select: { codigo: true, nombre: true, cliente: { select: { concepto: true } } } },
-      bodega: { select: { code: true, nombre: true } },
-    } as const;
-    const enInventario = { deletedAt: null, despacho: null, fechaVencimiento: { not: null, lte: limite } } as const;
-    const [des, acond] = await Promise.all([
-      this.prisma.rotuladoEtiqueta.findMany({
-        where: { plantId: ctx.plantId, ...enInventario, traslado: null, OR: [{ canastillaId: null }, { canastilla: { despacho: null, traslado: null } }] },
-        select: { ...select, productionOrder: { select: { opNumber: true, cliente: { select: { concepto: true } } } }, canastilla: { select: { numero: true } } },
-        orderBy: { fechaVencimiento: 'asc' },
-      }),
-      this.prisma.acondicionamientoEtiqueta.findMany({
-        where: { plantId: ctx.plantId, ...enInventario, traslado: null, OR: [{ canastillaId: null }, { canastilla: { despacho: null, traslado: null } }] },
-        select: { ...select, conditioningOrder: { select: { ocNumber: true, cliente: { select: { concepto: true } } } }, canastilla: { select: { numero: true } } },
-        orderBy: { fechaVencimiento: 'asc' },
-      }),
+    const dias = /^\d{1,3}$/.test(diasParam ?? '') ? Number(diasParam) : 15;
+    const plantId = ctx.plantId;
+    const hoy = plantToday();
+    const hoyMs = Date.parse(hoy);
+    const limite = new Date(hoyMs + dias * 86_400_000);
+    // Inventario = en planta: no eliminada, ni ella ni su canastilla en despacho o en OT.
+    const inventario = (alias: string, dci: string, tci: string) => Prisma.sql`
+      ${Prisma.raw(alias)}.deleted_at is null
+      and not exists (select 1 from dispatch_product_item d where d.${Prisma.raw(dci)}_id = ${Prisma.raw(alias)}.id or (${Prisma.raw(alias)}.canastilla_id is not null and d.${Prisma.raw(dci.replace('etiqueta', 'canastilla'))}_id = ${Prisma.raw(alias)}.canastilla_id))
+      and not exists (select 1 from transfer_order_item x where x.${Prisma.raw(tci)}_id = ${Prisma.raw(alias)}.id or (${Prisma.raw(alias)}.canastilla_id is not null and x.${Prisma.raw(tci.replace('etiqueta', 'canastilla'))}_id = ${Prisma.raw(alias)}.canastilla_id))`;
+    const sel = (tipo: 'desposte' | 'acondicionamiento') => {
+      const et = tipo === 'desposte' ? 'rotulado_etiqueta' : 'acondicionamiento_etiqueta';
+      const kt = tipo === 'desposte' ? 'rotulado_canastilla' : 'acondicionamiento_canastilla';
+      const ot = tipo === 'desposte' ? 'production_order' : 'conditioning_order';
+      const fk = tipo === 'desposte' ? 'production_order_id' : 'conditioning_order_id';
+      const num = tipo === 'desposte' ? 'op_number' : 'oc_number';
+      const pref = tipo === 'desposte' ? 'OP' : 'OC';
+      const dci = tipo === 'desposte' ? 'etiqueta' : 'acond_etiqueta';
+      return Prisma.sql`
+        select e.id, ${tipo} tipo, e.codigo, e.pieza, e.neto_kg, e.empaque, e.conservacion, e.retoma, e.fecha_empaque, e.fecha_vencimiento, e.created_at,
+               p.codigo producto_codigo, p.nombre producto_nombre, p.categoria,
+               t.codigo tienda_codigo, t.nombre tienda_nombre,
+               b.code bodega_code, b.nombre bodega_nombre,
+               k.id canastilla_id, k.numero canastilla, k.cerrada_at canastilla_cerrada,
+               ${Prisma.raw(`'${pref}' || o.${num}`)} lote, c.concepto cliente, c.id cliente_id,
+               case when e.conservacion ilike 'cong%' then cp.congelado_dias else cp.refrigerado_dias end dias_regla
+        from ${Prisma.raw(et)} e
+        join product p on p.id = e.product_id
+        join cliente_tienda t on t.id = e.tienda_id
+        join ${Prisma.raw(ot)} o on o.id = e.${Prisma.raw(fk)}
+        join cliente c on c.id = o.cliente_id
+        left join bodega b on b.id = e.bodega_id
+        left join ${Prisma.raw(kt)} k on k.id = e.canastilla_id
+        left join cliente_producto cp on cp.product_id = e.product_id and cp.cliente_id = o.cliente_id
+        where e.plant_id = ${plantId}::uuid and ${inventario('e', dci, dci)}
+          and (e.fecha_vencimiento is null or e.fecha_vencimiento <= ${limite}::date
+               or e.fecha_vencimiento <> e.fecha_empaque + (case when e.conservacion ilike 'cong%' then cp.congelado_dias else cp.refrigerado_dias end))`;
+    };
+    const [des, acond, salieron, minInventario] = await Promise.all([
+      this.prisma.$queryRaw<Record<string, unknown>[]>(sel('desposte')),
+      this.prisma.$queryRaw<Record<string, unknown>[]>(sel('acondicionamiento')),
+      // FEFO: despachadas en los últimos 30 días que salieron vencidas o con ≤ 2 días de vida.
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select e.id, e.codigo, e.neto_kg, e.fecha_vencimiento, d.created_at despachada_at, dc.dc_number, c.concepto cliente, p.codigo producto_codigo, p.nombre producto_nombre, e.product_id, 'desposte' tipo
+        from rotulado_etiqueta e join dispatch_product_item d on d.etiqueta_id = e.id or (e.canastilla_id is not null and d.canastilla_id = e.canastilla_id)
+        join canal_dispatch_order dc on dc.id = d.canal_dispatch_order_id join cliente c on c.id = dc.cliente_id join product p on p.id = e.product_id
+        where e.plant_id = ${plantId}::uuid and e.deleted_at is null and d.created_at > now() - interval '30 days' and e.fecha_vencimiento is not null and e.fecha_vencimiento <= d.created_at::date + 2
+        union all
+        select e.id, e.codigo, e.neto_kg, e.fecha_vencimiento, d.created_at, dc.dc_number, c.concepto, p.codigo, p.nombre, e.product_id, 'acondicionamiento'
+        from acondicionamiento_etiqueta e join dispatch_product_item d on d.acond_etiqueta_id = e.id or (e.canastilla_id is not null and d.acond_canastilla_id = e.canastilla_id)
+        join canal_dispatch_order dc on dc.id = d.canal_dispatch_order_id join cliente c on c.id = dc.cliente_id join product p on p.id = e.product_id
+        where e.plant_id = ${plantId}::uuid and e.deleted_at is null and d.created_at > now() - interval '30 days' and e.fecha_vencimiento is not null and e.fecha_vencimiento <= d.created_at::date + 2
+        order by despachada_at desc limit 300`,
+      // FEFO roto: por producto, la fecha de vencimiento más antigua que sigue en inventario vs lo despachado los últimos 15 días con fecha posterior.
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        with inv as (
+          select e.product_id, min(e.fecha_vencimiento) venc_min, count(*)::int piezas
+          from rotulado_etiqueta e where e.plant_id = ${plantId}::uuid and ${inventario('e', 'etiqueta', 'etiqueta')} and e.fecha_vencimiento is not null and e.canastilla_id is not null
+            and exists (select 1 from rotulado_canastilla k where k.id = e.canastilla_id and k.cerrada_at is not null)
+          group by e.product_id),
+        desp as (
+          select e.product_id, count(*)::int piezas, min(e.fecha_vencimiento) venc_min_desp, max(d.created_at) ultima
+          from rotulado_etiqueta e join dispatch_product_item d on d.etiqueta_id = e.id or (e.canastilla_id is not null and d.canastilla_id = e.canastilla_id)
+          where e.plant_id = ${plantId}::uuid and e.deleted_at is null and d.created_at > now() - interval '15 days' and e.fecha_vencimiento is not null
+          group by e.product_id)
+        select p.codigo producto_codigo, p.nombre producto_nombre, inv.venc_min, inv.piezas piezas_inventario, desp.piezas piezas_despachadas, desp.venc_min_desp, desp.ultima
+        from inv join desp on desp.product_id = inv.product_id join product p on p.id = inv.product_id
+        where inv.venc_min < desp.venc_min_desp order by inv.venc_min`,
     ]);
-    const diasHasta = (d: Date) => Math.round((d.getTime() - hoy.getTime()) / 86_400_000);
-    const filas = [
-      ...des.map((e) => ({ e, tipo: 'desposte' as const, lote: `OP${e.productionOrder.opNumber}`, cliente: e.productionOrder.cliente.concepto })),
-      ...acond.map((e) => ({ e, tipo: 'acondicionamiento' as const, lote: `OC${e.conditioningOrder.ocNumber}`, cliente: e.conditioningOrder.cliente.concepto })),
-    ]
-      .map(({ e, tipo, lote, cliente: c }) => {
-        const restan = diasHasta(e.fechaVencimiento!);
-        return {
-          id: e.id,
-          tipo,
-          codigo: e.codigo,
-          lote,
-          cliente: c,
-          productoCodigo: e.product.codigo,
-          productoNombre: e.product.nombre,
-          tienda: `${e.tienda.codigo} - ${e.tienda.nombre}`,
-          bodega: e.bodega ? `${e.bodega.code} - ${e.bodega.nombre}` : null,
-          canastilla: e.canastilla?.numero ?? null,
-          pieza: e.pieza,
-          empaque: e.empaque,
-          netoKg: Number(e.netoKg),
-          fechaEmpaque: dia(e.fechaEmpaque),
-          fechaVencimiento: dia(e.fechaVencimiento!),
-          dias: restan,
-          estado: restan < 0 ? ('vencida' as const) : ('por_vencer' as const),
-        };
-      })
-      .sort((a, b) => a.fechaVencimiento.localeCompare(b.fechaVencimiento) || a.productoNombre.localeCompare(b.productoNombre));
-    const clientes = [...new Set(filas.map((f) => f.cliente))].sort();
-    const visibles = cliente ? filas.filter((f) => f.cliente === cliente) : filas;
+    const diasHasta = (d: Date | null) => (d ? Math.round((Date.parse(dia(d)) - hoyMs) / 86_400_000) : null);
+    const tramoDe = (dv: number | null): 'sin_fecha' | 'vencida' | 'hoy' | 'd1_3' | 'd4_7' | 'd8_15' | 'mas' => (dv == null ? 'sin_fecha' : dv < 0 ? 'vencida' : dv === 0 ? 'hoy' : dv <= 3 ? 'd1_3' : dv <= 7 ? 'd4_7' : dv <= 15 ? 'd8_15' : 'mas');
+    const filas = [...des, ...acond].map((r) => {
+      const fv = (r.fecha_vencimiento as Date | null) ?? null;
+      const fe = r.fecha_empaque as Date;
+      const dv = diasHasta(fv);
+      const edad = Math.round((hoyMs - Date.parse(dia(fe))) / 86_400_000);
+      const vidaTotal = fv ? Math.max(1, Math.round((Date.parse(dia(fv)) - Date.parse(dia(fe))) / 86_400_000)) : null;
+      const diasRegla = r.dias_regla == null ? null : Number(r.dias_regla);
+      const esperado = diasRegla != null ? dia(new Date(Date.parse(dia(fe)) + diasRegla * 86_400_000)) : null;
+      const pendiente = r.canastilla_id == null || !r.canastilla_cerrada;
+      return {
+        id: String(r.id),
+        tipo: String(r.tipo) as 'desposte' | 'acondicionamiento',
+        codigo: r.codigo ? String(r.codigo) : null,
+        lote: String(r.lote),
+        cliente: String(r.cliente),
+        productoCodigo: String(r.producto_codigo),
+        productoNombre: String(r.producto_nombre),
+        categoria: r.categoria ? String(r.categoria) : null,
+        tienda: `${String(r.tienda_codigo)} - ${String(r.tienda_nombre)}`,
+        bodega: r.bodega_code ? `${String(r.bodega_code)} - ${String(r.bodega_nombre)}` : null,
+        canastillaId: r.canastilla_id ? String(r.canastilla_id) : null,
+        canastilla: r.canastilla == null ? null : Number(r.canastilla),
+        pendiente,
+        retoma: !!r.retoma,
+        pieza: Number(r.pieza),
+        empaque: String(r.empaque),
+        conservacion: String(r.conservacion),
+        netoKg: Number(r.neto_kg),
+        fechaEmpaque: dia(fe),
+        fechaVencimiento: fv ? dia(fv) : null,
+        dias: dv,
+        tramo: tramoDe(dv),
+        edadDias: edad,
+        vidaPct: vidaTotal ? Math.min(100, Math.max(0, Math.round((edad / vidaTotal) * 100))) : null,
+        vencimientoEsperado: esperado,
+        reglaDistinta: !!(esperado && fv && esperado !== dia(fv)),
+        sinRegla: diasRegla == null,
+        estado: dv == null ? ('sin_fecha' as const) : dv < 0 ? ('vencida' as const) : ('por_vencer' as const),
+      };
+    });
+    // Lo que entra en la lista principal: vencidas o que vencen dentro de `dias`. Lo demás va a sus pestañas.
+    const enRango = filas.filter((f) => f.dias != null && f.dias <= dias).sort((a, b) => (a.fechaVencimiento ?? '').localeCompare(b.fechaVencimiento ?? '') || a.productoNombre.localeCompare(b.productoNombre) || (a.canastilla ?? 0) - (b.canastilla ?? 0));
+    const sinFecha = filas.filter((f) => f.dias == null);
+    const reglaDistinta = filas.filter((f) => f.reglaDistinta);
+    const visibles = cliente ? enRango.filter((f) => f.cliente === cliente) : enRango;
+    const suma = (xs: { netoKg: number }[]) => r2(xs.reduce((s, f) => s + f.netoKg, 0));
+    const tramo = (t: (typeof filas)[number]['tramo']) => ({ etiquetas: visibles.filter((f) => f.tramo === t).length, kg: suma(visibles.filter((f) => f.tramo === t)), canastillas: new Set(visibles.filter((f) => f.tramo === t).map((f) => f.canastillaId)).size });
+    // Proyección: kg que vencen por día dentro del rango (por cliente si se filtró).
+    const porDia = new Map<string, { fecha: string; etiquetas: number; kg: number; productos: Map<string, { producto: string; etiquetas: number; kg: number }> }>();
+    for (const f of visibles) {
+      if (!f.fechaVencimiento) continue;
+      const d = porDia.get(f.fechaVencimiento) ?? { fecha: f.fechaVencimiento, etiquetas: 0, kg: 0, productos: new Map() };
+      d.etiquetas++;
+      d.kg += f.netoKg;
+      const p = d.productos.get(f.productoCodigo) ?? { producto: `${f.productoCodigo} - ${f.productoNombre}`, etiquetas: 0, kg: 0 };
+      p.etiquetas++;
+      p.kg += f.netoKg;
+      d.productos.set(f.productoCodigo, p);
+      porDia.set(f.fechaVencimiento, d);
+    }
+    const proyeccion = [...porDia.values()].sort((a, b) => a.fecha.localeCompare(b.fecha)).map((d) => ({ fecha: d.fecha, dias: Math.round((Date.parse(d.fecha) - hoyMs) / 86_400_000), etiquetas: d.etiquetas, kg: r2(d.kg), productos: [...d.productos.values()].sort((a, b) => b.kg - a.kg).slice(0, 6).map((p) => ({ ...p, kg: r2(p.kg) })) }));
+    // Resumen por cliente (para avisarles): vencidas y ≤ 3 días.
+    const porCliente = new Map<string, { cliente: string; etiquetas: number; kg: number; vencidas: number; kgVencidos: number; tresDias: number; kgTresDias: number; bodegas: Set<string> }>();
+    for (const f of enRango) {
+      const c = porCliente.get(f.cliente) ?? { cliente: f.cliente, etiquetas: 0, kg: 0, vencidas: 0, kgVencidos: 0, tresDias: 0, kgTresDias: 0, bodegas: new Set<string>() };
+      c.etiquetas++;
+      c.kg += f.netoKg;
+      if (f.dias != null && f.dias < 0) {
+        c.vencidas++;
+        c.kgVencidos += f.netoKg;
+      } else if (f.dias != null && f.dias <= 3) {
+        c.tresDias++;
+        c.kgTresDias += f.netoKg;
+      }
+      if (f.bodega) c.bodegas.add(f.bodega);
+      porCliente.set(f.cliente, c);
+    }
     return {
-      hoy: dia(hoy),
+      hoy,
       dias,
       cliente: cliente ?? null,
-      clientes,
+      clientes: [...new Set(filas.map((f) => f.cliente))].sort(),
+      bodegas: [...new Set(filas.map((f) => f.bodega ?? 'SIN BODEGA'))].sort(),
       filas: visibles,
+      tramos: { vencida: tramo('vencida'), hoy: tramo('hoy'), d1_3: tramo('d1_3'), d4_7: tramo('d4_7'), d8_15: tramo('d8_15'), mas: tramo('mas') },
+      sinFecha: cliente ? sinFecha.filter((f) => f.cliente === cliente) : sinFecha,
+      reglaDistinta: cliente ? reglaDistinta.filter((f) => f.cliente === cliente) : reglaDistinta,
+      fefo: {
+        salieronJustas: salieron.map((s) => ({ id: String(s.id), tipo: String(s.tipo), codigo: s.codigo ? String(s.codigo) : null, productoCodigo: String(s.producto_codigo), productoNombre: String(s.producto_nombre), netoKg: Number(s.neto_kg), dc: Number(s.dc_number), cliente: String(s.cliente), despachadaAt: (s.despachada_at as Date).toISOString(), fechaVencimiento: dia(s.fecha_vencimiento as Date), diasAlSalir: Math.round((Date.parse(dia(s.fecha_vencimiento as Date)) - Date.parse(dia(s.despachada_at as Date))) / 86_400_000) })),
+        roto: minInventario.map((m) => ({ productoCodigo: String(m.producto_codigo), productoNombre: String(m.producto_nombre), vencMinInventario: dia(m.venc_min as Date), piezasInventario: Number(m.piezas_inventario), piezasDespachadas: Number(m.piezas_despachadas), vencMinDespachado: dia(m.venc_min_desp as Date), ultimaSalida: (m.ultima as Date).toISOString() })),
+      },
+      proyeccion,
+      porCliente: [...porCliente.values()].map((c) => ({ ...c, kg: r2(c.kg), kgVencidos: r2(c.kgVencidos), kgTresDias: r2(c.kgTresDias), bodegas: [...c.bodegas].sort() })).sort((a, b) => b.vencidas - a.vencidas || b.tresDias - a.tresDias || b.kg - a.kg),
       totales: {
         etiquetas: visibles.length,
         vencidas: visibles.filter((f) => f.estado === 'vencida').length,
         porVencer: visibles.filter((f) => f.estado === 'por_vencer').length,
-        kg: r2(visibles.reduce((s, f) => s + f.netoKg, 0)),
-        kgVencidos: r2(visibles.filter((f) => f.estado === 'vencida').reduce((s, f) => s + f.netoKg, 0)),
+        kg: suma(visibles),
+        kgVencidos: suma(visibles.filter((f) => f.estado === 'vencida')),
+        canastillas: new Set(visibles.map((f) => f.canastillaId).filter(Boolean)).size,
+        sinFecha: sinFecha.length,
+        reglaDistinta: reglaDistinta.length,
+        pendientes: visibles.filter((f) => f.pendiente).length,
+        retoma: visibles.filter((f) => f.retoma).length,
       },
     };
+  }
+
+  /** Resumen para el inicio: vencidas y ≤ 3 días en inventario (sin exigir el módulo del informe). */
+  async resumenVencimientos(plantId: string) {
+    const filas = await this.prisma.$queryRaw<{ tipo: string; dv: number; n: number; kg: number }[]>`
+      select 'desposte' tipo, (e.fecha_vencimiento - current_date)::int dv, count(*)::int n, coalesce(sum(e.neto_kg),0)::float kg
+      from rotulado_etiqueta e join rotulado_canastilla k on k.id = e.canastilla_id
+      where e.plant_id = ${plantId}::uuid and e.deleted_at is null and k.cerrada_at is not null and e.fecha_vencimiento <= current_date + 3
+        and not exists (select 1 from dispatch_product_item d where d.etiqueta_id = e.id or d.canastilla_id = e.canastilla_id)
+        and not exists (select 1 from transfer_order_item x where x.etiqueta_id = e.id or x.canastilla_id = e.canastilla_id)
+      group by 1, 2
+      union all
+      select 'acondicionamiento', (e.fecha_vencimiento - current_date)::int, count(*)::int, coalesce(sum(e.neto_kg),0)::float
+      from acondicionamiento_etiqueta e join acondicionamiento_canastilla k on k.id = e.canastilla_id
+      where e.plant_id = ${plantId}::uuid and e.deleted_at is null and k.cerrada_at is not null and e.fecha_vencimiento <= current_date + 3
+        and not exists (select 1 from dispatch_product_item d where d.acond_etiqueta_id = e.id or d.acond_canastilla_id = e.canastilla_id)
+        and not exists (select 1 from transfer_order_item x where x.acond_etiqueta_id = e.id or x.acond_canastilla_id = e.canastilla_id)
+      group by 1, 2`;
+    const venc = filas.filter((f) => f.dv < 0);
+    const tres = filas.filter((f) => f.dv >= 0);
+    const sum = (xs: typeof filas, k: 'n' | 'kg') => r2(xs.reduce((s, f) => s + Number(f[k]), 0));
+    return { vencidas: sum(venc, 'n'), kgVencidos: sum(venc, 'kg'), tresDias: sum(tres, 'n'), kgTresDias: sum(tres, 'kg') };
   }
 }
