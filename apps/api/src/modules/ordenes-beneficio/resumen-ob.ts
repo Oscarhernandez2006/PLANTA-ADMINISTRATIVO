@@ -1,6 +1,6 @@
 import type { Prisma } from '@prisma/client';
 import type { PrismaService } from '../../prisma/prisma.service';
-import { nombreVisible } from '../../common/fantasma';
+import { idsFantasma, nombreVisible } from '../../common/fantasma';
 
 /* Resumen operativo de una orden de beneficio (Registrar 2.0 y Editar 2.0): lo que lleva en Box,
  * Pieles y Canal Caliente, kg, rendimiento, quién la abrió y su planeación del día. Lo comparten
@@ -28,7 +28,7 @@ export const SELECT_RESUMEN_OB = {
   canalCalienteCerradaAt: true,
   animales: { where: { deletedAt: null }, select: { proveedor: true, procedencia: true, corral: true, pesoTotalKg: true, tipoAnimal: true } },
   eventos: { select: { stunnedAt: true, pesoPielKg: true, canalPiezas: { select: { pesoKg: true } } } },
-  _count: { select: { bitacora: true } },
+  bitacora: { select: { userId: true } },
 } satisfies Prisma.OrdenBeneficioSelect;
 
 type FilaOB = Prisma.OrdenBeneficioGetPayload<{ select: typeof SELECT_RESUMEN_OB }>;
@@ -36,7 +36,7 @@ type FilaOB = Prisma.OrdenBeneficioGetPayload<{ select: typeof SELECT_RESUMEN_OB
 /** Estado real de la orden según lo que pasó en planta (independiente del campo activo/inactivo/procesado). */
 export type EstadoReal = 'programada' | 'en_box' | 'en_pieles' | 'en_canal' | 'por_cerrar' | 'cerrada';
 
-export function resumirOrden(f: FilaOB, nombre: Map<string, string>, jornada?: string) {
+export function resumirOrden(f: FilaOB, nombre: Map<string, string>, jornada?: string, ocultos: Set<string> = new Set()) {
   const unicos = (xs: (string | null | undefined)[]) => [...new Set(xs.map((x) => x?.trim()).filter((x): x is string => !!x))];
   const tumbados = f.eventos.map((e) => e.stunnedAt.getTime());
   const conCanal = f.eventos.filter((e) => e.canalPiezas.length > 0);
@@ -77,7 +77,7 @@ export function resumirOrden(f: FilaOB, nombre: Map<string, string>, jornada?: s
     pieles: { n: pieles, cerradaAt: f.pielesCerradaAt?.toISOString() ?? null },
     canal: { n: conCanal.length, kg: r1(kgCanal), cerradaAt: f.canalCalienteCerradaAt?.toISOString() ?? null },
     rendimiento: kgPie > 0 && completa && conCanal.length === f.eventos.length ? r1((kgCanal / kgPie) * 100) : null,
-    bitacora: f._count.bitacora,
+    bitacora: f.bitacora.filter((b) => !ocultos.has(b.userId)).length,
     eliminable: f.eventos.length === 0,
   };
 }
@@ -87,8 +87,9 @@ export type ResumenOB = ReturnType<typeof resumirOrden>;
 /** Consulta y resume las órdenes que cumplan `where`, con el nombre de quien las abrió. */
 export async function resumirOrdenes(prisma: PrismaService, where: Prisma.OrdenBeneficioWhereInput, orderBy: Prisma.OrdenBeneficioOrderByWithRelationInput[], take: number, jornada?: string): Promise<ResumenOB[]> {
   const filas = await prisma.ordenBeneficio.findMany({ where, orderBy, select: SELECT_RESUMEN_OB, take });
-  const ids = [...new Set(filas.map((f) => f.createdById))];
+  const ids = [...new Set(filas.flatMap((f) => [f.createdById, ...f.bitacora.map((b) => b.userId)]))];
   const usuarios = ids.length ? await prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, role: true } }) : [];
   const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
-  return filas.map((f) => resumirOrden(f, nombre, jornada));
+  const ocultos = idsFantasma(usuarios);
+  return filas.map((f) => resumirOrden(f, nombre, jornada, ocultos));
 }

@@ -6,7 +6,7 @@ import { asegurarAccion } from '../../common/auth/acciones';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { EditarHistoricoDto } from './consolidado-historico.dto';
-import { nombreVisible } from '../../common/fantasma';
+import { idsFantasma, nombreVisible } from '../../common/fantasma';
 
 export const MODULO_CONSOLIDADO_HISTORICO = '/recibo-materia-prima/consolidado-historico';
 
@@ -139,7 +139,7 @@ export class ConsolidadoHistoricoService {
                h.novillo, h.novilla, h.vaca, h.toro, h.bufalo, h.pieles,
                h.peso_pie_kg::float peso_pie_kg, h.peso_caliente_kg::float peso_caliente_kg,
                ob.reference ob, h.updated_at, h.created_at,
-               (select count(*) from historico_beneficio_edicion e where e.historico_beneficio_id = h.id)::int ediciones
+               (select count(*) from historico_beneficio_edicion e join app_user u on u.id = e.edited_by where e.historico_beneficio_id = h.id and u.role <> 'desarrollador')::int ediciones
         from historico_beneficio h
         left join orden_beneficio ob on ob.id = h.orden_beneficio_id
         where ${base} and ${entre(desde, hasta)}
@@ -283,7 +283,8 @@ export class ConsolidadoHistoricoService {
     const ids = [...new Set(lista.map((e) => e.editedById))];
     const usuarios = ids.length ? await this.prisma.appUser.findMany({ where: { id: { in: ids } }, select: { id: true, fullName: true, role: true } }) : [];
     const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
-    return lista.map((e) => ({
+    const ocultos = idsFantasma(usuarios);
+    return lista.filter((e) => !ocultos.has(e.editedById)).map((e) => ({
       id: e.id,
       campo: e.campo,
       valorAnterior: e.valorAnterior,
