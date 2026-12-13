@@ -26,9 +26,72 @@ export interface FilaDC {
   estado: 'activo' | 'inactivo' | 'facturado';
   cerradaAt: string | null;
   guia: string | null;
+  guiaId: string | null;
+  /** OP a las que surte la OD (solo clase od). */
+  ops: { id: string; op: number }[];
+  piezas: number;
+  /** Canales recibidas de terceros incluidas en `piezas`. */
+  recibidas: number;
+  operarios: number;
+  /** Estado real deducido de cabecera + piezas (2.0). */
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  calienteKg: number;
+  frioKg: number | null;
+  mermaKg: number | null;
+  mermaPct: number | null;
+  /** Merma esperada según la curva histórica por días en frío. */
+  mermaEsperada: number | null;
+  diasFrioProm: number | null;
+  diasFrioMax: number;
+  sinPesoFrio: number;
+  tiempos: TiemposDC;
+}
+
+export type EstadoRealDC = 'abierta_vacia' | 'en_pistoleo' | 'abierta' | 'cerrada_sin_guia' | 'cerrada' | 'inactiva';
+export interface AvisoDC {
+  texto: string;
+  grave: boolean;
+}
+export interface TiemposDC {
+  primera: string | null;
+  ultima: string | null;
+  minutos: number | null;
+  piezasHora: number | null;
+}
+/** Tramo de la curva de merma esperada por días en frío (histórico de la planta). */
+export interface TramoCurvaDC {
+  clave: string;
+  etiqueta: string;
+  min: number;
+  max: number;
+  esperada: number;
+  piezas: number;
+}
+export interface ResumenListaDC {
+  ordenes: number;
+  dc: number;
+  od: number;
   piezas: number;
   calienteKg: number;
   frioKg: number;
+  mermaPct: number | null;
+  diasFrioProm: number | null;
+  abiertas: number;
+  avisos: number;
+  graves: number;
+}
+/** Canales que siguen en cava (sin despachar) por cliente y cava, solo canal fría. */
+export interface EnCavaDC {
+  cliente: string;
+  cava: string;
+  piezas: number;
+  kg: number;
+  completas: number;
+  sacrificioMin: string | null;
+  sacrificioMax: string | null;
+  diasMax: number;
+  mas4Dias: number;
 }
 
 export interface ListaDC {
@@ -38,6 +101,11 @@ export interface ListaDC {
   cliente: string | null;
   clientes: string[];
   filas: FilaDC[];
+  resumen: ResumenListaDC;
+  curva: TramoCurvaDC[];
+  /** Puntos porcentuales de diferencia frente a la esperada que se consideran normales. */
+  tolerancia: number;
+  enCava: EnCavaDC[];
 }
 
 export interface PiezaDC {
@@ -58,9 +126,44 @@ export interface PiezaDC {
   frioKg: number | null;
   mermaKg: number | null;
   mermaPct: number | null;
+  mermaEsperada: number | null;
+  diasFrio: number;
+  avisos: AvisoDC[];
   cava: string;
   operario: string;
+  operarioId: string | null;
+  canalPiezaId: string | null;
   at: string;
+}
+
+/** Agrupación de piezas del detalle (por lote OB, por cava o por tipo de pieza). */
+export interface GrupoDC {
+  clave: string;
+  etiqueta: string;
+  piezas: number;
+  animales: number;
+  calienteKg: number;
+  frioKg: number | null;
+  mermaPct: number | null;
+  diasFrio: number;
+  /** Solo en porLote: enlace a la OB y su origen. */
+  obId?: string | null;
+  fecha?: string | null;
+  proveedorCliente?: string | null;
+}
+export interface PersonalDC {
+  id: string;
+  nombre: string;
+  piezas: number;
+  kg: number;
+  primera: string;
+  ultima: string;
+}
+export interface BitacoraDC {
+  fecha: string;
+  usuario: string;
+  accion: 'creada' | 'pistoleo' | 'correccion' | 'cerrada' | 'guia' | string;
+  detalle: string;
 }
 
 export interface DetalleDC {
@@ -80,11 +183,26 @@ export interface DetalleDC {
   creadaAt: string;
   cliente: { nombre: string; nit: string | null };
   destino: { nombre: string; nit: string | null; direccion: string | null; ciudad: string | null; telefono: string | null; puntoEnvio: boolean };
-  guia: { numero: number; codigo: string; fecha: string | null; placa: string | null; tipoVehiculo: string | null; conductor: string | null; cedula: string | null } | null;
+  guia: { id: string; numero: number; codigo: string; fecha: string | null; placa: string | null; tipoVehiculo: string | null; conductor: string | null; cedula: string | null } | null;
+  /** Remisiones (picking) hechas sobre esta DC. */
+  remisiones: { id: string; numero: number | null; tienda: string | null; estado: string }[];
   lotes: number[];
   fechasSacrificio: string[];
   piezas: PiezaDC[];
-  totales: { piezas: number; animales: number; calienteKg: number; frioKg: number | null; promedioKg: number | null; mermaKg: number | null; mermaPct: number | null; sinPesoFrio: number };
+  totales: { piezas: number; animales: number; calienteKg: number; frioKg: number | null; promedioKg: number | null; mermaKg: number | null; mermaPct: number | null; mermaEsperada: number | null; diasFrioProm: number | null; sinPesoFrio: number };
+  /* 2.0 */
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  tiempos: TiemposDC;
+  mermaEsperada: number | null;
+  diasFrioProm: number | null;
+  curva: TramoCurvaDC[];
+  tolerancia: number;
+  porLote: GrupoDC[];
+  porCava: GrupoDC[];
+  porPieza: GrupoDC[];
+  personal: PersonalDC[];
+  bitacora: BitacoraDC[];
 }
 
 export interface FiltroDC {
@@ -99,6 +217,7 @@ export function useListaDC(tipo: TipoCanalDC, f: FiltroDC) {
     queryFn: async () => (await api.get<ListaDC>('/despacho/informes/canales', { params: { tipo, desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data,
     enabled: /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
     placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
   });
 }
 
@@ -239,6 +358,7 @@ export interface PiezaConsolidado {
   frioKg: number | null;
   mermaKg: number | null;
   mermaPct: number | null;
+  mermaEsperada: number | null;
   /** Días en frío (FrigoAPP: días entre beneficio y despacho menos uno). */
   dias: number;
 }
@@ -247,6 +367,7 @@ export interface OrdenConsolidadoCanales {
   id: string;
   /** 'DC42' u 'OD12 (OP11)'. */
   orden: string;
+  clase: 'dc' | 'od';
   fecha: string;
   cliente: string;
   clienteNit: string | null;
@@ -262,6 +383,29 @@ export interface ConsolidadoCanales {
   hasta: string;
   cliente: string | null;
   ordenes: OrdenConsolidadoCanales[];
+  porCliente: AgregadoConsolidado[];
+  porDia: AgregadoConsolidado[];
+  mermaVsDias: { dias: number; piezas: number; mermaPct: number | null; esperada: number | null }[];
+  curva: TramoCurvaDC[];
+}
+export interface AgregadoConsolidado {
+  clave: string;
+  ordenes: number;
+  piezas: number;
+  calienteKg: number;
+  frioKg: number | null;
+  mermaKg: number | null;
+  mermaPct: number | null;
+  diasFrioProm: number | null;
+}
+
+export function useConsolidadoCanales(tipo: TipoCanalDC, f: FiltroDC, habilitado: boolean) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'canales', 'consolidado', tipo, f],
+    queryFn: () => obtenerConsolidadoCanales(tipo, f),
+    enabled: habilitado && /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
+    placeholderData: keepPreviousData,
+  });
 }
 
 export async function obtenerConsolidadoCanales(tipo: TipoCanalDC, f: FiltroDC) {

@@ -5,6 +5,7 @@ import type { AuthContext } from '../../common/auth/auth-context';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { generarAlertas } from './alertas';
 import { EtiquetasService } from '../embalaje/etiquetas.service';
+import { InformesCanalesService } from '../despacho/informes-canales.service';
 
 const num = (d: unknown) => (d == null ? 0 : Number(d));
 const ymd = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
@@ -52,6 +53,7 @@ export class DashboardService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly etiquetas: EtiquetasService,
+    private readonly canales: InformesCanalesService,
   ) {}
 
   async resumen(ctx: AuthContext, fechaParam?: string) {
@@ -710,8 +712,8 @@ export class DashboardService {
       },
     };
     // Vencimientos del inventario de postas (Etiquetas por vencer 2.0): alimenta la alerta del inicio.
-    const [vencimientos, pendientesEtiquetas] = await Promise.all([this.etiquetas.resumenVencimientos(ctx.plantId), this.etiquetas.resumenPendientes(ctx.plantId)]);
-    const completo = { ...resumen, vencimientos, pendientesEtiquetas };
+    const [vencimientos, pendientesEtiquetas, canalFria] = await Promise.all([this.etiquetas.resumenVencimientos(ctx.plantId), this.etiquetas.resumenPendientes(ctx.plantId), this.canales.resumenCanalFria(ctx.plantId)]);
+    const completo = { ...resumen, vencimientos, pendientesEtiquetas, canalFria };
     return { ...completo, alertas: generarAlertas(completo) };
   }
 }
