@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Camera, Check, ClipboardList, Copy, Link2, LoaderCircle, MessageCircle, Printer, Trophy, Users, X } from 'lucide-react';
+import { AlertTriangle, Camera, Check, ClipboardList, Link2, LoaderCircle, MessageCircle, Printer, Trophy, Users, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
+import { VistaHoja } from './VistaHoja';
 import { cn } from '@/lib/utils';
+import { useAuth } from '@/features/auth/auth-context';
 import { PrecintoPreview, type DatosPrecinto } from '@/components/PrecintoPreview';
 import type { CompaneroAnimal, FilaAnimalLista, FilaLote, Posicion, TrazabilidadAnimal } from './api';
 import { useEnlaceAnimal, useLoteAnimales } from './api';
+import { IconoArchivo } from '@/components/icons/IconoArchivo';
 import { constructorHoja, escribirXlsx, type HojaSacrificio } from './sacrificio-excel';
 
 /* Piezas 2.0 de Consultar por número de animal: escáner con cámara, recientes, lista de animales
@@ -341,30 +345,50 @@ export function PrecintosParaImprimir({ datos }: { datos: DatosPrecinto[] }) {
 
 export function ConsultaLote({ onCerrar }: { onCerrar: () => void }) {
   const lote = useLoteAnimales();
+  const { user } = useAuth();
   const [texto, setTexto] = useState('');
   const codigos = useMemo(() => [...new Set(texto.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean))], [texto]);
   const filas = lote.data?.filas ?? [];
   const ok = filas.filter((f): f is Extract<FilaLote, { error: null }> => f.error === null);
+  // Excel con vista previa en el visor, como todos los documentos.
+  const [documento, setDocumento] = useState<(DocumentoPdf & { titulo: string; hoja: HojaSacrificio }) | null>(null);
+  const [generando, setGenerando] = useState(false);
+  const cerrarDocumento = () => {
+    setDocumento((d) => {
+      if (d) URL.revokeObjectURL(d.url);
+      return null;
+    });
+    setGenerando(false);
+  };
+  useEffect(() => () => cerrarDocumento(), []);
   const exportar = async () => {
+    setGenerando(true);
     const cols = 11;
-    const { filas: hojaFilas, fila, lbl, pie } = constructorHoja(cols);
+    const { filas: hojaFilas, fila, vacia, lbl, pie } = constructorHoja(cols);
+    fila({ valor: '', span: 2, rowSpan: 4, logo: true }, { valor: 'AGROPECUARIA SANTA CRUZ LTDA', span: cols - 4, bold: true }, { valor: '', span: 2, rowSpan: 4 });
+    fila({ valor: 'NIT. 830.505.537-2', span: cols - 4, bold: true });
+    fila({ valor: 'KM 3 VÍA ORIENTAL TEL. 3766701', span: cols - 4, bold: true });
+    fila({ valor: 'MALAMBO - ATLÁNTICO', span: cols - 4, bold: true });
     fila(lbl('CONSULTA DE ANIMALES POR LOTE', { span: cols, size: 14 }));
+    fila(lbl('CONSULTADOS', { span: 2 }), { valor: filas.length, span: 2 }, lbl('ENCONTRADOS', { span: 2 }), { valor: ok.length, span: 2 }, lbl('FECHA', { span: 1 }), { valor: fmtFecha(new Date().toISOString().slice(0, 10)), span: 2 });
+    vacia();
     fila(...['ENTRADA', 'CÓDIGO', 'OB', 'FECHA', 'CLIENTE', 'TURNO', 'TIPO', 'PEP(kg)', 'PEC(kg)', 'RND(%)', 'SITUACIÓN / ERROR'].map((h) => lbl(h)));
     for (const f of filas) {
       if (f.error !== null) fila({ valor: f.entrada }, { valor: '—' }, { valor: null }, { valor: '—' }, { valor: '—' }, { valor: null }, { valor: '—' }, { valor: null }, { valor: null }, { valor: null }, { valor: f.error, align: 'left' });
       else fila({ valor: f.entrada }, { valor: f.codigo }, { valor: f.ob }, { valor: fmtFecha(f.fecha) }, { valor: f.cliente, align: 'left' }, { valor: f.turno }, { valor: f.tipo ?? '—' }, { valor: f.pepKg, fmt: '#,##0.0' }, { valor: f.pecKg, fmt: '#,##0.0' }, { valor: f.rendimiento, fmt: '#,##0.0' }, { valor: f.situacion, align: 'left' });
     }
-    pie('');
-    const hoja: HojaSacrificio = { nombre: `consulta-animales-${new Date().toISOString().slice(0, 10)}.xlsx`, anchos: [14, 12, 7, 11, 30, 7, 10, 9, 9, 8, 40], filas: hojaFilas, horizontal: true };
-    const r = await escribirXlsx(hoja);
-    const a = document.createElement('a');
-    a.href = r.url;
-    a.download = r.nombre;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(r.url), 5000);
+    pie(user?.fullName ?? '');
+    const hoja: HojaSacrificio = { nombre: `consulta-animales-${new Date().toISOString().slice(0, 10)}.xlsx`, anchos: [14, 12, 7, 11, 30, 7, 10, 9, 9, 8, 40], filas: hojaFilas, horizontal: true, pestana: 'Consulta' };
+    try {
+      const r = await escribirXlsx(hoja);
+      setDocumento({ url: r.url, nombre: r.nombre, hoja: r.hoja, titulo: `Consulta por lote · ${ok.length} animales · Excel` });
+    } finally {
+      setGenerando(false);
+    }
   };
   return (
     <Card className="p-4">
+      <VisorPdf documento={documento} cargando={generando} titulo={documento?.titulo ?? 'Generando Excel…'} contenido={documento ? <VistaHoja hoja={documento.hoja} /> : undefined} onCerrar={cerrarDocumento} />
       <div className="flex items-center gap-2">
         <ClipboardList className="size-4 text-primary" />
         <h2 className="text-sm font-semibold">Consulta por lote</h2>
@@ -379,8 +403,8 @@ export function ConsultaLote({ onCerrar }: { onCerrar: () => void }) {
           <Button type="button" onClick={() => void lote.mutate(codigos)} disabled={!codigos.length || lote.isPending}>
             {lote.isPending ? <LoaderCircle className="animate-spin" /> : <ClipboardList />} Consultar {codigos.length ? `(${codigos.length})` : ''}
           </Button>
-          <Button type="button" variant="outline" onClick={() => void exportar()} disabled={!filas.length}>
-            <Copy /> Excel
+          <Button type="button" variant="outline" onClick={() => void exportar()} disabled={!filas.length || generando} title="Excel con vista previa">
+            {generando ? <LoaderCircle className="animate-spin" /> : <IconoArchivo letra="X" />} Excel
           </Button>
         </div>
       </div>
