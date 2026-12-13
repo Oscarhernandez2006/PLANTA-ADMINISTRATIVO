@@ -129,9 +129,8 @@ function TablaAnimales({ filas, actual }: { filas: (FilaAnimalLista | CompaneroA
       <table className="w-full text-sm">
         <thead className="sticky top-0 bg-muted/80 text-center text-xs text-muted-foreground backdrop-blur">
           <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
-            <th>No.</th>
-            <th>Código</th>
             <th>Turno</th>
+            <th>Código</th>
             <th>Tipo</th>
             <th>PEP (kg)</th>
             <th>PEC (kg)</th>
@@ -145,14 +144,13 @@ function TablaAnimales({ filas, actual }: { filas: (FilaAnimalLista | CompaneroA
             const esActual = 'actual' in f ? f.actual : f.codigo === actual;
             return (
               <tr key={f.codigo} className={cn('text-center tabular-nums hover:bg-accent/60 [&>td]:px-2 [&>td]:py-1.5', esActual && 'bg-primary/10 font-semibold')}>
-                <td>{f.sequence}</td>
+                <td className="font-semibold">{f.turno}</td>
                 <td>
                   <Link to={`/recibo-materia-prima/consultar-animal?codigo=${f.codigo}`} className="font-mono text-primary underline-offset-2 hover:underline">
                     {f.codigo}
                   </Link>
                   {'ob' in f && <span className="ml-1 text-[10px] text-muted-foreground">OB{f.ob}</span>}
                 </td>
-                <td>{f.turno}</td>
                 <td className="text-xs">{f.tipo ?? '—'}</td>
                 <td>{f.pepKg == null ? '—' : f.pepKg.toFixed(1)}</td>
                 <td>{f.pecKg == null ? '—' : f.pecKg.toFixed(1)}</td>
@@ -190,7 +188,7 @@ export function Companeros({ t }: { t: TrazabilidadAnimal }) {
     <Card className="overflow-hidden">
       <button type="button" onClick={() => setAbierto((v) => !v)} className="flex w-full flex-wrap items-center gap-2 px-4 py-3 text-left hover:bg-accent/40">
         <Users className="size-4 text-primary" />
-        <h2 className="text-sm font-semibold">Compañeros de la OB{t.orden.reference}</h2>
+        <h2 className="text-sm font-semibold">Animales de la OB{t.orden.reference}</h2>
         <span className="text-xs text-muted-foreground">
           {t.companeros.length} animales
           {pos && (
