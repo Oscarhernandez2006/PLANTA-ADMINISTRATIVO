@@ -68,6 +68,7 @@ export interface ResumenParaAlertas {
   pendientes: { tipo: string; numero: number; cliente: string; dias: number }[];
   estaciones: { total: number; encendidas: number };
   vencimientos?: { vencidas: number; kgVencidos: number; tresDias: number; kgTresDias: number };
+  pendientesEtiquetas?: { pendientes: number; kg: number; mayorHoras: number; enOrdenesCerradas: number };
 }
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
@@ -113,6 +114,18 @@ const REGLAS: Regla[] = [
       titulo: v.vencidas ? `${entero(v.vencidas)} ${v.vencidas === 1 ? 'pieza vencida' : 'piezas vencidas'} en inventario` : `${entero(v.tresDias)} ${v.tresDias === 1 ? 'pieza vence' : 'piezas vencen'} en los próximos 3 días`,
       detalle: `${v.vencidas ? `Vencidas: ${entero(v.vencidas)} (${kg(v.kgVencidos)}). ` : ''}${v.tresDias ? `Vencen en ≤ 3 días: ${entero(v.tresDias)} (${kg(v.kgTresDias)}). ` : ''}Sacarlas del inventario o despacharlas primero (FEFO).`,
       ruta: '/embalaje/etiquetas-por-vencer',
+    };
+  },
+  (r) => {
+    const p = r.pendientesEtiquetas;
+    if (!p || !p.pendientes || (p.mayorHoras < 12 && !p.enOrdenesCerradas)) return null;
+    return {
+      id: 'etiquetas-pendientes',
+      nivel: p.enOrdenesCerradas ? 'critica' : 'atencion',
+      proceso: 'desposte',
+      titulo: `${entero(p.pendientes)} ${p.pendientes === 1 ? 'pieza etiquetada sin canastilla cerrada' : 'piezas etiquetadas sin canastilla cerrada'}`,
+      detalle: `${kg(p.kg)} que no cuentan en inventario ni se pueden despachar; la más vieja lleva ${p.mayorHoras >= 48 ? `${Math.floor(p.mayorHoras / 24)} días` : `${entero(p.mayorHoras)} h`}.${p.enOrdenesCerradas ? ` ${entero(p.enOrdenesCerradas)} ${p.enOrdenesCerradas === 1 ? 'está en una orden ya cerrada' : 'están en órdenes ya cerradas'}.` : ''} Cerrar las canastillas, reabrir la orden o eliminarlas con motivo.`,
+      ruta: '/embalaje/etiquetas-pendientes',
     };
   },
 

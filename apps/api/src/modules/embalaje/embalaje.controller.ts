@@ -25,6 +25,20 @@ class EliminarPiezasDto extends EliminarEtiquetaDto {
   ids!: string[];
 }
 
+class PinDto {
+  @IsString()
+  @Length(4, 12, { message: 'Ingresa el PIN del supervisor.' })
+  pin!: string;
+}
+
+class IdsPinDto extends PinDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true })
+  ids!: string[];
+}
+
 class RestaurarEtiquetaDto {
   @IsString()
   @MinLength(5, { message: 'Escribe el motivo (mínimo 5 letras).' })
@@ -42,10 +56,7 @@ class BuscarAvanzadoDto {
   @IsOptional() @IsString() tipo?: string;
 }
 
-class EliminarPendientesDto {
-  @IsString()
-  @Length(4, 12, { message: 'Ingresa el PIN del supervisor.' })
-  pin!: string;
+class EliminarPendientesDto extends EliminarEtiquetaDto {
 
   @IsArray()
   @ArrayMinSize(1, { message: 'Selecciona al menos una etiqueta.' })
@@ -93,7 +104,19 @@ export class EmbalajeController {
   /** Elimina varias etiquetas pendientes con un solo PIN (POST porque DELETE con cuerpo grande no es portable). */
   @Post('pendientes/eliminar')
   eliminarPendientes(@CurrentUser() user: AuthContext, @Body() dto: EliminarPendientesDto) {
-    return this.service.eliminarPendientes(user, dto.ids, dto.pin);
+    return this.service.eliminarPendientes(user, dto.ids, dto.pin, dto.motivo);
+  }
+
+  /** 2.0: cierra una canastilla abierta con piezas como lo haría la estación (permiso cerrar + PIN). */
+  @Post('pendientes/canastillas/:id/cerrar')
+  cerrarCanastillaPendiente(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: PinDto) {
+    return this.service.cerrarCanastillaPendiente(user, id, dto.pin);
+  }
+
+  /** 2.0: borra canastillas abiertas vacías (sin piezas ni uso). */
+  @Post('pendientes/canastillas/limpiar')
+  limpiarCanastillasVacias(@CurrentUser() user: AuthContext, @Body() dto: IdsPinDto) {
+    return this.service.limpiarCanastillasVacias(user, dto.ids, dto.pin);
   }
 
   /** Hoja de vida completa de la etiqueta. */

@@ -38,6 +38,10 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
     { accion: 'deshacer', label: 'Restaurar etiquetas eliminadas (deshacer)' },
   ],
   '/despacho/guias-transporte': [{ accion: 'eliminar', label: 'Eliminar guías de transporte' }],
+  '/embalaje/etiquetas-pendientes': [
+    { accion: 'eliminar', label: 'Eliminar etiquetas pendientes y limpiar canastillas vacías' },
+    { accion: 'cerrar', label: 'Cerrar canastillas abiertas con piezas (como la estación)' },
+  ],
   '/despacho/editar': [{ accion: 'reabrir', label: 'Reabrir órdenes de despacho alistadas' }],
   '/inventario/general-productos': [{ accion: 'editar', label: 'Trasladar canastillas entre bodegas' }],
   '/inventario/general-canales': [{ accion: 'editar', label: 'Trasladar canales entre bodegas' }],

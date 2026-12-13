@@ -390,7 +390,7 @@ export function useEtiquetasPorVencer(dias: string, cliente: string) {
     refetchInterval: 120_000,
   });
 }
-/* 07.5 Etiquetas pendientes: paquetes impresos que no quedaron en una canastilla cerrada. */
+/* 07.5 Etiquetas pendientes 2.0: paquetes impresos que no quedaron en una canastilla cerrada. */
 export interface EtiquetaPendiente {
   id: string;
   tipo: 'desposte' | 'acondicionamiento';
@@ -403,10 +403,28 @@ export interface EtiquetaPendiente {
   netoKg: number;
   estacion: string | null;
   impresa: boolean;
+  canastillaId: string | null;
   /** Número de la canastilla abierta en que quedó; null = suelta. */
   canastilla: number | null;
   usuario: string;
   fecha: string;
+  /** Horas desde que se imprimió. */
+  horas: number;
+}
+
+export interface CanastillaPendiente {
+  id: string;
+  numero: number;
+  productoCodigo: string;
+  productoNombre: string;
+  piezas: number;
+  kg: number;
+  /** Unds por caja del producto para el cliente (null = sin regla). */
+  capacidad: number | null;
+  estacion: string | null;
+  ultima: string;
+  horas: number;
+  sugerencia: string;
 }
 
 export interface OrdenPendiente {
@@ -415,16 +433,56 @@ export interface OrdenPendiente {
   tipo: 'desposte' | 'acondicionamiento';
   cliente: string;
   activa: boolean;
+  estado: string;
   unds: number;
   kg: number;
   sinCanastilla: number;
   canastillasAbiertas: number;
+  mayorHoras: number;
+  grave: boolean;
+  sugerencia: string;
+  estaciones: string[];
+  operarios: string[];
+  canastillas: CanastillaPendiente[];
   etiquetas: EtiquetaPendiente[];
+}
+
+export interface CanastillaVacia {
+  id: string;
+  tipo: 'desposte' | 'acondicionamiento';
+  orden: string;
+  ordenActiva: boolean;
+  cliente: string;
+  numero: number;
+  productoCodigo: string;
+  productoNombre: string;
+  estacion: string | null;
+  creadaAt: string;
+  horas: number;
+}
+
+export interface PendienteHistorico {
+  id: string;
+  tipo: 'desposte' | 'acondicionamiento';
+  codigo: string | null;
+  orden: string;
+  cliente: string;
+  productoCodigo: string;
+  productoNombre: string;
+  netoKg: number;
+  estacion: string | null;
+  operario: string;
+  eliminadaPor: string;
+  motivo: string | null;
+  creadaAt: string;
+  eliminadaAt: string;
 }
 
 export interface EtiquetasPendientes {
   ordenes: OrdenPendiente[];
-  totales: { ordenes: number; etiquetas: number; kg: number };
+  vacias: CanastillaVacia[];
+  historico: { etiquetas: PendienteHistorico[]; porOrden: { clave: string; etiquetas: number; kg: number }[]; porEstacion: { clave: string; etiquetas: number; kg: number }[]; porOperario: { clave: string; etiquetas: number; kg: number }[]; totales: { etiquetas: number; kg: number } };
+  totales: { ordenes: number; etiquetas: number; kg: number; sueltas: number; canastillasAbiertas: number; ordenesCerradas: number; mayorHoras: number; vacias: number };
 }
 
 export function useEtiquetasPendientes() {
@@ -432,14 +490,35 @@ export function useEtiquetasPendientes() {
     queryKey: ['embalaje', 'etiquetas', 'pendientes'],
     queryFn: async () => (await api.get<EtiquetasPendientes>('/embalaje/etiquetas/pendientes')).data,
     placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
   });
 }
 
-/** Elimina varias etiquetas pendientes con un solo PIN. */
+const invalidarPendientes = (qc: ReturnType<typeof useQueryClient>) => void Promise.all([qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }), qc.invalidateQueries({ queryKey: ['inventario'] }), qc.invalidateQueries({ queryKey: ['informes'] }), qc.invalidateQueries({ queryKey: ['ordenes-produccion'] })]);
+
+/** Elimina varias etiquetas pendientes con un solo PIN y motivo (eliminación 2.0). */
 export function useEliminarPendientes() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { ids: string[]; pin: string }) => (await api.post<{ eliminadas: number; errores: { id: string; error: string }[] }>('/embalaje/etiquetas/pendientes/eliminar', input)).data,
-    onSuccess: () => void Promise.all([qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }), qc.invalidateQueries({ queryKey: ['inventario'] })]),
+    mutationFn: async (input: { ids: string[]; pin: string; motivo: string }) => (await api.post<{ eliminadas: number; errores: { id: string; error: string }[] }>('/embalaje/etiquetas/pendientes/eliminar', input)).data,
+    onSuccess: () => invalidarPendientes(qc),
+  });
+}
+
+/** 2.0: cierra una canastilla abierta con piezas (como la estación). */
+export function useCerrarCanastillaPendiente() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { canastillaId: string; pin: string }) => (await api.post<{ ok: true; numero: number; unds: number; netoKg: number; brutoKg: number }>(`/embalaje/etiquetas/pendientes/canastillas/${input.canastillaId}/cerrar`, { pin: input.pin })).data,
+    onSuccess: () => invalidarPendientes(qc),
+  });
+}
+
+/** 2.0: borra canastillas abiertas vacías. */
+export function useLimpiarCanastillasVacias() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { ids: string[]; pin: string }) => (await api.post<{ borradas: number; errores: { id: string; error: string }[] }>('/embalaje/etiquetas/pendientes/canastillas/limpiar', input)).data,
+    onSuccess: () => invalidarPendientes(qc),
   });
 }

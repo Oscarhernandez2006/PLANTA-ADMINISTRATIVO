@@ -930,54 +930,172 @@ export class EtiquetasService {
   }
 
   /**
-   * 07.5 Etiquetas pendientes: paquetes impresos que no quedaron en una canastilla cerrada (sueltos
-   * o en canastilla abierta). No cuentan en inventario, no se pueden despachar y no dejan cerrar la
-   * orden; aquí se ven por orden y se eliminan uno a uno o todos juntos con PIN de supervisor.
+   * 07.5 Etiquetas pendientes 2.0: paquetes impresos que no quedaron en una canastilla cerrada
+   * (sueltos o en canastilla abierta). No cuentan en inventario, no se despachan y no dejan cerrar la
+   * orden. Por orden, con diagnóstico (edad, estación, operario, orden cerrada, canastilla abierta con
+   * su capacidad) y sugerencia; además canastillas abiertas vacías e histórico de pendientes eliminados.
    */
   async pendientes(ctx: AuthContext) {
     await asegurarModulo(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES);
+    const plantId = ctx.plantId;
     const select = {
-      id: true, codigo: true, pieza: true, netoKg: true, empaque: true, estacion: true, impresa: true, createdAt: true, fechaEmpaque: true,
+      id: true, codigo: true, pieza: true, netoKg: true, empaque: true, estacion: true, impresa: true, createdAt: true, fechaEmpaque: true, createdById: true, productId: true,
       product: { select: { codigo: true, nombre: true } },
       tienda: { select: { codigo: true, nombre: true } },
-      createdBy: { select: { fullName: true } },
-      canastilla: { select: { numero: true } },
+      canastilla: { select: { id: true, numero: true, estacion: true, createdAt: true } },
     } as const;
-    const [des, acond] = await Promise.all([
+    const [des, acond, vaciasDes, vaciasAcond, histDes, histAcond] = await Promise.all([
       this.prisma.rotuladoEtiqueta.findMany({
-        where: { plantId: ctx.plantId, deletedAt: null, despacho: null, traslado: null, OR: [{ canastillaId: null }, { canastilla: { cerradaAt: null } }] },
-        select: { ...select, productionOrder: { select: { id: true, opNumber: true, status: true, cliente: { select: { concepto: true } } } } },
+        where: { plantId, deletedAt: null, despacho: null, traslado: null, OR: [{ canastillaId: null }, { canastilla: { cerradaAt: null } }] },
+        select: { ...select, productionOrder: { select: { id: true, opNumber: true, status: true, clienteId: true, cliente: { select: { concepto: true } } } } },
         orderBy: { createdAt: 'asc' },
       }),
       this.prisma.acondicionamientoEtiqueta.findMany({
-        where: { plantId: ctx.plantId, deletedAt: null, despacho: null, traslado: null, OR: [{ canastillaId: null }, { canastilla: { cerradaAt: null } }] },
-        select: { ...select, conditioningOrder: { select: { id: true, ocNumber: true, status: true, cliente: { select: { concepto: true } } } } },
+        where: { plantId, deletedAt: null, despacho: null, traslado: null, OR: [{ canastillaId: null }, { canastilla: { cerradaAt: null } }] },
+        select: { ...select, conditioningOrder: { select: { id: true, ocNumber: true, status: true, clienteId: true, cliente: { select: { concepto: true } } } } },
         orderBy: { createdAt: 'asc' },
       }),
+      // Canastillas abiertas sin ninguna pieza viva: no son inventario, solo estorban en la estación.
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select k.id, k.numero, k.estacion, k.created_at, p.codigo producto_codigo, p.nombre producto_nombre, 'OP' || op.op_number orden, op.status::text estado, c.concepto cliente
+        from rotulado_canastilla k join production_order op on op.id = k.production_order_id join product p on p.id = k.product_id join cliente c on c.id = op.cliente_id
+        where k.plant_id = ${plantId}::uuid and k.cerrada_at is null and not exists (select 1 from rotulado_etiqueta e where e.canastilla_id = k.id and e.deleted_at is null)
+          and not exists (select 1 from transfer_order_item x where x.canastilla_id = k.id) and not exists (select 1 from dispatch_product_item d where d.canastilla_id = k.id)
+        order by k.created_at`,
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select k.id, k.numero, k.estacion, k.created_at, p.codigo producto_codigo, p.nombre producto_nombre, 'OC' || oc.oc_number orden, oc.status::text estado, c.concepto cliente
+        from acondicionamiento_canastilla k join conditioning_order oc on oc.id = k.conditioning_order_id join product p on p.id = k.product_id join cliente c on c.id = oc.cliente_id
+        where k.plant_id = ${plantId}::uuid and k.cerrada_at is null and not exists (select 1 from acondicionamiento_etiqueta e where e.canastilla_id = k.id and e.deleted_at is null)
+          and not exists (select 1 from transfer_order_item x where x.acond_canastilla_id = k.id) and not exists (select 1 from dispatch_product_item d where d.acond_canastilla_id = k.id)
+        order by k.created_at`,
+      // Histórico 30 días: eliminadas que eran pendientes (sin canastilla cerrada al eliminarlas).
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select e.id, e.codigo, e.neto_kg, e.estacion, e.created_by, e.deleted_by, e.deleted_at, e.created_at, 'OP' || op.op_number orden, p.codigo producto_codigo, p.nombre producto_nombre, c.concepto cliente,
+               (select motivo from etiqueta_eliminacion x where x.etiqueta_id = e.id order by x.created_at desc limit 1) motivo
+        from rotulado_etiqueta e join production_order op on op.id = e.production_order_id join product p on p.id = e.product_id join cliente c on c.id = op.cliente_id left join rotulado_canastilla k on k.id = e.canastilla_id
+        where e.plant_id = ${plantId}::uuid and e.deleted_at > now() - interval '30 days' and (e.canastilla_id is null or k.cerrada_at is null or k.cerrada_at > e.deleted_at)`,
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select e.id, e.codigo, e.neto_kg, e.estacion, e.created_by, e.deleted_by, e.deleted_at, e.created_at, 'OC' || oc.oc_number orden, p.codigo producto_codigo, p.nombre producto_nombre, c.concepto cliente,
+               (select motivo from etiqueta_eliminacion x where x.etiqueta_id = e.id order by x.created_at desc limit 1) motivo
+        from acondicionamiento_etiqueta e join conditioning_order oc on oc.id = e.conditioning_order_id join product p on p.id = e.product_id join cliente c on c.id = oc.cliente_id left join acondicionamiento_canastilla k on k.id = e.canastilla_id
+        where e.plant_id = ${plantId}::uuid and e.deleted_at > now() - interval '30 days' and (e.canastilla_id is null or k.cerrada_at is null or k.cerrada_at > e.deleted_at)`,
     ]);
-    type Fila = { id: string; tipo: 'desposte' | 'acondicionamiento'; codigo: string | null; pieza: number; productoCodigo: string; productoNombre: string; tienda: string; empaque: string; netoKg: number; estacion: string | null; impresa: boolean; canastilla: number | null; usuario: string; fecha: string };
+    // Capacidad (unds por caja) del producto para el cliente de la orden.
+    const pares = [...new Set([...des.map((e) => `${e.productionOrder.clienteId}|${e.productId}`), ...acond.map((e) => `${e.conditioningOrder.clienteId}|${e.productId}`)])];
+    const capacidades = pares.length ? await this.prisma.clienteProducto.findMany({ where: { OR: pares.map((k) => ({ clienteId: k.split('|')[0], productId: k.split('|')[1] })) }, select: { clienteId: true, productId: true, undsPorCaja: true } }) : [];
+    const capacidad = new Map(capacidades.map((c) => [`${c.clienteId}|${c.productId}`, c.undsPorCaja]));
+    // Nombres (regla fantasma).
+    const ids = new Set<string>();
+    des.forEach((e) => ids.add(e.createdById));
+    acond.forEach((e) => ids.add(e.createdById));
+    [...histDes, ...histAcond].forEach((h) => { if (h.created_by) ids.add(String(h.created_by)); if (h.deleted_by) ids.add(String(h.deleted_by)); });
+    const usuarios = await this.prisma.appUser.findMany({ where: { id: { in: [...ids] } }, select: { id: true, fullName: true, role: true } });
+    const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
+    const ocultos = idsFantasma(usuarios);
+    const ahora = Date.now();
+    const horas = (d: Date) => Math.round(((ahora - d.getTime()) / 3_600_000) * 10) / 10;
+
+    type Fila = { id: string; tipo: 'desposte' | 'acondicionamiento'; codigo: string | null; pieza: number; productoCodigo: string; productoNombre: string; tienda: string; empaque: string; netoKg: number; estacion: string | null; impresa: boolean; canastillaId: string | null; canastilla: number | null; usuario: string; fecha: string; horas: number };
     const filaDe = (e: (typeof des)[number] | (typeof acond)[number], tipo: Fila['tipo']): Fila => ({
-      id: e.id, tipo, codigo: e.codigo, pieza: e.pieza, productoCodigo: e.product.codigo, productoNombre: e.product.nombre, tienda: `${e.tienda.codigo} - ${e.tienda.nombre}`, empaque: e.empaque, netoKg: Number(e.netoKg), estacion: e.estacion, impresa: e.impresa, canastilla: e.canastilla?.numero ?? null, usuario: e.createdBy.fullName, fecha: e.createdAt.toISOString(),
+      id: e.id, tipo, codigo: e.codigo, pieza: e.pieza, productoCodigo: e.product.codigo, productoNombre: e.product.nombre, tienda: `${e.tienda.codigo} - ${e.tienda.nombre}`, empaque: e.empaque, netoKg: Number(e.netoKg), estacion: e.estacion, impresa: e.impresa, canastillaId: e.canastilla?.id ?? null, canastilla: e.canastilla?.numero ?? null, usuario: nombre.get(e.createdById) ?? '—', fecha: e.createdAt.toISOString(), horas: horas(e.createdAt),
     });
-    const ordenes = new Map<string, { ordenId: string; orden: string; tipo: Fila['tipo']; cliente: string; activa: boolean; etiquetas: Fila[] }>();
-    const agregar = (key: string, cab: { ordenId: string; orden: string; tipo: Fila['tipo']; cliente: string; activa: boolean }, f: Fila) => {
-      const o = ordenes.get(key) ?? { ...cab, etiquetas: [] };
+    type Canast = { id: string; numero: number; productoCodigo: string; productoNombre: string; piezas: number; kg: number; capacidad: number | null; estacion: string | null; ultima: string; horas: number; sugerencia: string };
+    type Orden = { ordenId: string; orden: string; tipo: Fila['tipo']; cliente: string; activa: boolean; estado: string; etiquetas: Fila[]; canastillas: Canast[]; capacidadDe: Map<string, number | null> };
+    const ordenes = new Map<string, Orden>();
+    const agregar = (cab: Omit<Orden, 'etiquetas' | 'canastillas' | 'capacidadDe'>, f: Fila, e: { productId: string; canastilla: { id: string; numero: number; estacion: string | null } | null }, clienteId: string) => {
+      const o: Orden = ordenes.get(cab.orden) ?? { ...cab, etiquetas: [] as Fila[], canastillas: [] as Canast[], capacidadDe: new Map<string, number | null>() };
       o.etiquetas.push(f);
-      ordenes.set(key, o);
+      if (e.canastilla) {
+        let c = o.canastillas.find((x) => x.id === e.canastilla!.id);
+        if (!c) {
+          c = { id: e.canastilla.id, numero: e.canastilla.numero, productoCodigo: f.productoCodigo, productoNombre: f.productoNombre, piezas: 0, kg: 0, capacidad: capacidad.get(`${clienteId}|${e.productId}`) ?? null, estacion: e.canastilla.estacion, ultima: f.fecha, horas: f.horas, sugerencia: '' };
+          o.canastillas.push(c);
+        }
+        c.piezas++;
+        c.kg = r2(c.kg + f.netoKg);
+        if (f.fecha > c.ultima) {
+          c.ultima = f.fecha;
+          c.horas = f.horas;
+        }
+      }
+      ordenes.set(cab.orden, o);
     };
-    for (const e of des) agregar(`OP${e.productionOrder.opNumber}`, { ordenId: e.productionOrder.id, orden: `OP${e.productionOrder.opNumber}`, tipo: 'desposte', cliente: e.productionOrder.cliente.concepto, activa: e.productionOrder.status === DispatchOrderStatus.activo }, filaDe(e, 'desposte'));
-    for (const e of acond) agregar(`OC${e.conditioningOrder.ocNumber}`, { ordenId: e.conditioningOrder.id, orden: `OC${e.conditioningOrder.ocNumber}`, tipo: 'acondicionamiento', cliente: e.conditioningOrder.cliente.concepto, activa: e.conditioningOrder.status === DispatchOrderStatus.activo }, filaDe(e, 'acondicionamiento'));
+    for (const e of des) agregar({ ordenId: e.productionOrder.id, orden: `OP${e.productionOrder.opNumber}`, tipo: 'desposte', cliente: e.productionOrder.cliente.concepto, activa: e.productionOrder.status === DispatchOrderStatus.activo, estado: e.productionOrder.status }, filaDe(e, 'desposte'), e, e.productionOrder.clienteId);
+    for (const e of acond) agregar({ ordenId: e.conditioningOrder.id, orden: `OC${e.conditioningOrder.ocNumber}`, tipo: 'acondicionamiento', cliente: e.conditioningOrder.cliente.concepto, activa: e.conditioningOrder.status === DispatchOrderStatus.activo, estado: e.conditioningOrder.status }, filaDe(e, 'acondicionamiento'), e, e.conditioningOrder.clienteId);
     const lista = [...ordenes.values()]
-      .map((o) => ({ ...o, unds: o.etiquetas.length, kg: r2(o.etiquetas.reduce((s, e) => s + e.netoKg, 0)), sinCanastilla: o.etiquetas.filter((e) => e.canastilla == null).length, canastillasAbiertas: new Set(o.etiquetas.map((e) => e.canastilla).filter((n) => n != null)).size }))
-      .sort((a, b) => a.orden.localeCompare(b.orden, 'es', { numeric: true }));
-    return { ordenes: lista, totales: { ordenes: lista.length, etiquetas: lista.reduce((s, o) => s + o.unds, 0), kg: r2(lista.reduce((s, o) => s + o.kg, 0)) } };
+      .map(({ capacidadDe, ...o }) => {
+        void capacidadDe;
+        const sueltas = o.etiquetas.filter((e) => e.canastillaId == null);
+        const canastillas = o.canastillas.map((c) => ({
+          ...c,
+          sugerencia: c.capacidad && c.piezas >= c.capacidad ? `Ya tiene ${c.piezas} de ${c.capacidad}: ciérrala.` : !o.activa ? 'La orden está cerrada: ciérrala aquí o reabre la orden para seguir llenándola.' : c.horas > 12 ? `Lleva ${Math.round(c.horas)} h sin movimiento: ciérrala${c.capacidad ? ` (${c.piezas} de ${c.capacidad})` : ''} o elimina las piezas.` : `En llenado${c.capacidad ? `: ${c.piezas} de ${c.capacidad}` : ''}.`,
+        }));
+        const mayorHoras = Math.max(0, ...o.etiquetas.map((e) => e.horas));
+        const grave = !o.activa || mayorHoras > 24;
+        const sugerencia = !o.activa
+          ? `La ${o.orden} está cerrada con ${o.etiquetas.length} ${o.etiquetas.length === 1 ? 'pieza pendiente' : 'piezas pendientes'}: si el producto existe, reabre la orden (Editar) para encajarlo en canastillas${canastillas.length ? ' o cierra las canastillas aquí' : ''}; si no, elimínalas con motivo.`
+          : sueltas.length && !canastillas.length
+            ? `${sueltas.length} ${sueltas.length === 1 ? 'pieza suelta' : 'piezas sueltas'} (sin canastilla): en la estación se asignan a una canastilla al cerrarla; si ya no existen, elimínalas.`
+            : canastillas.length && !sueltas.length
+              ? `${canastillas.length} ${canastillas.length === 1 ? 'canastilla abierta' : 'canastillas abiertas'} con producto: ciérralas en la estación o aquí.`
+              : `${sueltas.length} sueltas y ${canastillas.length} ${canastillas.length === 1 ? 'canastilla abierta' : 'canastillas abiertas'}.`;
+        return { ...o, canastillas, unds: o.etiquetas.length, kg: r2(o.etiquetas.reduce((s, e) => s + e.netoKg, 0)), sinCanastilla: sueltas.length, canastillasAbiertas: canastillas.length, mayorHoras, grave, sugerencia, estaciones: [...new Set(o.etiquetas.map((e) => e.estacion).filter(Boolean))] as string[], operarios: [...new Set(o.etiquetas.map((e) => e.usuario).filter((u) => u !== '—'))] };
+      })
+      .sort((a, b) => Number(b.grave) - Number(a.grave) || b.mayorHoras - a.mayorHoras || a.orden.localeCompare(b.orden, 'es', { numeric: true }));
+    const vaciaDe = (k: Record<string, unknown>, tipo: 'desposte' | 'acondicionamiento') => ({ id: String(k.id), tipo, orden: String(k.orden), ordenActiva: String(k.estado) === 'activo', cliente: String(k.cliente), numero: Number(k.numero), productoCodigo: String(k.producto_codigo), productoNombre: String(k.producto_nombre), estacion: k.estacion ? String(k.estacion) : null, creadaAt: (k.created_at as Date).toISOString(), horas: horas(k.created_at as Date) });
+    const vacias = [...vaciasDes.map((k) => vaciaDe(k, 'desposte')), ...vaciasAcond.map((k) => vaciaDe(k, 'acondicionamiento'))].sort((a, b) => b.horas - a.horas);
+    const historico = [...histDes.map((h) => ({ ...h, tipo: 'desposte' }) as Record<string, unknown>), ...histAcond.map((h) => ({ ...h, tipo: 'acondicionamiento' }) as Record<string, unknown>)]
+      .filter((h) => !(h.deleted_by && ocultos.has(String(h.deleted_by))))
+      .map((h) => ({ id: String(h.id), tipo: h.tipo as 'desposte' | 'acondicionamiento', codigo: h.codigo ? String(h.codigo) : null, orden: String(h.orden), cliente: String(h.cliente), productoCodigo: String(h.producto_codigo), productoNombre: String(h.producto_nombre), netoKg: Number(h.neto_kg), estacion: h.estacion ? String(h.estacion) : null, operario: nombre.get(String(h.created_by)) ?? '—', eliminadaPor: h.deleted_by ? (nombre.get(String(h.deleted_by)) ?? '—') : '—', motivo: h.motivo ? String(h.motivo) : null, creadaAt: (h.created_at as Date).toISOString(), eliminadaAt: (h.deleted_at as Date).toISOString() }))
+      .sort((a, b) => b.eliminadaAt.localeCompare(a.eliminadaAt));
+    const agrupa = <K extends string>(clave: (h: (typeof historico)[number]) => K) => {
+      const m = new Map<K, { clave: K; etiquetas: number; kg: number }>();
+      for (const h of historico) {
+        const g = m.get(clave(h)) ?? { clave: clave(h), etiquetas: 0, kg: 0 };
+        g.etiquetas++;
+        g.kg = r2(g.kg + h.netoKg);
+        m.set(clave(h), g);
+      }
+      return [...m.values()].sort((a, b) => b.etiquetas - a.etiquetas);
+    };
+    return {
+      ordenes: lista,
+      vacias,
+      historico: { etiquetas: historico, porOrden: agrupa((h) => h.orden), porEstacion: agrupa((h) => h.estacion ?? '—'), porOperario: agrupa((h) => h.operario), totales: { etiquetas: historico.length, kg: r2(historico.reduce((s, h) => s + h.netoKg, 0)) } },
+      totales: {
+        ordenes: lista.length,
+        etiquetas: lista.reduce((s, o) => s + o.unds, 0),
+        kg: r2(lista.reduce((s, o) => s + o.kg, 0)),
+        sueltas: lista.reduce((s, o) => s + o.sinCanastilla, 0),
+        canastillasAbiertas: lista.reduce((s, o) => s + o.canastillasAbiertas, 0),
+        ordenesCerradas: lista.filter((o) => !o.activa).length,
+        mayorHoras: Math.max(0, ...lista.map((o) => o.mayorHoras)),
+        vacias: vacias.length,
+      },
+    };
   }
 
-  /** Elimina varias etiquetas pendientes con un solo PIN; devuelve cuántas se eliminaron y los errores por etiqueta. */
-  async eliminarPendientes(ctx: AuthContext, ids: string[], pin: string) {
+  /** Resumen para el inicio: pendientes, kg, la más vieja y órdenes cerradas con pendientes. */
+  async resumenPendientes(plantId: string) {
+    const r = await this.prisma.$queryRaw<{ n: number; kg: number; horas: number; cerradas: number }[]>`
+      with p as (
+        select e.neto_kg, e.created_at, op.status::text estado from rotulado_etiqueta e left join rotulado_canastilla k on k.id = e.canastilla_id join production_order op on op.id = e.production_order_id
+        where e.plant_id = ${plantId}::uuid and e.deleted_at is null and (e.canastilla_id is null or k.cerrada_at is null)
+          and not exists (select 1 from dispatch_product_item d where d.etiqueta_id = e.id) and not exists (select 1 from transfer_order_item x where x.etiqueta_id = e.id)
+        union all
+        select e.neto_kg, e.created_at, oc.status::text from acondicionamiento_etiqueta e left join acondicionamiento_canastilla k on k.id = e.canastilla_id join conditioning_order oc on oc.id = e.conditioning_order_id
+        where e.plant_id = ${plantId}::uuid and e.deleted_at is null and (e.canastilla_id is null or k.cerrada_at is null)
+          and not exists (select 1 from dispatch_product_item d where d.acond_etiqueta_id = e.id) and not exists (select 1 from transfer_order_item x where x.acond_etiqueta_id = e.id))
+      select count(*)::int n, coalesce(sum(neto_kg),0)::float kg, coalesce(max(extract(epoch from now() - created_at) / 3600), 0)::float horas, count(*) filter (where estado <> 'activo')::int cerradas from p`;
+    const x = r[0];
+    return { pendientes: Number(x?.n ?? 0), kg: r2(Number(x?.kg ?? 0)), mayorHoras: Math.round(Number(x?.horas ?? 0)), enOrdenesCerradas: Number(x?.cerradas ?? 0) };
+  }
+
+  /** Elimina varias etiquetas pendientes con un solo PIN y motivo (eliminación 2.0: quién pidió, quién autorizó). */
+  async eliminarPendientes(ctx: AuthContext, ids: string[], pin: string, motivo: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES);
     await asegurarAccion(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES, 'eliminar');
-    await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
+    const autorizoId = await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
     let eliminadas = 0;
     const errores: { id: string; codigo: string | null; error: string }[] = [];
     for (const id of [...new Set(ids)]) {
@@ -985,12 +1103,65 @@ export class EtiquetasService {
         const e = await this.validarEliminable(ctx, id);
         if (e.canastilla?.cerradaAt) throw new BadRequestException('Está en una canastilla cerrada: ya no es pendiente.');
         await this.anular(ctx, e);
+        await this.registrarEliminacion(ctx, e, autorizoId, motivo, 'pendiente (sin canastilla cerrada)');
         eliminadas++;
       } catch (err) {
         errores.push({ id, codigo: null, error: err instanceof Error ? (err as { message: string }).message : 'No se pudo eliminar.' });
       }
     }
     return { eliminadas, errores };
+  }
+
+  /**
+   * Cierra una canastilla abierta con piezas desde el administrativo (permiso `cerrar` + PIN), con la
+   * misma fórmula de la estación: unds = piezas, neto = suma, tara = la de sus piezas, bruto, diseño 2.
+   */
+  async cerrarCanastillaPendiente(ctx: AuthContext, canastillaId: string, pin: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES);
+    await asegurarAccion(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES, 'cerrar');
+    const [des, acond] = await Promise.all([
+      this.prisma.rotuladoCanastilla.findFirst({ where: { id: canastillaId, plantId: ctx.plantId }, select: { id: true, numero: true, cerradaAt: true, etiquetas: { where: { deletedAt: null }, select: { netoKg: true, taraKg: true }, orderBy: { createdAt: 'desc' } } } }),
+      this.prisma.acondicionamientoCanastilla.findFirst({ where: { id: canastillaId, plantId: ctx.plantId }, select: { id: true, numero: true, cerradaAt: true, etiquetas: { where: { deletedAt: null }, select: { netoKg: true, taraKg: true }, orderBy: { createdAt: 'desc' } } } }),
+    ]);
+    const c = des ?? acond;
+    if (!c) throw new NotFoundException('Canastilla no encontrada.');
+    if (c.cerradaAt) throw new BadRequestException(`La canastilla ${c.numero} ya está cerrada.`);
+    if (!c.etiquetas.length) throw new BadRequestException(`La canastilla ${c.numero} está vacía: no hay nada que cerrar (límpiala).`);
+    await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
+    const neto = r2(c.etiquetas.reduce((s, p) => s + Number(p.netoKg), 0));
+    const tara = Number(c.etiquetas[0].taraKg);
+    const data = { unds: c.etiquetas.length, netoKg: neto, taraKg: tara, brutoKg: r2(neto + tara), cerradaAt: new Date(), cerradaById: ctx.userId, diseno: 2 };
+    if (des) await this.prisma.rotuladoCanastilla.update({ where: { id: c.id }, data });
+    else await this.prisma.acondicionamientoCanastilla.update({ where: { id: c.id }, data });
+    return { ok: true, numero: c.numero, unds: data.unds, netoKg: neto, brutoKg: data.brutoKg };
+  }
+
+  /** Borra canastillas abiertas vacías (sin piezas vivas ni uso en inventario / OT / despacho): solo estorban en la estación. */
+  async limpiarCanastillasVacias(ctx: AuthContext, ids: string[], pin: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES);
+    await asegurarAccion(this.prisma, ctx, MODULO_ETIQUETAS_PENDIENTES, 'eliminar');
+    await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
+    let borradas = 0;
+    const errores: { id: string; error: string }[] = [];
+    for (const id of [...new Set(ids)]) {
+      try {
+        const [des, acond] = await Promise.all([
+          this.prisma.rotuladoCanastilla.findFirst({ where: { id, plantId: ctx.plantId }, select: { id: true, numero: true, cerradaAt: true, _count: { select: { etiquetas: true, inventarios: true } }, traslado: { select: { id: true } }, despacho: { select: { id: true } } } }),
+          this.prisma.acondicionamientoCanastilla.findFirst({ where: { id, plantId: ctx.plantId }, select: { id: true, numero: true, cerradaAt: true, _count: { select: { etiquetas: true, inventarios: true } }, traslado: { select: { id: true } }, despacho: { select: { id: true } } } }),
+        ]);
+        const c = des ?? acond;
+        if (!c) throw new NotFoundException('Canastilla no encontrada.');
+        if (c.cerradaAt) throw new BadRequestException(`La canastilla ${c.numero} está cerrada.`);
+        // Con etiquetas (aunque estén eliminadas) se conserva: es trazabilidad.
+        if (c._count.etiquetas || c._count.inventarios || c.traslado || c.despacho) throw new BadRequestException(`La canastilla ${c.numero} tiene historia (etiquetas, inventario, OT o despacho): no se borra.`);
+        if (des) await this.prisma.rotuladoCanastilla.delete({ where: { id } });
+        else await this.prisma.acondicionamientoCanastilla.delete({ where: { id } });
+        borradas++;
+      } catch (err) {
+        errores.push({ id, error: err instanceof Error ? (err as { message: string }).message : 'No se pudo borrar.' });
+      }
+    }
+    return { borradas, errores };
   }
 
   private async validarEliminable(ctx: AuthContext, id: string) {

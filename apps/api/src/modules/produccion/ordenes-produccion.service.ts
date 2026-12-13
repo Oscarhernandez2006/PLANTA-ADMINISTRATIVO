@@ -522,6 +522,9 @@ export class OrdenesProduccionService {
   private async validarCierre(tx: Prisma.TransactionClient, ctx: AuthContext, servicio: ServicioOP, id: string, numero: string, mov: Awaited<ReturnType<OrdenesProduccionService['movimientos']>>, dto: EditarOrdenProduccionDto) {
     await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OP, 'cerrar');
     if (!mov.etiquetas) throw new BadRequestException({ statusCode: 400, message: `La ${numero} no tiene etiquetas: no hay nada que cerrar. Si no se va a procesar, anúlala.`, sinEtiquetas: true });
+    // Igual que la estación 2.0: piezas sueltas (sin canastilla) tampoco dejan cerrar.
+    const sueltas = servicio === 'desposte' ? await tx.rotuladoEtiqueta.count({ where: { productionOrderId: id, deletedAt: null, canastillaId: null, despacho: null, traslado: null } }) : await tx.acondicionamientoEtiqueta.count({ where: { conditioningOrderId: id, deletedAt: null, canastillaId: null, despacho: null, traslado: null } });
+    if (sueltas) throw new BadRequestException(`La ${numero} tiene ${sueltas} ${sueltas === 1 ? 'pieza suelta' : 'piezas sueltas'} (sin canastilla): encájalas en una canastilla en la estación o elimínalas en Embalaje → Etiquetas pendientes antes de cerrar.`);
     if (!mov.abiertas.length) return [] as number[];
     if (!dto.cerrarCanastillas) {
       throw new BadRequestException({

@@ -710,8 +710,8 @@ export class DashboardService {
       },
     };
     // Vencimientos del inventario de postas (Etiquetas por vencer 2.0): alimenta la alerta del inicio.
-    const vencimientos = await this.etiquetas.resumenVencimientos(ctx.plantId);
-    const completo = { ...resumen, vencimientos };
+    const [vencimientos, pendientesEtiquetas] = await Promise.all([this.etiquetas.resumenVencimientos(ctx.plantId), this.etiquetas.resumenPendientes(ctx.plantId)]);
+    const completo = { ...resumen, vencimientos, pendientesEtiquetas };
     return { ...completo, alertas: generarAlertas(completo) };
   }
 }
