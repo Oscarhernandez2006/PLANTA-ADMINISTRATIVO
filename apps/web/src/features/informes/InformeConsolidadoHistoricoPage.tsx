@@ -250,7 +250,7 @@ export function InformeConsolidadoHistoricoPage() {
           </div>
           <div className="grid gap-5 lg:grid-cols-2">
             <Proyeccion data={data} />
-            <Calidad calidad={calidad} total={todas.length} onBuscar={setBusqueda} />
+            <Calidad calidad={calidad} total={todas.length} onBuscar={setBusqueda} onAbrir={setLoteEditar} />
           </div>
         </>
       )}
@@ -651,8 +651,9 @@ function Ranking({ data, filas, onFiltrar }: { data: InformeConsolidado; filas: 
 
 /* ---------------------------------- Calidad del dato ---------------------------------- */
 
-function Calidad({ calidad, total, onBuscar }: { calidad: ReturnType<typeof resumenCalidad>; total: number; onBuscar: (q: string) => void }) {
+function Calidad({ calidad, total, onBuscar, onAbrir }: { calidad: ReturnType<typeof resumenCalidad>; total: number; onBuscar: (q: string) => void; onAbrir: (f: FilaConsolidado) => void }) {
   const pct = total ? ((total - calidad.lotesConAviso) / total) * 100 : 100;
+  const fmtDia = (f: string) => `${f.slice(8, 10)}/${f.slice(5, 7)}`;
   return (
     <Card className="flex flex-col gap-2 p-4">
       <div className="flex items-center gap-2">
@@ -668,14 +669,32 @@ function Calidad({ calidad, total, onBuscar }: { calidad: ReturnType<typeof resu
       {calidad.porTipo.length === 0 ? (
         <p className="text-sm text-muted-foreground">Todos los lotes del periodo tienen peso en pie, peso en caliente, guía y rendimiento dentro de lo normal.</p>
       ) : (
-        <ul className="grid gap-1 text-xs sm:grid-cols-2">
+        <ul className="grid gap-1 text-xs">
           {calidad.porTipo.map((a) => (
-            <li key={a.clave} className="flex items-center gap-2">
-              <span className={cn('inline-flex size-5 shrink-0 items-center justify-center rounded-full', a.grave ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800')}>
-                <AlertTriangle className="size-3" />
-              </span>
-              <span className="min-w-0 flex-1 truncate">{a.texto}</span>
-              <b className="tabular-nums">{fmtEntero(a.lotes)}</b>
+            <li key={a.clave}>
+              <details open={a.lotes.length <= 6}>
+                <summary className="flex cursor-pointer items-center gap-2 rounded py-0.5 hover:bg-muted/60">
+                  <span className={cn('inline-flex size-5 shrink-0 items-center justify-center rounded-full', a.grave ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-800')}>
+                    <AlertTriangle className="size-3" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{a.texto}</span>
+                  <b className="tabular-nums">{fmtEntero(a.lotes.length)}</b>
+                  <ChevronDown className="size-3.5 text-muted-foreground" />
+                </summary>
+                <div className="flex flex-wrap gap-1 py-1 pl-7">
+                  {a.lotes.map((f) =>
+                    f.deOrden && f.ob != null ? (
+                      <Link key={f.id} to={`/recibo-materia-prima/informe-sacrificio/${f.ob}`} title={`${fmtFecha(f.fecha)} · ${f.proveedor ?? '—'} · ${f.totales} reses · abrir el informe de la OB${f.ob}`} className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/5 px-2 py-0.5 font-semibold text-primary hover:bg-primary/10">
+                        OB{f.ob} <span className="font-normal text-muted-foreground">{fmtDia(f.fecha)}</span>
+                      </Link>
+                    ) : (
+                      <button key={f.id} type="button" onClick={() => onAbrir(f)} title={`${fmtFecha(f.fecha)} · ${f.proveedor ?? '—'} · ${f.totales} reses · ver / corregir el lote`} className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 font-semibold hover:bg-muted">
+                        Lote {f.lote ?? '—'} <span className="font-normal text-muted-foreground">{fmtDia(f.fecha)}</span>
+                      </button>
+                    ),
+                  )}
+                </div>
+              </details>
             </li>
           ))}
         </ul>

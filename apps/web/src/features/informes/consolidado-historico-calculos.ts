@@ -214,18 +214,18 @@ export function avisosLote(f: FilaConsolidado, ctx: ReturnType<typeof contextoCa
 
 export function resumenCalidad(filas: FilaConsolidado[]) {
   const ctx = contextoCalidad(filas);
-  const conteo = new Map<string, { texto: string; grave: boolean; lotes: number }>();
+  const conteo = new Map<string, { texto: string; grave: boolean; lotes: FilaConsolidado[] }>();
   let lotesConAviso = 0;
   for (const f of filas) {
     const lista = avisosLote(f, ctx);
     if (lista.length) lotesConAviso += 1;
     for (const a of lista) {
       const c = conteo.get(a.clave);
-      if (c) c.lotes += 1;
-      else conteo.set(a.clave, { texto: TITULO_AVISO[a.clave] ?? a.texto, grave: a.grave, lotes: 1 });
+      if (c) c.lotes.push(f);
+      else conteo.set(a.clave, { texto: TITULO_AVISO[a.clave] ?? a.texto, grave: a.grave, lotes: [f] });
     }
   }
-  return { ctx, lotesConAviso, porTipo: [...conteo.entries()].map(([clave, c]) => ({ clave, ...c })).sort((a, b) => Number(b.grave) - Number(a.grave) || b.lotes - a.lotes), parecidos: proveedoresParecidos(filas) };
+  return { ctx, lotesConAviso, porTipo: [...conteo.entries()].map(([clave, c]) => ({ clave, ...c })).sort((a, b) => Number(b.grave) - Number(a.grave) || b.lotes.length - a.lotes.length), parecidos: proveedoresParecidos(filas) };
 }
 
 const TITULO_AVISO: Record<string, string> = {
