@@ -1,10 +1,12 @@
-import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { InformesService } from './informes.service';
 import { TrazabilidadService } from './trazabilidad.service';
 import { InformeAcondicionamientoService } from './informe-acondicionamiento.service';
+import { ConsolidadoHistoricoService } from './consolidado-historico.service';
+import { EditarHistoricoDto } from './consolidado-historico.dto';
 
 @UseGuards(JwtAuthGuard)
 @Controller('informes')
@@ -13,6 +15,7 @@ export class InformesController {
     private readonly service: InformesService,
     private readonly trazabilidad: TrazabilidadService,
     private readonly acond: InformeAcondicionamientoService,
+    private readonly consolidado: ConsolidadoHistoricoService,
   ) {}
 
   /** 02.0 Informe sacrificio: órdenes de beneficio entre `desde` y `hasta` (YYYY-MM-DD), opcionalmente de un cliente. */
@@ -27,10 +30,30 @@ export class InformesController {
     return this.service.sacrificioDetalle(user, ob);
   }
 
-  /** 02.0 Informe consolidado histórico: lotes del histórico de beneficio entre `desde` y `hasta`, opcionalmente de un firmador. */
+  /** 02.0 Informe consolidado histórico: lotes del histórico de beneficio entre `desde` y `hasta`, con filtros por firmador, proveedor, cliente y municipio. */
   @Get('consolidado-historico')
-  consolidadoHistorico(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('firmador') firmador?: string) {
-    return this.service.consolidadoHistorico(user, desde, hasta, firmador);
+  consolidadoHistorico(
+    @CurrentUser() user: AuthContext,
+    @Query('desde') desde?: string,
+    @Query('hasta') hasta?: string,
+    @Query('firmador') firmador?: string,
+    @Query('proveedor') proveedor?: string,
+    @Query('cliente') cliente?: string,
+    @Query('municipio') municipio?: string,
+  ) {
+    return this.consolidado.informe(user, desde, hasta, { firmador, proveedor, cliente, municipio });
+  }
+
+  /** Historial de correcciones de un lote del histórico. */
+  @Get('consolidado-historico/:id/ediciones')
+  consolidadoEdiciones(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.consolidado.ediciones(user, id);
+  }
+
+  /** Corrige un lote del histórico (acción "editar" del módulo); cada cambio queda en el historial. */
+  @Patch('consolidado-historico/:id')
+  consolidadoEditar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditarHistoricoDto) {
+    return this.consolidado.editar(user, id, dto);
   }
 
   /** Consultar por número de animal: código AASSTTTT → trazabilidad completa del animal. */

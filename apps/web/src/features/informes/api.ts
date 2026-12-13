@@ -188,22 +188,84 @@ export interface FilaConsolidado {
   pepKg: number | null;
   pecKg: number | null;
   promKg: number | null;
+  rendimiento: number | null;
   /** Generada desde una orden de beneficio de SIGPRO (no importada del Excel). */
   deOrden: boolean;
+  /** OB No. cuando viene de una orden de SIGPRO. */
+  ob: number | null;
+  /** Correcciones hechas desde el informe. */
+  ediciones: number;
 }
 
 export interface FiltroConsolidado {
   desde: string;
   hasta: string;
   firmador: string;
+  proveedor: string;
+  cliente: string;
+  municipio: string;
+}
+
+export interface ResumenConsolidado {
+  desde: string;
+  hasta: string;
+  lotes: number;
+  reses: number;
+  kgPie: number;
+  kgCanal: number;
+  kgPiel: number;
+  rendimiento: number | null;
+  promKg: number | null;
+}
+
+export interface MesConsolidado {
+  anio: number;
+  mes: number;
+  lotes: number;
+  reses: number;
+  novillo: number;
+  novilla: number;
+  vaca: number;
+  toro: number;
+  bufalo: number;
+  kgPie: number;
+  kgCanal: number;
+  rendimiento: number | null;
+}
+
+export interface AcumuladoConsolidado {
+  nombre: string;
+  reses: number;
+  kgCanal: number;
+}
+
+export interface ProyeccionConsolidado {
+  anio: string;
+  ultimaFecha: string;
+  resesALaFecha: number;
+  kgCanalALaFecha: number;
+  resesPorDia: number;
+  kgCanalPorDia: number;
+  diasRestantes: number;
+  resesProyectadas: number;
+  kgCanalProyectado: number;
 }
 
 export interface InformeConsolidado {
   desde: string;
   hasta: string;
-  firmador: string | null;
-  firmadores: string[];
+  filtros: { firmador: string | null; proveedor: string | null; cliente: string | null; municipio: string | null };
+  opciones: { firmadores: string[]; proveedores: string[]; clientes: string[]; municipios: string[] };
   filas: FilaConsolidado[];
+  /** Periodo anterior de la misma duración (mismos filtros). */
+  anterior: ResumenConsolidado;
+  /** Mismo rango del año anterior. */
+  anioAnterior: ResumenConsolidado;
+  /** Acumulados del periodo anterior por firmador, proveedor y municipio (para el ranking). */
+  anteriorPor: { firmador: AcumuladoConsolidado[]; proveedor: AcumuladoConsolidado[]; municipio: AcumuladoConsolidado[] };
+  /** Serie mensual del año de `hasta` y del anterior. */
+  mensual: MesConsolidado[];
+  proyeccion: ProyeccionConsolidado | null;
 }
 
 export function useInformeConsolidado(filtro: FiltroConsolidado) {
@@ -211,11 +273,58 @@ export function useInformeConsolidado(filtro: FiltroConsolidado) {
     queryKey: ['informes', 'consolidado-historico', filtro],
     queryFn: async () => {
       const { data } = await api.get<InformeConsolidado>('/informes/consolidado-historico', {
-        params: { desde: filtro.desde, hasta: filtro.hasta, firmador: filtro.firmador || undefined },
+        params: { desde: filtro.desde, hasta: filtro.hasta, firmador: filtro.firmador || undefined, proveedor: filtro.proveedor || undefined, cliente: filtro.cliente || undefined, municipio: filtro.municipio || undefined },
       });
       return data;
     },
     staleTime: 30_000,
+  });
+}
+
+export interface EdicionConsolidado {
+  id: string;
+  campo: string;
+  valorAnterior: string | null;
+  valorNuevo: string | null;
+  motivo: string | null;
+  usuario: string;
+  fecha: string;
+}
+
+export function useEdicionesConsolidado(id: string | null) {
+  return useQuery({
+    queryKey: ['informes', 'consolidado-historico', 'ediciones', id],
+    queryFn: async () => (await api.get<EdicionConsolidado[]>(`/informes/consolidado-historico/${id}/ediciones`)).data,
+    enabled: !!id,
+  });
+}
+
+/** Campos corregibles de un lote del histórico (solo viajan los que cambian). */
+export type EditarConsolidado = Partial<{
+  fecha: string;
+  proveedor: string | null;
+  firmador: string | null;
+  cliente: string | null;
+  procedencia: string | null;
+  municipio: string | null;
+  guia: string | null;
+  lote: number | null;
+  novillo: number;
+  novilla: number;
+  vaca: number;
+  toro: number;
+  bufalo: number;
+  pielKg: number | null;
+  pepKg: number | null;
+  pecKg: number | null;
+  motivo: string;
+}>;
+
+export function useEditarConsolidado() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, cambios }: { id: string; cambios: EditarConsolidado }) => (await api.patch<{ cambios: number }>(`/informes/consolidado-historico/${id}`, cambios)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['informes', 'consolidado-historico'] }),
   });
 }
 

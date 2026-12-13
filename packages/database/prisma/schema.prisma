@@ -2093,10 +2093,29 @@ model HistoricoBeneficio {
   updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(6)
 
+  ediciones HistoricoBeneficioEdicion[]
+
   @@index([plantId, fecha])
   @@map("historico_beneficio")
 }
 
+// Historial de ediciones del histórico de beneficio (Informe consolidado histórico → editar
+// lote): una fila por campo cambiado, con el valor anterior y el nuevo, quién y cuándo.
+model HistoricoBeneficioEdicion {
+  id            String   @id @default(uuid()) @db.Uuid
+  historicoId   String   @map("historico_beneficio_id") @db.Uuid
+  campo         String
+  valorAnterior String?  @map("valor_anterior")
+  valorNuevo    String?  @map("valor_nuevo")
+  motivo        String?
+  editedById    String   @map("edited_by") @db.Uuid
+  editedAt      DateTime @default(now()) @map("edited_at") @db.Timestamptz(6)
+
+  historico HistoricoBeneficio @relation(fields: [historicoId], references: [id], onDelete: Cascade)
+
+  @@index([historicoId, editedAt])
+  @@map("historico_beneficio_edicion")
+}
 // Hoja TARIFAS (tabla CLIENTE / VALOR BASE): tarifa de sacrificio por firmador.
 model HistoricoTarifa {
   id        String   @id @default(uuid()) @db.Uuid
