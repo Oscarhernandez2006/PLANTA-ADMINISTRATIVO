@@ -272,10 +272,10 @@ export function EditarCanalCalientePage() {
   const animalesVisibles = useMemo(() => {
     if (!data) return [];
     const q = busqueda.trim().toUpperCase();
-    return data.animales.filter((a) => {
+    return [...data.animales].sort((x, y) => x.turno - y.turno).filter((a) => {
       if (soloAvisos && !(resumen.avisos.get(a.eventoId)?.length ?? 0)) return false;
       if (!q) return true;
-      return String(a.sequence) === q || String(a.turno) === q || a.codigo.includes(q) || a.piezas.some((p) => p.precinto.toUpperCase().includes(q)) || (filas[a.eventoId]?.especie ?? '').toUpperCase().includes(q);
+      return String(a.turno) === q || a.codigo.includes(q) || a.piezas.some((p) => p.precinto.toUpperCase().includes(q)) || (filas[a.eventoId]?.especie ?? '').toUpperCase().includes(q);
     });
   }, [data, busqueda, soloAvisos, resumen.avisos, filas]);
 
@@ -330,7 +330,7 @@ export function EditarCanalCalientePage() {
     if (!data) return;
     setGenerando(true);
     try {
-      const cols = 17;
+      const cols = 16;
       const { filas: hf, fila, vacia, lbl, pie } = constructorHoja(cols);
       fila({ valor: '', span: 2, rowSpan: 4, logo: true }, { valor: 'AGROPECUARIA SANTA CRUZ LTDA', span: cols - 4, bold: true }, { valor: '', span: 2, rowSpan: 4 });
       fila({ valor: 'NIT. 830.505.537-2', span: cols - 4, bold: true });
@@ -339,14 +339,14 @@ export function EditarCanalCalientePage() {
       fila(lbl(`CANAL CALIENTE · OB${data.reference}`, { span: cols, size: 14 }));
       fila(lbl('FECHA', { span: 2 }), { valor: fmtFecha(data.date), span: 2 }, lbl('CLIENTE', { span: 2 }), { valor: data.cliente, span: 5, align: 'left' }, lbl('GUÍA', { span: 2 }), { valor: data.guias.join(' / '), span: 4 });
       vacia();
-      fila(...['No.', 'CÓDIGO', 'TURNO', 'ESPECIE', 'TIPO CANAL', 'COLA', 'PEP (kg)', 'PIEL (kg)', 'PIEZA', 'PRECINTO', 'PEC (kg)', 'PEF (kg)', 'DESTINO', 'BODEGA', 'CAVA', 'OBSERVACIÓN', 'RND %'].map((h) => lbl(h)));
-      for (const a of data.animales) {
+      fila(...['TURNO', 'CÓDIGO', 'ESPECIE', 'TIPO CANAL', 'COLA', 'PEP (kg)', 'PIEL (kg)', 'PIEZA', 'PRECINTO', 'PEC (kg)', 'PEF (kg)', 'DESTINO', 'BODEGA', 'CAVA', 'OBSERVACIÓN', 'RND %'].map((h) => lbl(h)));
+      for (const a of [...data.animales].sort((x, y) => x.turno - y.turno)) {
         const piezas: (PiezaCanalEdicion | null)[] = a.piezas.length ? a.piezas : [null];
-        piezas.forEach((p) => fila({ valor: a.sequence }, { valor: a.codigo }, { valor: a.turno }, { valor: a.canalAnimalTipo ? ESPECIE[a.canalAnimalTipo] : '—' }, { valor: a.canalTipo ? CANAL_TIPO[a.canalTipo] : '—' }, { valor: a.conCola == null ? '—' : a.conCola ? 'Con cola' : 'Sin cola' }, { valor: a.pepKg, fmt: '#,##0.0' }, { valor: a.pielKg, fmt: '#,##0.0' }, { valor: p ? PIEZA[p.pieza] : 'Sin pesar' }, { valor: p?.precinto ?? '—' }, { valor: p?.pesoKg ?? null, fmt: '#,##0.0' }, { valor: p?.pecfKg ?? null, fmt: '#,##0.0' }, { valor: p?.destino ?? '—' }, { valor: p?.bodega ?? '—', align: 'left' }, { valor: p?.cava ?? '—' }, { valor: p?.observaciones ?? '', align: 'left' }, { valor: a.rendimiento, fmt: '0.0' }));
+        piezas.forEach((p) => fila({ valor: a.turno }, { valor: a.codigo }, { valor: a.canalAnimalTipo ? ESPECIE[a.canalAnimalTipo] : '—' }, { valor: a.canalTipo ? CANAL_TIPO[a.canalTipo] : '—' }, { valor: a.conCola == null ? '—' : a.conCola ? 'Con cola' : 'Sin cola' }, { valor: a.pepKg, fmt: '#,##0.0' }, { valor: a.pielKg, fmt: '#,##0.0' }, { valor: p ? PIEZA[p.pieza] : 'Sin pesar' }, { valor: p?.precinto ?? '—' }, { valor: p?.pesoKg ?? null, fmt: '#,##0.0' }, { valor: p?.pecfKg ?? null, fmt: '#,##0.0' }, { valor: p?.destino ?? '—' }, { valor: p?.bodega ?? '—', align: 'left' }, { valor: p?.cava ?? '—' }, { valor: p?.observaciones ?? '', align: 'left' }, { valor: a.rendimiento, fmt: '0.0' }));
       }
-      fila(lbl(`TOTALES · ${data.animales.length} ANIMALES`, { span: 6, align: 'right' }), { valor: data.kgPie, fmt: '#,##0.0', bold: true }, { valor: data.kgPiel, fmt: '#,##0.0', bold: true }, { valor: '', span: 2 }, { valor: data.canal.kg, fmt: '#,##0.0', bold: true }, { valor: '', span: 5 }, { valor: data.rendimiento, fmt: '0.0', bold: true });
+      fila(lbl(`TOTALES · ${data.animales.length} ANIMALES`, { span: 5, align: 'right' }), { valor: data.kgPie, fmt: '#,##0.0', bold: true }, { valor: data.kgPiel, fmt: '#,##0.0', bold: true }, { valor: '', span: 2 }, { valor: data.canal.kg, fmt: '#,##0.0', bold: true }, { valor: '', span: 5 }, { valor: data.rendimiento, fmt: '0.0', bold: true });
       pie(user?.fullName ?? '');
-      const hoja: HojaSacrificio = { nombre: `canal-caliente-OB${data.reference}.xlsx`, anchos: [5, 10, 6, 10, 20, 9, 9, 9, 14, 11, 9, 9, 14, 28, 14, 30, 7], filas: hf, horizontal: true, pestana: `OB${data.reference}` };
+      const hoja: HojaSacrificio = { nombre: `canal-caliente-OB${data.reference}.xlsx`, anchos: [7, 10, 10, 20, 9, 9, 9, 14, 11, 9, 9, 14, 28, 14, 30, 7], filas: hf, horizontal: true, pestana: `OB${data.reference}` };
       const r = await escribirXlsx(hoja);
       setDocumento({ url: r.url, nombre: r.nombre, hoja: r.hoja, titulo: `Canal caliente OB${data.reference} · Excel` });
     } finally {
@@ -403,7 +403,7 @@ export function EditarCanalCalientePage() {
             <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
               <div className="relative">
                 <Search className="pointer-events-none absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
-                <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="No., turno, código, precinto…" className={cn(celda, 'w-56 pl-8')} aria-label="Buscar animal" />
+                <input value={busqueda} onChange={(e) => setBusqueda(e.target.value)} placeholder="Turno, código, precinto…" className={cn(celda, 'w-56 pl-8')} aria-label="Buscar animal" />
               </div>
               <label className="flex items-center gap-1.5 text-xs">
                 <input type="checkbox" checked={soloAvisos} onChange={(e) => setSoloAvisos(e.target.checked)} /> Solo con avisos
@@ -415,7 +415,7 @@ export function EditarCanalCalientePage() {
                 <Button type="button" variant="outline" size="sm" onClick={() => setMasivo(true)} title="Cambiar especie, destino, bodega o cava a varios animales de una vez">
                   <Wand2 /> Aplicar a {seleccion.size ? 'seleccionados' : 'todos'}
                 </Button>
-                <Button type="button" variant="outline" size="sm" onClick={() => setPegar(true)} title="Pegar columnas copiadas de Excel (No. y PEC, PEP, piel…)">
+                <Button type="button" variant="outline" size="sm" onClick={() => setPegar(true)} title="Pegar columnas copiadas de Excel (Turno y PEC, PEP, piel…)">
                   <ClipboardPaste /> Pegar desde Excel
                 </Button>
                 <Button type="button" variant="outline" size="sm" onClick={() => void exportar()} disabled={generando}>
@@ -436,9 +436,8 @@ export function EditarCanalCalientePage() {
                       <th>
                         <input type="checkbox" checked={todosSel} onChange={toggleTodos} aria-label="Seleccionar todos" />
                       </th>
-                      <th>No.</th>
-                      <th>Código</th>
                       <th>Turno</th>
+                      <th>Código</th>
                       <th>Especie</th>
                       <th>Tipo canal</th>
                       <th>Cola</th>
@@ -477,21 +476,18 @@ export function EditarCanalCalientePage() {
                             {k === 0 && (
                               <>
                                 <td rowSpan={span}>
-                                  <input type="checkbox" checked={sel} onChange={() => toggleSel(a.eventoId)} aria-label={`Seleccionar animal ${a.sequence}`} />
+                                  <input type="checkbox" checked={sel} onChange={() => toggleSel(a.eventoId)} aria-label={`Seleccionar turno ${a.turno}`} />
                                 </td>
-                                <td rowSpan={span} className="tabular-nums font-semibold">
-                                  {a.sequence}
+                                <td rowSpan={span} className="tabular-nums text-base font-bold">
+                                  {a.turno}
                                 </td>
                                 <td rowSpan={span} className="font-mono text-xs">
                                   <Link to={`/recibo-materia-prima/consultar-animal?codigo=${a.codigo}`} className="hover:underline" title="Trazabilidad del animal">
                                     {a.codigo}
                                   </Link>
                                 </td>
-                                <td rowSpan={span} className="tabular-nums">
-                                  {a.turno}
-                                </td>
                                 <td rowSpan={span}>
-                                  <select value={f.especie} onChange={(e) => setAnimal(a.eventoId, { especie: e.target.value as CanalAnimalTipo | '' })} data-col="especie" className={cn(celda, 'w-28', f.especie !== o.especie && cambiada)} aria-label={`Especie animal ${a.sequence}`}>
+                                  <select value={f.especie} onChange={(e) => setAnimal(a.eventoId, { especie: e.target.value as CanalAnimalTipo | '' })} data-col="especie" className={cn(celda, 'w-28', f.especie !== o.especie && cambiada)} aria-label={`Especie turno ${a.turno}`}>
                                     {!f.especie && <option value="">—</option>}
                                     {data.opciones.especies.map((t) => (
                                       <option key={t} value={t}>
@@ -501,7 +497,7 @@ export function EditarCanalCalientePage() {
                                   </select>
                                 </td>
                                 <td rowSpan={span}>
-                                  <select value={f.canalTipo} onChange={(e) => setAnimal(a.eventoId, { canalTipo: e.target.value as CanalTipo | '', nuevas: {} })} disabled={a.piezas.some((p) => p.despachada)} title={a.piezas.some((p) => p.despachada) ? 'Tiene piezas despachadas' : 'Canal completa o media canal'} className={cn(celda, 'w-40', f.canalTipo !== o.canalTipo && cambiada)} aria-label={`Tipo de canal animal ${a.sequence}`}>
+                                  <select value={f.canalTipo} onChange={(e) => setAnimal(a.eventoId, { canalTipo: e.target.value as CanalTipo | '', nuevas: {} })} disabled={a.piezas.some((p) => p.despachada)} title={a.piezas.some((p) => p.despachada) ? 'Tiene piezas despachadas' : 'Canal completa o media canal'} className={cn(celda, 'w-40', f.canalTipo !== o.canalTipo && cambiada)} aria-label={`Tipo de canal turno ${a.turno}`}>
                                     {!f.canalTipo && <option value="">—</option>}
                                     {data.opciones.canalTipos.map((t) => (
                                       <option key={t} value={t}>
@@ -511,17 +507,17 @@ export function EditarCanalCalientePage() {
                                   </select>
                                 </td>
                                 <td rowSpan={span}>
-                                  <select value={f.conCola} onChange={(e) => setAnimal(a.eventoId, { conCola: e.target.value as FilaAnimal['conCola'] })} disabled={!esMedia(f.canalTipo)} className={cn(celda, 'w-24', f.conCola !== o.conCola && cambiada)} aria-label={`Cola animal ${a.sequence}`}>
+                                  <select value={f.conCola} onChange={(e) => setAnimal(a.eventoId, { conCola: e.target.value as FilaAnimal['conCola'] })} disabled={!esMedia(f.canalTipo)} className={cn(celda, 'w-24', f.conCola !== o.conCola && cambiada)} aria-label={`Cola turno ${a.turno}`}>
                                     <option value="">—</option>
                                     <option value="si">Con cola</option>
                                     <option value="no">Sin cola</option>
                                   </select>
                                 </td>
                                 <td rowSpan={span}>
-                                  <input value={f.pepKg} onChange={(e) => setAnimal(a.eventoId, { pepKg: e.target.value })} onKeyDown={alTeclear} data-col="pep" inputMode="decimal" disabled={!a.pieId} title={a.pieId ? (a.promediado ? 'Pesado por lote (promediado)' : undefined) : 'Sin registro en Peso en Pie'} className={cn(celda, 'text-right', f.pepKg !== o.pepKg && cambiada)} aria-label={`PEP animal ${a.sequence}`} />
+                                  <input value={f.pepKg} onChange={(e) => setAnimal(a.eventoId, { pepKg: e.target.value })} onKeyDown={alTeclear} data-col="pep" inputMode="decimal" style={{ minWidth: '5.5rem' }} disabled={!a.pieId} title={a.pieId ? (a.promediado ? 'Pesado por lote (promediado)' : undefined) : 'Sin registro en Peso en Pie'} className={cn(celda, 'text-right', f.pepKg !== o.pepKg && cambiada)} aria-label={`PEP turno ${a.turno}`} />
                                 </td>
                                 <td rowSpan={span}>
-                                  <input value={f.pielKg} onChange={(e) => setAnimal(a.eventoId, { pielKg: e.target.value })} onKeyDown={alTeclear} data-col="piel" inputMode="decimal" className={cn(celda, 'text-right', f.pielKg !== o.pielKg && cambiada)} aria-label={`Piel animal ${a.sequence}`} />
+                                  <input value={f.pielKg} onChange={(e) => setAnimal(a.eventoId, { pielKg: e.target.value })} onKeyDown={alTeclear} data-col="piel" inputMode="decimal" style={{ minWidth: '5rem' }} className={cn(celda, 'text-right', f.pielKg !== o.pielKg && cambiada)} aria-label={`Piel turno ${a.turno}`} />
                                 </td>
                               </>
                             )}
@@ -536,7 +532,7 @@ export function EditarCanalCalientePage() {
                                   <>
                                     <td className="whitespace-nowrap text-xs">
                                       {esMedia(f.canalTipo) && !bloqueada ? (
-                                        <select value={v.pieza} onChange={(e) => setPieza(a.eventoId, p.id, { pieza: e.target.value as CanalPiezaTipo })} className={cn(celda, 'w-28', v.pieza !== ov.pieza && cambiada)} aria-label={`Pieza animal ${a.sequence}`} title="CIZQ ↔ CDER; si la otra mitad ya está pesada se intercambian">
+                                        <select value={v.pieza} onChange={(e) => setPieza(a.eventoId, p.id, { pieza: e.target.value as CanalPiezaTipo })} className={cn(celda, 'w-28', v.pieza !== ov.pieza && cambiada)} aria-label={`Pieza turno ${a.turno}`} title="CIZQ ↔ CDER; si la otra mitad ya está pesada se intercambian">
                                           <option value="cizq">Media izq.</option>
                                           <option value="cder">Media der.</option>
                                         </select>
@@ -546,16 +542,16 @@ export function EditarCanalCalientePage() {
                                       <div className="font-mono text-[10px] text-muted-foreground">{p.precinto}</div>
                                     </td>
                                     <td>
-                                      <input value={v.pesoKg} onChange={(e) => setPieza(a.eventoId, p.id, { pesoKg: e.target.value })} onKeyDown={alTeclear} data-col="pec" inputMode="decimal" disabled={bloqueada} title={bloqueada ? `Ya salió en ${p.ordenDespacho}; el peso en caliente no se cambia` : undefined} className={cn(celda, 'text-right', v.pesoKg !== ov.pesoKg && cambiada)} aria-label={`PEC ${PIEZA[p.pieza]} animal ${a.sequence}`} />
+                                      <input value={v.pesoKg} onChange={(e) => setPieza(a.eventoId, p.id, { pesoKg: e.target.value })} onKeyDown={alTeclear} data-col="pec" inputMode="decimal" disabled={bloqueada} style={{ minWidth: '5.5rem' }} title={bloqueada ? `Ya salió en ${p.ordenDespacho}; el peso en caliente no se cambia` : undefined} className={cn(celda, 'text-right', v.pesoKg !== ov.pesoKg && cambiada)} aria-label={`PEC ${PIEZA[p.pieza]} turno ${a.turno}`} />
                                     </td>
                                     <td>
-                                      <input value={v.pecfKg} onChange={(e) => setPieza(a.eventoId, p.id, { pecfKg: e.target.value })} onKeyDown={alTeclear} data-col="pef" inputMode="decimal" disabled={!p.despachada || !puede('editar')} placeholder={p.despachada ? '' : 'Sin despachar'} title={p.despachada ? (puede('editar') ? `Peso de despacho en ${p.ordenDespacho} (exige motivo)` : 'No tienes permiso para corregir piezas despachadas') : 'Se toma al despachar la pieza'} className={cn(celda, 'text-right', v.pecfKg !== ov.pecfKg && cambiada)} aria-label={`PEF ${PIEZA[p.pieza]} animal ${a.sequence}`} />
+                                      <input value={v.pecfKg} onChange={(e) => setPieza(a.eventoId, p.id, { pecfKg: e.target.value })} onKeyDown={alTeclear} data-col="pef" inputMode="decimal" style={{ minWidth: '6rem' }} disabled={!p.despachada || !puede('editar')} placeholder={p.despachada ? '' : 'Sin despachar'} title={p.despachada ? (puede('editar') ? `Peso de despacho en ${p.ordenDespacho} (exige motivo)` : 'No tienes permiso para corregir piezas despachadas') : 'Se toma al despachar la pieza'} className={cn(celda, 'text-right', v.pecfKg !== ov.pecfKg && cambiada)} aria-label={`PEF ${PIEZA[p.pieza]} turno ${a.turno}`} />
                                     </td>
                                     <td>
-                                      <input value={v.destino} onChange={(e) => setPieza(a.eventoId, p.id, { destino: e.target.value.toUpperCase() })} onKeyDown={alTeclear} data-col="destino" list="cc-destinos" className={cn(celda, v.destino !== ov.destino && cambiada)} aria-label={`Destino ${PIEZA[p.pieza]} animal ${a.sequence}`} />
+                                      <input value={v.destino} onChange={(e) => setPieza(a.eventoId, p.id, { destino: e.target.value.toUpperCase() })} onKeyDown={alTeclear} data-col="destino" list="cc-destinos" style={{ minWidth: '8rem' }} className={cn(celda, v.destino !== ov.destino && cambiada)} aria-label={`Destino ${PIEZA[p.pieza]} turno ${a.turno}`} />
                                     </td>
                                     <td>
-                                      <select value={v.bodegaId} onChange={(e) => setPieza(a.eventoId, p.id, { bodegaId: e.target.value })} disabled={bloqueada} title={bloqueada ? 'Pieza despachada' : 'Cambiar de bodega genera una remisión TBB'} className={cn(celda, v.bodegaId !== ov.bodegaId && cambiada)} aria-label={`Bodega ${PIEZA[p.pieza]} animal ${a.sequence}`}>
+                                      <select value={v.bodegaId} onChange={(e) => setPieza(a.eventoId, p.id, { bodegaId: e.target.value })} disabled={bloqueada} title={bloqueada ? 'Pieza despachada' : 'Cambiar de bodega genera una remisión TBB'} style={{ minWidth: '13rem' }} className={cn(celda, v.bodegaId !== ov.bodegaId && cambiada)} aria-label={`Bodega ${PIEZA[p.pieza]} turno ${a.turno}`}>
                                         <option value="">— sin bodega —</option>
                                         {bodegaActual && <option value="__actual__">{p.bodega} (no está en el catálogo)</option>}
                                         {bodegasPorCliente.map(([cliente, bs]) => (
@@ -570,7 +566,7 @@ export function EditarCanalCalientePage() {
                                       </select>
                                     </td>
                                     <td>
-                                      <select value={v.cava} onChange={(e) => setPieza(a.eventoId, p.id, { cava: e.target.value })} disabled={bloqueada} title={bloqueada ? 'Pieza despachada' : 'Cambiar de cava deja un traslado'} className={cn(celda, v.cava !== ov.cava && cambiada)} aria-label={`Cava ${PIEZA[p.pieza]} animal ${a.sequence}`}>
+                                      <select value={v.cava} onChange={(e) => setPieza(a.eventoId, p.id, { cava: e.target.value })} disabled={bloqueada} title={bloqueada ? 'Pieza despachada' : 'Cambiar de cava deja un traslado'} style={{ minWidth: '8rem' }} className={cn(celda, v.cava !== ov.cava && cambiada)} aria-label={`Cava ${PIEZA[p.pieza]} turno ${a.turno}`}>
                                         <option value="">—</option>
                                         {!data.opciones.cavas.includes(v.cava) && v.cava && <option value={v.cava}>{v.cava}</option>}
                                         {data.opciones.cavas.map((c) => (
@@ -582,11 +578,11 @@ export function EditarCanalCalientePage() {
                                     </td>
                                     {k === 0 && (
                                       <td rowSpan={span}>
-                                        <input value={f.expendio} onChange={(e) => setAnimal(a.eventoId, { expendio: e.target.value.toUpperCase() })} onKeyDown={alTeclear} data-col="expendio" list="cc-expendios" className={cn(celda, f.expendio !== o.expendio && cambiada)} aria-label={`Expendio animal ${a.sequence}`} />
+                                        <input value={f.expendio} onChange={(e) => setAnimal(a.eventoId, { expendio: e.target.value.toUpperCase() })} onKeyDown={alTeclear} data-col="expendio" list="cc-expendios" style={{ minWidth: '8rem' }} className={cn(celda, f.expendio !== o.expendio && cambiada)} aria-label={`Expendio turno ${a.turno}`} />
                                       </td>
                                     )}
                                     <td>
-                                      <input value={v.observaciones} onChange={(e) => setPieza(a.eventoId, p.id, { observaciones: e.target.value })} onKeyDown={alTeclear} data-col="obs" className={cn(celda, v.observaciones !== ov.observaciones && cambiada)} aria-label={`Observación ${PIEZA[p.pieza]} animal ${a.sequence}`} />
+                                      <input value={v.observaciones} onChange={(e) => setPieza(a.eventoId, p.id, { observaciones: e.target.value })} onKeyDown={alTeclear} data-col="obs" style={{ minWidth: '11rem' }} className={cn(celda, v.observaciones !== ov.observaciones && cambiada)} aria-label={`Observación ${PIEZA[p.pieza]} turno ${a.turno}`} />
                                     </td>
                                   </>
                                 );
@@ -595,7 +591,7 @@ export function EditarCanalCalientePage() {
                               <>
                                 <td className="whitespace-nowrap text-xs text-amber-800">{PIEZA[fp.pieza]} · sin pesar</td>
                                 <td>
-                                  <input value={f.nuevas[fp.pieza] ?? ''} onChange={(e) => setNueva(a.eventoId, fp.pieza, e.target.value)} onKeyDown={alTeclear} data-col="pec" inputMode="decimal" placeholder="kg" title="Digita el peso de la pieza que faltó pesar en planta" className={cn(celda, 'text-right border-amber-400', (f.nuevas[fp.pieza] ?? '') !== '' && cambiada)} aria-label={`Peso nueva ${PIEZA[fp.pieza]} animal ${a.sequence}`} />
+                                  <input value={f.nuevas[fp.pieza] ?? ''} onChange={(e) => setNueva(a.eventoId, fp.pieza, e.target.value)} onKeyDown={alTeclear} data-col="pec" inputMode="decimal" placeholder="kg" title="Digita el peso de la pieza que faltó pesar en planta" className={cn(celda, 'text-right border-amber-400', (f.nuevas[fp.pieza] ?? '') !== '' && cambiada)} aria-label={`Peso nueva ${PIEZA[fp.pieza]} turno ${a.turno}`} />
                                 </td>
                                 <td colSpan={k === 0 ? 6 : 5} className="text-xs text-muted-foreground">
                                   Se crea con el turno, bodega y cava de la otra pieza.
@@ -803,7 +799,7 @@ function Correcciones({ data }: { data: CanalCalienteEdicion }) {
               <li key={i} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 py-1.5">
                 <span className="w-24 shrink-0 tabular-nums text-muted-foreground">{fechaHora(c.fecha)}</span>
                 <span className="font-medium">{c.usuario}</span>
-                <span className="rounded bg-muted px-1.5 text-[10px] font-semibold uppercase">animal {c.animal}</span>
+                <span className="rounded bg-muted px-1.5 text-[10px] font-semibold uppercase">turno {c.animal}</span>
                 <span>
                   {c.que}: {c.antes ?? '—'} → <b>{c.despues ?? '—'}</b>
                 </span>
@@ -955,10 +951,10 @@ function Masivo({ data, n, bodegasPorCliente, onAplicar, onCerrar }: { data: Can
   );
 }
 
-/** Pegar columnas de Excel: "No. ⇥ PEC" o con encabezado (No./TURNO/CÓDIGO, PEP, PIEL, PEC, PEF, PIEZA, DESTINO, CAVA, OBSERVACIÓN). */
+/** Pegar columnas de Excel: "Turno ⇥ PEC" o con encabezado (TURNO/CÓDIGO, PEP, PIEL, PEC, PEF, PIEZA, DESTINO, CAVA, OBSERVACIÓN). */
 function PegarExcel({ data, filas, onAplicar, onCerrar }: { data: CanalCalienteEdicion; filas: Record<string, FilaAnimal>; onAplicar: (cambios: { eventoId: string; parche?: Partial<FilaAnimal>; piezas?: { id: string; parche: Partial<FilaPieza> }[] }[]) => void; onCerrar: () => void }) {
   const [texto, setTexto] = useState('');
-  const [clave, setClave] = useState<'no' | 'turno' | 'codigo'>('no');
+  const [clave, setClave] = useState<'turno' | 'codigo'>('turno');
   const analisis = useMemo(() => {
     const lineas = texto.split(/\r?\n/).map((l) => l.split(/\t|;/).map((c) => c.trim())).filter((l) => l.some(Boolean));
     if (!lineas.length) return { cambios: [], avisos: [] as string[], vista: [] as { animal: number; que: string; antes: string; despues: string }[] };
@@ -981,7 +977,7 @@ function PegarExcel({ data, filas, onAplicar, onCerrar }: { data: CanalCalienteE
     const cambios = new Map<string, { eventoId: string; parche: Partial<FilaAnimal>; piezas: Map<string, Partial<FilaPieza>> }>();
     for (const l of cuerpo) {
       const k = (l[idxClave] ?? '').toUpperCase();
-      const a = data.animales.find((x) => (clave === 'no' ? String(x.sequence) === k : clave === 'turno' ? String(x.turno) === k : x.codigo === k));
+      const a = data.animales.find((x) => (clave === 'turno' ? String(x.turno) === k : x.codigo === k));
       if (!a) {
         avisos.push(`No encontré el animal "${k}".`);
         continue;
@@ -993,25 +989,25 @@ function PegarExcel({ data, filas, onAplicar, onCerrar }: { data: CanalCalienteE
         const v = l[i] ?? '';
         if (!v) return;
         if (campo === 'pepKg' || campo === 'pielKg') {
-          if (aNumero(v) == null) return avisos.push(`Animal ${a.sequence}: "${v}" no es un número.`);
+          if (aNumero(v) == null) return avisos.push(`Turno ${a.turno}: "${v}" no es un número.`);
           if (v !== f[campo]) {
             c.parche[campo] = v;
-            vista.push({ animal: a.sequence, que: campo === 'pepKg' ? 'PEP' : 'Piel', antes: f[campo] || '—', despues: v });
+            vista.push({ animal: a.turno, que: campo === 'pepKg' ? 'PEP' : 'Piel', antes: f[campo] || '—', despues: v });
           }
           return;
         }
         const piezaTxt = idxPieza >= 0 ? norm(l[idxPieza] ?? '') : '';
         const candidatas = a.piezas.filter((p) => !piezaTxt || norm(PIEZA[p.pieza]).startsWith(piezaTxt.slice(0, 6)) || p.pieza.toUpperCase() === piezaTxt);
         const p = candidatas.length === 1 ? candidatas[0] : a.piezas.length === 1 ? a.piezas[0] : null;
-        if (!p) return avisos.push(`Animal ${a.sequence}: tiene ${a.piezas.length} piezas; indica la columna PIEZA.`);
-        if ((campo === 'pesoKg' || campo === 'pecfKg') && aNumero(v) == null) return avisos.push(`Animal ${a.sequence}: "${v}" no es un número.`);
-        if (campo === 'pecfKg' && !p.despachada) return avisos.push(`Animal ${a.sequence}: la pieza no está despachada; el PEF no se puede digitar.`);
-        if (campo === 'pesoKg' && p.despachada) return avisos.push(`Animal ${a.sequence}: la pieza ya se despachó; el PEC no se cambia.`);
+        if (!p) return avisos.push(`Turno ${a.turno}: tiene ${a.piezas.length} piezas; indica la columna PIEZA.`);
+        if ((campo === 'pesoKg' || campo === 'pecfKg') && aNumero(v) == null) return avisos.push(`Turno ${a.turno}: "${v}" no es un número.`);
+        if (campo === 'pecfKg' && !p.despachada) return avisos.push(`Turno ${a.turno}: la pieza no está despachada; el PEF no se puede digitar.`);
+        if (campo === 'pesoKg' && p.despachada) return avisos.push(`Turno ${a.turno}: la pieza ya se despachó; el PEC no se cambia.`);
         const actual = f.piezas[p.id];
         const nuevo = campo === 'destino' || campo === 'cava' ? v.toUpperCase() : v;
         if (actual[campo] !== nuevo) {
           c.piezas.set(p.id, { ...(c.piezas.get(p.id) ?? {}), [campo]: nuevo });
-          vista.push({ animal: a.sequence, que: `${{ pesoKg: 'PEC', pecfKg: 'PEF', destino: 'Destino', cava: 'Cava', observaciones: 'Observación' }[campo]} ${PIEZA[p.pieza]}`, antes: actual[campo] || '—', despues: nuevo });
+          vista.push({ animal: a.turno, que: `${{ pesoKg: 'PEC', pecfKg: 'PEF', destino: 'Destino', cava: 'Cava', observaciones: 'Observación' }[campo]} ${PIEZA[p.pieza]}`, antes: actual[campo] || '—', despues: nuevo });
         }
       });
       cambios.set(a.eventoId, c);
@@ -1020,16 +1016,15 @@ function PegarExcel({ data, filas, onAplicar, onCerrar }: { data: CanalCalienteE
   }, [texto, clave, data, filas]);
   return (
     <Dialogo titulo="Pegar desde Excel" onCerrar={onCerrar} ancho="max-w-2xl">
-      <p className="text-xs text-muted-foreground">Copia en Excel la columna del número del animal y la del valor (por defecto No. y PEC) y pégalas aquí. Si la primera fila trae encabezados (PEP, PIEL, PEC, PEF, PIEZA, DESTINO, CAVA, OBSERVACIÓN) se reconocen solos.</p>
+      <p className="text-xs text-muted-foreground">Copia en Excel la columna del turno y la del valor (por defecto Turno y PEC) y pégalas aquí. Si la primera fila trae encabezados (PEP, PIEL, PEC, PEF, PIEZA, DESTINO, CAVA, OBSERVACIÓN) se reconocen solos.</p>
       <div className="mt-2 flex items-center gap-2 text-xs">
         <span>La primera columna es</span>
         <select value={clave} onChange={(e) => setClave(e.target.value as typeof clave)} className="h-7 rounded-md border border-input bg-card px-1">
-          <option value="no">No. en la orden</option>
           <option value="turno">Turno del día</option>
           <option value="codigo">Código del animal</option>
         </select>
       </div>
-      <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={6} placeholder={'1\t252.2\n2\t271.2\n3\t279.2'} className="mt-2 w-full rounded-md border border-input bg-card p-2 font-mono text-xs" autoFocus />
+      <textarea value={texto} onChange={(e) => setTexto(e.target.value)} rows={6} placeholder={'31\t252.2\n44\t271.2\n36\t279.2'} className="mt-2 w-full rounded-md border border-input bg-card p-2 font-mono text-xs" autoFocus />
       {analisis.avisos.length > 0 && (
         <ul className="mt-2 max-h-24 overflow-auto text-xs text-amber-800">
           {analisis.avisos.map((a, i) => (
@@ -1042,7 +1037,7 @@ function PegarExcel({ data, filas, onAplicar, onCerrar }: { data: CanalCalienteE
           <table className="w-full text-xs">
             <thead className="bg-muted/50 text-left">
               <tr className="[&>th]:px-2 [&>th]:py-1">
-                <th>Animal</th>
+                <th>Turno</th>
                 <th>Campo</th>
                 <th>Antes</th>
                 <th>Después</th>

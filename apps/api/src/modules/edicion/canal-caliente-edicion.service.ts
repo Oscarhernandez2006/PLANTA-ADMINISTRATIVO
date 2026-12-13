@@ -144,19 +144,19 @@ export class CanalCalienteEdicionService {
       const pepKg = dec(pie?.pesoTotalKg);
       const canalKg = piezas.reduce((s, p) => s + Number(p.pesoKg), 0);
       const base = { pepKg, pielKg: dec(e.pesoPielKg), canalTipo: e.canalTipo, canalAnimalTipo: e.canalAnimalTipo, piezas: piezas.map((p) => ({ pieza: p.pieza, pesoKg: Number(p.pesoKg) })) };
-      for (const x of pie?.ediciones ?? []) if (!ocultos.has(x.editedById)) correcciones.push({ fecha: x.editedAt.toISOString(), usuario: nombre.get(x.editedById) ?? '—', animal: e.sequence, que: 'PEP', antes: kg(dec(x.pesoAnteriorKg)), despues: kg(Number(x.pesoNuevoKg)), motivo: x.motivo });
-      for (const x of e.pielEdiciones) if (!ocultos.has(x.editedById)) correcciones.push({ fecha: x.editedAt.toISOString(), usuario: nombre.get(x.editedById) ?? '—', animal: e.sequence, que: 'Piel', antes: kg(Number(x.pesoAnteriorKg)), despues: kg(Number(x.pesoNuevoKg)), motivo: null });
+      for (const x of pie?.ediciones ?? []) if (!ocultos.has(x.editedById)) correcciones.push({ fecha: x.editedAt.toISOString(), usuario: nombre.get(x.editedById) ?? '—', animal: turno, que: 'PEP', antes: kg(dec(x.pesoAnteriorKg)), despues: kg(Number(x.pesoNuevoKg)), motivo: x.motivo });
+      for (const x of e.pielEdiciones) if (!ocultos.has(x.editedById)) correcciones.push({ fecha: x.editedAt.toISOString(), usuario: nombre.get(x.editedById) ?? '—', animal: turno, que: 'Piel', antes: kg(Number(x.pesoAnteriorKg)), despues: kg(Number(x.pesoNuevoKg)), motivo: null });
       for (const p of piezas) {
         for (const x of p.ediciones) {
           if (ocultos.has(x.editedById)) continue;
-          const f = { fecha: x.editedAt.toISOString(), usuario: nombre.get(x.editedById) ?? '—', animal: e.sequence, motivo: null as string | null };
+          const f = { fecha: x.editedAt.toISOString(), usuario: nombre.get(x.editedById) ?? '—', animal: turno, motivo: null as string | null };
           if (Number(x.pesoAnteriorKg) !== Number(x.pesoNuevoKg)) correcciones.push({ ...f, que: `PEC ${NOMBRE_PIEZA[p.pieza]}`, antes: kg(Number(x.pesoAnteriorKg)), despues: kg(Number(x.pesoNuevoKg)) });
           if ((x.destinoAnterior ?? '') !== (x.destinoNuevo ?? '')) correcciones.push({ ...f, que: 'Destino', antes: x.destinoAnterior, despues: x.destinoNuevo });
           if (x.piezaAnterior && x.piezaNueva && x.piezaAnterior !== x.piezaNueva) correcciones.push({ ...f, que: 'Pieza', antes: x.piezaAnterior.toUpperCase(), despues: x.piezaNueva.toUpperCase() });
           if (x.tipoAnterior !== x.tipoNuevo && (x.tipoAnterior || x.tipoNuevo)) correcciones.push({ ...f, que: 'Especie', antes: x.tipoAnterior, despues: x.tipoNuevo });
           if ((x.observacionesAnterior ?? '') !== (x.observacionesNueva ?? '')) correcciones.push({ ...f, que: 'Observación', antes: x.observacionesAnterior, despues: x.observacionesNueva });
         }
-        for (const t of p.trasladosCava) if (!ocultos.has(t.operatorId)) correcciones.push({ fecha: t.createdAt.toISOString(), usuario: nombre.get(t.operatorId) ?? '—', animal: e.sequence, que: `Cava ${NOMBRE_PIEZA[p.pieza]}`, antes: t.cavaOrigen, despues: t.cavaDestino, motivo: t.motivo });
+        for (const t of p.trasladosCava) if (!ocultos.has(t.operatorId)) correcciones.push({ fecha: t.createdAt.toISOString(), usuario: nombre.get(t.operatorId) ?? '—', animal: turno, que: `Cava ${NOMBRE_PIEZA[p.pieza]}`, antes: t.cavaOrigen, despues: t.cavaDestino, motivo: t.motivo });
       }
       return {
         eventoId: e.id,
@@ -258,16 +258,18 @@ export class CanalCalienteEdicionService {
           });
           if (!e) throw new BadRequestException('Uno de los animales no pertenece a esta orden.');
           const n = e.sequence;
-          const linea = (t: string) => detalle.push(`Animal ${n}: ${t}`);
           const turnoAnimal = e.canalPiezas.find((p) => p.turno != null)?.turno ?? turnoDiario({ turnoDia: e.turnoDia, sequence: e.sequence }, baseDia);
+          // En planta el animal se identifica por su turno del día, nunca por la posición en la orden.
+          const T = `Turno ${turnoAnimal}`;
+          const linea = (t: string) => detalle.push(`${T}: ${t}`);
 
           // ---- Peso en pie ----
           if (a.pepKg != null) {
             const pie = await tx.pesoEnPie.findFirst({ where: { ordenBeneficioId: o.id, ordenSequence: n, deletedAt: null }, select: { id: true, animalCount: true, pesoTotalKg: true } });
-            if (!pie) throw new BadRequestException(`El animal ${n} no tiene registro en Peso en Pie para cambiar el PEP.`);
+            if (!pie) throw new BadRequestException(`El ${T} no tiene registro en Peso en Pie para cambiar el PEP.`);
             const antes = dec(pie.pesoTotalKg);
             if (antes !== a.pepKg) {
-              if (antes != null && pct(antes, a.pepKg) > RANGOS.cambioGrandePct) grandes.push(`PEP animal ${n} ${kg(antes)} → ${kg(a.pepKg)}`);
+              if (antes != null && pct(antes, a.pepKg) > RANGOS.cambioGrandePct) grandes.push(`PEP ${T} ${kg(antes)} → ${kg(a.pepKg)}`);
               await tx.pesoEnPie.update({ where: { id: pie.id }, data: { pesoTotalKg: a.pepKg, pesoPromedioKg: pie.animalCount ? r2(a.pepKg / pie.animalCount) : a.pepKg } });
               await tx.pesoEnPieEdicion.create({ data: { pesoEnPieId: pie.id, pesoAnteriorKg: pie.pesoTotalKg, pesoNuevoKg: a.pepKg, motivo, editedById: ctx.userId } });
               linea(`PEP ${kg(antes)} → ${kg(a.pepKg)}`);
@@ -278,7 +280,7 @@ export class CanalCalienteEdicionService {
           // ---- Piel ----
           if (a.pielKg != null && dec(e.pesoPielKg) !== a.pielKg) {
             const antes = dec(e.pesoPielKg);
-            if (antes != null && pct(antes, a.pielKg) > RANGOS.cambioGrandePct) grandes.push(`Piel animal ${n} ${kg(antes)} → ${kg(a.pielKg)}`);
+            if (antes != null && pct(antes, a.pielKg) > RANGOS.cambioGrandePct) grandes.push(`piel ${T} ${kg(antes)} → ${kg(a.pielKg)}`);
             await tx.ordenBeneficioEvento.update({ where: { id: e.id }, data: { pesoPielKg: a.pielKg, ...(e.pesoPielKg == null ? { pieladoAt: new Date(), pielOperatorId: ctx.userId } : {}) } });
             if (e.pesoPielKg != null) await tx.pielEdicion.create({ data: { eventoId: e.id, pesoAnteriorKg: e.pesoPielKg, pesoNuevoKg: a.pielKg, editedById: ctx.userId } });
             linea(`piel ${kg(antes)} → ${kg(a.pielKg)}`);
@@ -301,8 +303,8 @@ export class CanalCalienteEdicionService {
           if (a.canalTipo && a.canalTipo !== e.canalTipo) {
             const nuevo = a.canalTipo as CanalTipo;
             const esperadas = piezasEsperadas(nuevo);
-            if (piezasActuales.some((p) => p.despacho || p.despachoCanal)) throw new BadRequestException(`Animal ${n}: tiene piezas despachadas; no se puede cambiar el tipo de canal.`);
-            if (piezasActuales.length > 1 && esperadas.length === 1) throw new BadRequestException(`Animal ${n}: tiene dos medias canales pesadas; no se puede volver canal completa.`);
+            if (piezasActuales.some((p) => p.despacho || p.despachoCanal)) throw new BadRequestException(`${T}: tiene piezas despachadas; no se puede cambiar el tipo de canal.`);
+            if (piezasActuales.length > 1 && esperadas.length === 1) throw new BadRequestException(`${T}: tiene dos medias canales pesadas; no se puede volver canal completa.`);
             if (piezasActuales.length === 1 && !esperadas.includes(piezasActuales[0].pieza)) {
               // Completa → media: la pieza pesada pasa a ser la izquierda (se puede cambiar luego). Media → completa: pasa a 'canal'.
               const p = piezasActuales[0];
@@ -331,7 +333,7 @@ export class CanalCalienteEdicionService {
           // ---- Piezas ----
           for (const pz of a.piezas ?? []) {
             const p = piezasActuales.find((x) => x.id === pz.id);
-            if (!p) throw new BadRequestException(`La pieza no pertenece al animal ${n}.`);
+            if (!p) throw new BadRequestException(`La pieza no pertenece al ${T}.`);
             const despachada = !!(p.despacho || p.despachoCanal);
             const nombreP = NOMBRE_PIEZA[p.pieza];
             const data: Prisma.CanalPiezaUpdateInput = {};
@@ -339,8 +341,8 @@ export class CanalCalienteEdicionService {
             let conRastro = false;
 
             if (pz.pesoKg != null && Number(p.pesoKg) !== pz.pesoKg) {
-              if (despachada) throw new BadRequestException(`Animal ${n}: la ${nombreP} ya salió en ${p.despacho ? 'una OD' : 'una DC'}; el peso en caliente no se puede cambiar.`);
-              if (pct(Number(p.pesoKg), pz.pesoKg) > RANGOS.cambioGrandePct) grandes.push(`PEC ${nombreP} animal ${n} ${kg(Number(p.pesoKg))} → ${kg(pz.pesoKg)}`);
+              if (despachada) throw new BadRequestException(`${T}: la ${nombreP} ya salió en ${p.despacho ? 'una OD' : 'una DC'}; el peso en caliente no se puede cambiar.`);
+              if (pct(Number(p.pesoKg), pz.pesoKg) > RANGOS.cambioGrandePct) grandes.push(`PEC ${nombreP} ${T} ${kg(Number(p.pesoKg))} → ${kg(pz.pesoKg)}`);
               data.pesoKg = pz.pesoKg;
               rastro.pesoNuevoKg = pz.pesoKg;
               conRastro = true;
@@ -348,11 +350,11 @@ export class CanalCalienteEdicionService {
               tocaHistorico = true;
             }
             if (pz.pieza && pz.pieza !== p.pieza) {
-              if (despachada) throw new BadRequestException(`Animal ${n}: la ${nombreP} ya fue despachada; no se puede cambiar de pieza.`);
+              if (despachada) throw new BadRequestException(`${T}: la ${nombreP} ya fue despachada; no se puede cambiar de pieza.`);
               const esperadas = piezasEsperadas(canalTipoActual);
-              if (!esperadas.includes(pz.pieza as CanalPiezaTipo)) throw new BadRequestException(`Animal ${n}: la pieza ${pz.pieza.toUpperCase()} no corresponde al tipo de canal.`);
+              if (!esperadas.includes(pz.pieza as CanalPiezaTipo)) throw new BadRequestException(`${T}: la pieza ${pz.pieza.toUpperCase()} no corresponde al tipo de canal.`);
               const otra = piezasActuales.find((x) => x.id !== p.id && x.pieza === pz.pieza);
-              if (otra && (otra.despacho || otra.despachoCanal)) throw new BadRequestException(`Animal ${n}: la ${NOMBRE_PIEZA[otra.pieza]} ya fue despachada; no se pueden intercambiar.`);
+              if (otra && (otra.despacho || otra.despachoCanal)) throw new BadRequestException(`${T}: la ${NOMBRE_PIEZA[otra.pieza]} ya fue despachada; no se pueden intercambiar.`);
               if (otra) {
                 // Pasa por 'canal' para no chocar con el índice único (evento, pieza).
                 await tx.canalPieza.update({ where: { id: p.id }, data: { pieza: CanalPiezaTipo.canal } });
@@ -381,19 +383,19 @@ export class CanalCalienteEdicionService {
               linea(`observación ${nombreP} ${p.observaciones ?? '—'} → ${data.observaciones ?? '—'}`);
             }
             if (pz.cava != null && (p.cava ?? '') !== pz.cava.trim()) {
-              if (despachada) throw new BadRequestException(`Animal ${n}: la ${nombreP} ya fue despachada; ya no está en cava.`);
+              if (despachada) throw new BadRequestException(`${T}: la ${nombreP} ya fue despachada; ya no está en cava.`);
               const cavaNueva = pz.cava.trim() || null;
               data.cava = cavaNueva;
               if (cavaNueva) await tx.canalTraslado.create({ data: { plantId: ctx.plantId, piezaId: p.id, cavaOrigen: p.cava, cavaDestino: cavaNueva, motivo: motivo ?? 'Corrección desde Editar canal caliente', operatorId: ctx.userId } });
               linea(`cava ${nombreP} ${p.cava ?? '—'} → ${cavaNueva ?? '—'}`);
             }
             if (pz.bodegaId != null) {
-              if (despachada) throw new BadRequestException(`Animal ${n}: la ${nombreP} ya fue despachada; ya no está en bodega.`);
+              if (despachada) throw new BadRequestException(`${T}: la ${nombreP} ya fue despachada; ya no está en bodega.`);
               const dueno = p.cliente ?? o.cliente;
               const origen = bodegaDe(p.bodega, dueno);
               const destino = pz.bodegaId ? bodegaPorId.get(pz.bodegaId) : null;
-              if (pz.bodegaId && !destino) throw new BadRequestException(`Animal ${n}: la bodega elegida no existe.`);
-              if (destino && !destino.active) throw new BadRequestException(`Animal ${n}: la bodega ${destino.nombre} está inactiva.`);
+              if (pz.bodegaId && !destino) throw new BadRequestException(`${T}: la bodega elegida no existe.`);
+              if (destino && !destino.active) throw new BadRequestException(`${T}: la bodega ${destino.nombre} está inactiva.`);
               if ((destino?.id ?? null) !== (origen?.id ?? null) && (destino?.nombre ?? '') !== (p.bodega ?? '')) {
                 data.bodega = destino?.nombre ?? null;
                 data.cliente = destino ? (destino.cliente.concepto === o.cliente ? null : destino.cliente.concepto) : null;
@@ -412,7 +414,7 @@ export class CanalCalienteEdicionService {
               cambios++;
             }
             if (pz.pecfKg != null) {
-              if (!despachada) throw new BadRequestException(`Animal ${n}: la ${nombreP} aún no se ha despachado; el peso en frío se toma al despacharla.`);
+              if (!despachada) throw new BadRequestException(`${T}: la ${nombreP} aún no se ha despachado; el peso en frío se toma al despacharla.`);
               if (!pecfEditado) {
                 await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_CANAL_CALIENTE, 'editar');
                 pecfEditado = true;
@@ -431,8 +433,8 @@ export class CanalCalienteEdicionService {
           // ---- Piezas que faltaron pesar ----
           for (const nueva of a.piezasNuevas ?? []) {
             const esperadas = piezasEsperadas(canalTipoActual);
-            if (!esperadas.includes(nueva.pieza as CanalPiezaTipo)) throw new BadRequestException(`Animal ${n}: la pieza ${nueva.pieza.toUpperCase()} no corresponde al tipo de canal.`);
-            if (piezasActuales.some((p) => p.pieza === nueva.pieza)) throw new BadRequestException(`Animal ${n}: la ${NOMBRE_PIEZA[nueva.pieza as CanalPiezaTipo]} ya está pesada.`);
+            if (!esperadas.includes(nueva.pieza as CanalPiezaTipo)) throw new BadRequestException(`${T}: la pieza ${nueva.pieza.toUpperCase()} no corresponde al tipo de canal.`);
+            if (piezasActuales.some((p) => p.pieza === nueva.pieza)) throw new BadRequestException(`${T}: la ${NOMBRE_PIEZA[nueva.pieza as CanalPiezaTipo]} ya está pesada.`);
             const hermana = piezasActuales[0];
             const creada = await tx.canalPieza.create({
               data: { eventoId: e.id, pieza: nueva.pieza as CanalPiezaTipo, pesoKg: nueva.pesoKg, turno: hermana?.turno ?? turnoAnimal, operatorId: ctx.userId, bodega: hermana?.bodega ?? null, cliente: hermana?.cliente ?? null, cava: hermana?.cava ?? null, destino: hermana?.destino ?? null },

@@ -17,7 +17,7 @@ y lo amplía.
 - Por fila: rendimiento del animal y chip de **avisos** (`avisosAnimal` en el servidor y la misma
   regla en la página mientras se digita): rendimiento fuera de 45–62 % (grave < 35 o > 70),
   piel fuera de 5–12 % del PEP, PEP fuera de 200–900, canal fuera de 100–450, sin especie, sin
-  tipo de canal, **piezas que faltan por pesar**. Buscador (No., turno, código, precinto) y
+  tipo de canal, **piezas que faltan por pesar**. La tabla va ordenada por **turno** (es el número que identifica al animal en planta; no se usa la posición en la orden). Buscador (turno, código, precinto) y
   filtro "solo con avisos".
 
 **2 · Edición completa de la canal** (`PATCH /edicion/canal-caliente/:id`)
@@ -53,7 +53,7 @@ y lo amplía.
 - `piel_edicion` y `canal_pieza_edicion` solo se crean cuando cambia peso, pieza, especie,
   destino u observación (ya no por bodega/cava).
 - Cada guardado anota en `orden_beneficio_bitacora` con acción `canal_caliente` y el detalle
-  "Animal 7: PEC canal completa 264.4 kg → 268.0 kg · …" más el motivo.
+  "Turno 37: PEC canal completa 264.4 kg → 268.0 kg · …" más el motivo.
 - Ficha con **Correcciones** (PEP, piel, PEC, pieza, especie, destino, observación, cava; con
   regla fantasma) y **Bitácora de la orden** (viene dentro del detalle: no exige el módulo
   Registrar).
@@ -70,8 +70,8 @@ y lo amplía.
 - **7a · Aplicar a seleccionados / todos**: especie, tipo de canal, cola, expendio, destino,
   bodega o cava a varios animales de una vez (solo en pantalla; se guarda con el botón).
 - **7b · Excel con vista previa** (`VisorPdf` + `VistaHoja`) de toda la tabla, y **Pegar desde
-  Excel**: se pegan columnas (por defecto No. y PEC; con encabezado reconoce PEP, PIEL, PEC, PEF,
-  PIEZA, DESTINO, CAVA, OBSERVACIÓN; la clave puede ser No., turno o código), se previsualizan los
+  Excel**: se pegan columnas (por defecto Turno y PEC; con encabezado reconoce PEP, PIEL, PEC, PEF,
+  PIEZA, DESTINO, CAVA, OBSERVACIÓN; la clave puede ser turno o código), se previsualizan los
   cambios y se llevan a la tabla.
 - **7c · Atajos**: ↑ ↓ y Enter se mueven por la misma columna (PEP, piel, PEC, PEF, destino,
   expendio, observación), como en una hoja de cálculo.
