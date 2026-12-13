@@ -44,7 +44,7 @@ export const InformeDesposteDetallePage = () => <DetalleInforme tipo="desposte" 
 export const InformeAcondicionamientoDetallePage = () => <DetalleInforme tipo="acondicionamiento" />;
 
 /** Resumen listo para pegar en WhatsApp. */
-function textoWhatsApp(r: InformeProduccion) {
+export function textoWhatsApp(r: InformeProduccion) {
   const t = r.totales;
   const l = [
     `*${capitalizar(cfg(r).reporte)} ${consecutivo(r)}*`,
@@ -207,7 +207,7 @@ const VALOR_PROD: Record<ColProd, (p: ProductoProduccion) => string | number> = 
   hist: (p) => p.historico?.diferenciaRnd ?? -9999,
 };
 
-function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme; onVerOT?: (otId: string) => void }) {
+export function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme; onVerOT?: (otId: string) => void }) {
   const t = r.totales;
   const dos = !!r.estadoReal;
   const acond = tipo === 'acondicionamiento';

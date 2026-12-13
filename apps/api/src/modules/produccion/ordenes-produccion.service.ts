@@ -4,6 +4,8 @@ import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
+import { InformeDesposteService } from '../informes/informe-desposte.service';
+import { InformeAcondicionamientoService } from '../informes/informe-acondicionamiento.service';
 
 export const MODULO_LISTAR_OP = '/orden-produccion/listar';
 export const MODULO_REGISTRAR_OP = '/orden-produccion/registrar';
@@ -22,8 +24,17 @@ export type ServicioOP = 'desposte' | 'acondicionamiento';
  */
 @Injectable()
 export class OrdenesProduccionService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly desposte: InformeDesposteService,
+    private readonly acond: InformeAcondicionamientoService,
+  ) {}
 
+  /**
+   * Listar 2.0: una sola lista con las OP (desposte) y las OC (acondicionamiento) usando los mismos
+   * cálculos de los informes 2.0 (estado real, kg, rendimiento con rango por proceso, tiempos,
+   * salida, avisos), más un resumen del periodo. Una sola fuente de verdad.
+   */
   async listar(ctx: AuthContext, desdeParam?: string, hastaParam?: string, servicio?: string, cliente?: string, modulo = MODULO_LISTAR_OP) {
     await asegurarModulo(this.prisma, ctx, modulo);
     if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) {
@@ -35,143 +46,110 @@ export class OrdenesProduccionService {
     const filtroServicio = servicio === 'desposte' || servicio === 'acondicionamiento' ? servicio : null;
     const filtroCliente = cliente?.trim() ? cliente.trim() : null;
     const plantId = ctx.plantId;
-    const rango = { desde: plantDateOnly(desde), hasta: plantDateOnly(hasta) };
-
     const [ops, ocs, clientes] = await Promise.all([
-      filtroServicio === 'acondicionamiento'
-        ? []
-        : this.prisma.$queryRaw<Record<string, unknown>[]>`
-          select op.id, op.op_number numero, op.registration_date, op.process_date, op.status::text status, op.cerrada_at,
-                 c.concepto cliente, od.od_number traslado,
-                 ((select count(*) from dispatch_order_item i where i.dispatch_order_id = od.id) + (select count(*) from canal_receipt_item r where r.dispatch_order_id = od.id))::int piezas,
-                 (select count(*) from rotulado_etiqueta e where e.production_order_id = op.id and e.deleted_at is null)::int etiquetas
-          from production_order op
-          join dispatch_order od on od.id = op.dispatch_order_id
-          join cliente c on c.id = op.cliente_id
-          where op.plant_id = ${plantId}::uuid and op.deleted_at is null
-            and op.process_date between ${rango.desde} and ${rango.hasta}
-            and (${filtroCliente}::text is null or c.concepto = ${filtroCliente})`,
-      filtroServicio === 'desposte'
-        ? []
-        : this.prisma.$queryRaw<Record<string, unknown>[]>`
-          select oc.id, oc.oc_number numero, oc.registration_date, oc.process_date, oc.status::text status, null::timestamptz cerrada_at,
-                 c.concepto cliente, ot.ot_number traslado, ot.status::text traslado_estado, oc.proceso::text proceso,
-                 (select coalesce(sum(i.unds), 0) from transfer_order_item i where i.transfer_order_id = ot.id)::int piezas,
-                 (select count(*) from acondicionamiento_etiqueta e where e.conditioning_order_id = oc.id and e.deleted_at is null)::int etiquetas
-          from conditioning_order oc
-          join transfer_order ot on ot.id = oc.transfer_order_id
-          join cliente c on c.id = oc.cliente_id
-          where oc.plant_id = ${plantId}::uuid and oc.deleted_at is null
-            and oc.process_date between ${rango.desde} and ${rango.hasta}
-            and (${filtroCliente}::text is null or c.concepto = ${filtroCliente})`,
+      filtroServicio === 'acondicionamiento' ? null : this.desposte.listaInterna(plantId, desde, hasta, filtroCliente ?? undefined),
+      filtroServicio === 'desposte' ? null : this.acond.listaInterna(plantId, desde, hasta, filtroCliente ?? undefined),
       this.prisma.$queryRaw<{ cliente: string }[]>`
         select distinct c.concepto cliente from cliente c
         where c.id in (select cliente_id from production_order where plant_id = ${plantId}::uuid and deleted_at is null)
            or c.id in (select cliente_id from conditioning_order where plant_id = ${plantId}::uuid and deleted_at is null)
         order by 1`,
     ]);
-
-    const fila = (f: Record<string, unknown>, servicio: ServicioOP) => ({
-      id: String(f.id),
-      servicio,
-      numero: num(f.numero),
-      traslado: num(f.traslado),
-      cliente: String(f.cliente),
-      proceso: f.proceso ? String(f.proceso) : null,
-      fechaRegistro: d(f.registration_date as Date),
-      fecha: d(f.process_date as Date),
-      estado: String(f.status),
-      cerrada: !!f.cerrada_at || String(f.status) !== 'activo',
-      piezas: num(f.piezas),
-      etiquetas: num(f.etiquetas),
-      // Acondicionamiento: la OC solo sale en Operativo cuando su OT está cerrada.
-      trasladoAbierto: f.traslado_estado != null && String(f.traslado_estado) === 'activo',
-      trasladoEstado: f.traslado_estado != null ? String(f.traslado_estado) : null,
+    const filas = [
+      ...(ops?.filas ?? []).map((f) => ({ ...f, servicio: 'desposte' as const, numero: f.op, traslado: f.od, proceso: null as string | null })),
+      ...(ocs?.filas ?? []).map((f) => ({ ...f, servicio: 'acondicionamiento' as const, numero: f.op, traslado: f.od, proceso: f.proceso as string | null })),
+    ].sort((a, b) => (a.fecha === b.fecha ? b.numero - a.numero : a.fecha < b.fecha ? 1 : -1));
+    const cuenta = (xs: typeof filas) => ({
+      total: xs.length,
+      programadas: xs.filter((f) => f.estadoReal === 'programada').length,
+      enProceso: xs.filter((f) => f.estadoReal === 'en_proceso').length,
+      sinCerrar: xs.filter((f) => f.estadoReal === 'etiquetada').length,
+      cerradas: xs.filter((f) => f.estadoReal === 'cerrada').length,
+      kgEntrada: Math.round(xs.reduce((s, f) => s + f.kgEntrada, 0) * 10) / 10,
+      kgSalida: Math.round(xs.reduce((s, f) => s + f.kgEtiquetado, 0) * 10) / 10,
+      etiquetas: xs.reduce((s, f) => s + f.etiquetas, 0),
+      avisos: xs.reduce((s, f) => s + f.avisos.length, 0),
+      graves: xs.reduce((s, f) => s + f.avisos.filter((a) => a.grave).length, 0),
     });
-    const filas = [...ops.map((f) => fila(f, 'desposte')), ...ocs.map((f) => fila(f, 'acondicionamiento'))].sort((a, b) => (a.fecha === b.fecha ? b.numero - a.numero : a.fecha < b.fecha ? 1 : -1));
-    return { desde, hasta, servicio: filtroServicio, cliente: filtroCliente, clientes: clientes.map((c) => c.cliente), filas };
+    return {
+      desde,
+      hasta,
+      servicio: filtroServicio,
+      cliente: filtroCliente,
+      clientes: clientes.map((c) => c.cliente),
+      resumen: { todas: cuenta(filas), desposte: cuenta(filas.filter((f) => f.servicio === 'desposte')), acondicionamiento: cuenta(filas.filter((f) => f.servicio === 'acondicionamiento')) },
+      filas,
+    };
   }
 
-  /** Ficha de una orden (OP u OC): lo que FrigoAPP muestra al entrar desde la lista. */
-  async detalle(ctx: AuthContext, servicio: string, id: string, modulo = MODULO_LISTAR_OP) {
+  /** Id de una orden por servicio y número (para /listar?op=11 u ?oc=16). */
+  async porNumero(ctx: AuthContext, servicio: string, numero: number, modulo = MODULO_LISTAR_OP) {
     await asegurarModulo(this.prisma, ctx, modulo);
     if (servicio === 'desposte') {
-      const op = await this.prisma.productionOrder.findFirst({
-        where: { id, plantId: ctx.plantId, deletedAt: null },
-        select: {
-          id: true, opNumber: true, registrationDate: true, processDate: true, fechaSacrificio: true, status: true, cerradaAt: true, createdAt: true,
-          cliente: { select: { concepto: true, nit: true } },
-          dispatchOrder: { select: { odNumber: true, processDate: true, status: true } },
-          createdBy: { select: { fullName: true } },
-          _count: { select: { etiquetas: { where: { deletedAt: null } }, tiendas: true } },
-        },
-      });
-      if (!op) throw new NotFoundException('La orden de producción no existe.');
-      const cerradaPor = op.cerradaAt ? await this.nombreCierre(op.id) : null;
-      return {
-        id: op.id,
-        servicio: 'desposte' as const,
-        numero: op.opNumber,
-        traslado: op.dispatchOrder.odNumber,
-        fechaTraslado: d(op.dispatchOrder.processDate),
-        cliente: op.cliente.concepto,
-        clienteNit: op.cliente.nit,
-        proceso: null,
-        fechaRegistro: d(op.registrationDate),
-        fecha: d(op.processDate),
-        fechaSacrificio: op.fechaSacrificio ? d(op.fechaSacrificio) : null,
-        estado: op.status,
-        cerrada: !!op.cerradaAt || op.status !== 'activo',
-        cerradaAt: op.cerradaAt?.toISOString() ?? null,
-        cerradaPor,
-        creadoPor: op.createdBy.fullName,
-        creadoAt: op.createdAt.toISOString(),
-        etiquetas: op._count.etiquetas,
-        tiendas: op._count.tiendas,
-        // OD abierta = la estación de Canal Fría aún puede pistolear/quitar canales.
-        trasladoAbierto: op.dispatchOrder.status === 'activo',
-        trasladoEstado: op.dispatchOrder.status,
-      };
+      const o = await this.prisma.productionOrder.findFirst({ where: { plantId: ctx.plantId, opNumber: numero, deletedAt: null }, select: { id: true } });
+      if (!o) throw new NotFoundException(`No existe la OP${numero}.`);
+      return { id: o.id, servicio };
     }
     if (servicio === 'acondicionamiento') {
-      const oc = await this.prisma.conditioningOrder.findFirst({
-        where: { id, plantId: ctx.plantId, deletedAt: null },
-        select: {
-          id: true, ocNumber: true, registrationDate: true, processDate: true, fechaSacrificio: true, status: true, proceso: true, createdAt: true,
-          cliente: { select: { concepto: true, nit: true } },
-          transferOrder: { select: { otNumber: true, processDate: true, status: true } },
-          createdBy: { select: { fullName: true } },
-          _count: { select: { etiquetas: { where: { deletedAt: null } } } },
-        },
-      });
-      if (!oc) throw new NotFoundException('La orden de acondicionamiento no existe.');
-      return {
-        id: oc.id,
-        servicio: 'acondicionamiento' as const,
-        numero: oc.ocNumber,
-        traslado: oc.transferOrder.otNumber,
-        fechaTraslado: d(oc.transferOrder.processDate),
-        cliente: oc.cliente.concepto,
-        clienteNit: oc.cliente.nit,
-        proceso: oc.proceso,
-        fechaRegistro: d(oc.registrationDate),
-        fecha: d(oc.processDate),
-        fechaSacrificio: oc.fechaSacrificio ? d(oc.fechaSacrificio) : null,
-        estado: oc.status,
-        cerrada: oc.status !== 'activo',
-        cerradaAt: null,
-        cerradaPor: null,
-        creadoPor: oc.createdBy.fullName,
-        creadoAt: oc.createdAt.toISOString(),
-        etiquetas: oc._count.etiquetas,
-        tiendas: 0,
-        trasladoAbierto: oc.transferOrder.status === 'activo',
-        trasladoEstado: oc.transferOrder.status,
-      };
+      const o = await this.prisma.conditioningOrder.findFirst({ where: { plantId: ctx.plantId, ocNumber: numero, deletedAt: null }, select: { id: true } });
+      if (!o) throw new NotFoundException(`No existe la OC${numero}.`);
+      return { id: o.id, servicio };
     }
     throw new BadRequestException('El servicio debe ser desposte o acondicionamiento.');
   }
 
+  /**
+   * Ficha 2.0 de una orden (OP u OC): el mismo informe de producción 2.0 (tarjetas, OT/OD,
+   * producción, personal, salida, bitácora, avisos) más los datos de la ficha de FrigoAPP
+   * (fechas de registro y traslado, quién la registró/cerró con la regla fantasma).
+   */
+  async detalle(ctx: AuthContext, servicio: string, id: string, modulo = MODULO_LISTAR_OP) {
+    await asegurarModulo(this.prisma, ctx, modulo);
+    if (servicio === 'desposte') {
+      const [op, informe] = await Promise.all([
+        this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { registrationDate: true, fechaSacrificio: true, dispatchOrder: { select: { processDate: true, status: true } } } }),
+        this.desposte.detalleInterno(ctx, id),
+      ]);
+      if (!op) throw new NotFoundException('La orden de producción no existe.');
+      return {
+        ...informe,
+        servicio: 'desposte' as const,
+        numero: informe.op,
+        numeroTraslado: informe.od,
+        fechaTraslado: d(op.dispatchOrder.processDate),
+        fechaRegistro: d(op.registrationDate),
+        fechaSacrificio: op.fechaSacrificio ? d(op.fechaSacrificio) : null,
+        proceso: null,
+        creadoPor: informe.creadaPor,
+        creadoAt: informe.bitacora.find((b) => b.accion === 'creada')?.fecha ?? null,
+        trasladoAbierto: op.dispatchOrder.status === 'activo',
+        trasladoEstado: op.dispatchOrder.status,
+        conMovimientos: informe.etiquetas + informe.eliminadas + informe.canastillas.cerradas + informe.canastillas.abiertas > 0,
+      };
+    }
+    if (servicio === 'acondicionamiento') {
+      const [oc, informe] = await Promise.all([
+        this.prisma.conditioningOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { registrationDate: true, fechaSacrificio: true, transferOrder: { select: { processDate: true, status: true } } } }),
+        this.acond.detalleInterno(ctx, id),
+      ]);
+      if (!oc) throw new NotFoundException('La orden de acondicionamiento no existe.');
+      return {
+        ...informe,
+        servicio: 'acondicionamiento' as const,
+        numero: informe.op,
+        numeroTraslado: informe.od,
+        fechaTraslado: d(oc.transferOrder.processDate),
+        fechaRegistro: d(oc.registrationDate),
+        fechaSacrificio: oc.fechaSacrificio ? d(oc.fechaSacrificio) : null,
+        creadoPor: informe.creadaPor,
+        creadoAt: informe.bitacora.find((b) => b.accion === 'creada')?.fecha ?? null,
+        trasladoAbierto: oc.transferOrder.status === 'activo',
+        trasladoEstado: oc.transferOrder.status,
+        conMovimientos: informe.etiquetas + informe.eliminadas + informe.canastillas.cerradas + informe.canastillas.abiertas + informe.totalesTraslado.piezas > 0,
+      };
+    }
+    throw new BadRequestException('El servicio debe ser desposte o acondicionamiento.');
+  }
   private async nombreCierre(opId: string) {
     const op = await this.prisma.productionOrder.findUnique({ where: { id: opId }, select: { cerradaById: true } });
     if (!op?.cerradaById) return null;
@@ -354,7 +332,7 @@ export class OrdenesProduccionService {
 
   private async opcionesEdicion(ctx: AuthContext) {
     const c = await this.candidatosSinPermiso(ctx);
-    return { desposte: c.desposte, clientes: c.clientes, siguiente: c.siguiente };
+    return { desposte: c.desposte, clientes: c.clientes, siguientes: c.siguiente };
   }
 
   /**

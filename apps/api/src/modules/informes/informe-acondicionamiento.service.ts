@@ -146,6 +146,9 @@ export class InformeAcondicionamientoService {
       cerradaAt: null as string | null,
       estado: f.status,
       estadoReal,
+      trasladoEstado: f.ot_status,
+      trasladoAbierto: f.ot_status === 'activo',
+      conMovimientos: f.etiquetas + f.eliminadas + f.canast_cerradas + f.canast_abiertas + f.piezas > 0,
       canales: f.piezas,
       kgEntrada: r2(kgEntrada),
       etiquetas: f.etiquetas,
@@ -171,6 +174,11 @@ export class InformeAcondicionamientoService {
 
   async lista(ctx: AuthContext, desdeParam?: string, hastaParam?: string, cliente?: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_ACONDICIONAMIENTO);
+    return this.listaInterna(ctx.plantId, desdeParam, hastaParam, cliente);
+  }
+
+  /** Misma lista sin exigir el módulo del informe (la usa 04.1 Listar). */
+  async listaInterna(plantId: string, desdeParam?: string, hastaParam?: string, cliente?: string) {
     if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) throw new BadRequestException('Las fechas deben tener el formato AAAA-MM-DD.');
     const hoy = plantToday();
     const desde = desdeParam ?? hoy;
@@ -178,8 +186,8 @@ export class InformeAcondicionamientoService {
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
     const filtroCliente = cliente?.trim() ? cliente.trim() : null;
     const [filas, clientes] = await Promise.all([
-      this.filas(ctx.plantId, { desde, hasta, cliente: filtroCliente }),
-      this.prisma.$queryRaw<{ cliente: string }[]>`select distinct c.concepto cliente from conditioning_order oc join cliente c on c.id = oc.cliente_id where oc.plant_id = ${ctx.plantId}::uuid and oc.deleted_at is null order by 1`,
+      this.filas(plantId, { desde, hasta, cliente: filtroCliente }),
+      this.prisma.$queryRaw<{ cliente: string }[]>`select distinct c.concepto cliente from conditioning_order oc join cliente c on c.id = oc.cliente_id where oc.plant_id = ${plantId}::uuid and oc.deleted_at is null order by 1`,
     ]);
     return { tipo: 'acondicionamiento' as const, desde, hasta, cliente: filtroCliente, clientes: clientes.map((c) => c.cliente), rangosProceso: RANGOS_ACOND, filas: filas.map((f) => this.resumir(f, hoy)) };
   }
@@ -194,6 +202,11 @@ export class InformeAcondicionamientoService {
   /** Informe de producción 2.0 de una OC. */
   async detalle(ctx: AuthContext, id: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_ACONDICIONAMIENTO);
+    return this.detalleInterno(ctx, id);
+  }
+
+  /** Mismo detalle sin exigir el módulo del informe (lo usa la ficha de 04.1 Listar). */
+  async detalleInterno(ctx: AuthContext, id: string) {
     const hoy = plantToday();
     const [fila] = await this.filas(ctx.plantId, { id });
     if (!fila) throw new NotFoundException('La orden de acondicionamiento no existe.');

@@ -1,31 +1,40 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '@/lib/api';
+import type { FilaDesposte, InformeProduccion, ProcesoAcond } from '@/features/informes/api';
 
 /* 04. Orden de producción: Listar (OP de desposte y OC de acondicionamiento juntas) y la ficha
  * de cada orden. Las órdenes se crean y cierran en SIGPRO Operativo (Canal Fría / Rotulado). */
 
 export type ServicioOP = 'desposte' | 'acondicionamiento';
 
-export interface FilaOrdenProduccion {
-  id: string;
+/** Fila de Listar 2.0: los mismos cálculos del informe de producción (estado real, kg, rendimiento, tiempos, salida, avisos). */
+export interface FilaOrdenProduccion extends FilaDesposte {
   servicio: ServicioOP;
   numero: number;
   traslado: number;
-  cliente: string;
-  proceso: string | null;
+  proceso: ProcesoAcond | null;
   fechaRegistro: string;
-  fecha: string;
-  estado: string;
-  cerrada: boolean;
-  piezas: number;
-  etiquetas: number;
-  /** Acondicionamiento: la OT sigue abierta, así que la OC todavía no sale en Operativo. */
+  /** La OT/OD sigue abierta (en acondicionamiento la OC todavía no sale en Operativo). */
   trasladoAbierto: boolean;
   /** Estado de la OT/OD: activo = abierta, facturado = cerrada, inactivo = no sale en la estación. */
   trasladoEstado: EstadoTraslado | null;
+  /** Tiene etiquetas, canastillas o productos en la OT: en Editar solo se cambian estado y tipo. */
+  conMovimientos: boolean;
 }
-
 export type EstadoTraslado = 'activo' | 'facturado' | 'inactivo';
+
+export interface ResumenOrdenes {
+  total: number;
+  programadas: number;
+  enProceso: number;
+  sinCerrar: number;
+  cerradas: number;
+  kgEntrada: number;
+  kgSalida: number;
+  etiquetas: number;
+  avisos: number;
+  graves: number;
+}
 
 export interface ListaOrdenesProduccion {
   desde: string;
@@ -33,9 +42,9 @@ export interface ListaOrdenesProduccion {
   servicio: ServicioOP | null;
   cliente: string | null;
   clientes: string[];
+  resumen: { todas: ResumenOrdenes; desposte: ResumenOrdenes; acondicionamiento: ResumenOrdenes };
   filas: FilaOrdenProduccion[];
 }
-
 export interface FiltroOrdenesProduccion {
   desde: string;
   hasta: string;
@@ -48,34 +57,38 @@ export function useOrdenesProduccion(f: FiltroOrdenesProduccion, para: 'listar' 
     queryKey: ['ordenes-produccion', para, f],
     queryFn: async () => (await api.get<ListaOrdenesProduccion>(para === 'editar' ? '/ordenes-produccion/editar' : '/ordenes-produccion', { params: { desde: f.desde, hasta: f.hasta, servicio: f.servicio || undefined, cliente: f.cliente || undefined } })).data,
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 }
 
-export interface FichaOrdenProduccion {
-  id: string;
+export function useOrdenPorNumero(servicio: ServicioOP | null, numero: number | null) {
+  return useQuery({
+    queryKey: ['ordenes-produccion', 'por-numero', servicio, numero],
+    queryFn: async () => (await api.get<{ id: string; servicio: ServicioOP }>(`/ordenes-produccion/por-numero/${servicio}/${numero}`)).data,
+    enabled: !!servicio && numero != null && numero > 0,
+    retry: false,
+  });
+}
+
+/** Ficha 2.0: el informe de producción completo más los datos de la orden de FrigoAPP. */
+export interface FichaOrdenProduccion extends InformeProduccion {
   servicio: ServicioOP;
   numero: number;
-  traslado: number;
+  numeroTraslado: number;
   fechaTraslado: string;
-  cliente: string;
-  clienteNit: string | null;
-  proceso: string | null;
-  fechaRegistro: string;
   fecha: string;
+  proceso?: ProcesoAcond | null;
+  fechaRegistro: string;
   /** Fijada a mano en la orden; null = la estación la calcula al etiquetar. */
   fechaSacrificio: string | null;
   estado: string;
-  cerrada: boolean;
-  cerradaAt: string | null;
-  cerradaPor: string | null;
   creadoPor: string;
-  creadoAt: string;
-  etiquetas: number;
-  tiendas: number;
+  creadoAt: string | null;
+  tiendas?: number;
   trasladoAbierto: boolean;
   trasladoEstado: EstadoTraslado;
+  conMovimientos: boolean;
 }
-
 export function useFichaOrdenProduccion(servicio: string | undefined, id: string | undefined) {
   return useQuery({
     queryKey: ['ordenes-produccion', 'ficha', servicio, id],
@@ -149,7 +162,7 @@ export interface OrdenParaEditar extends FichaOrdenProduccion {
   otItems: number;
   desposte: TrasladoCandidato[];
   clientes: { id: string; cliente: string; nit: string | null }[];
-  siguiente: Record<ServicioOP, number> & { traslado: number; despacho: number };
+  siguientes: Record<ServicioOP, number> & { traslado: number; despacho: number };
 }
 
 export function useOrdenParaEditar(servicio: string | undefined, id: string | undefined) {

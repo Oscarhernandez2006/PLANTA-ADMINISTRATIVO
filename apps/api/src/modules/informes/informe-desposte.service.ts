@@ -52,6 +52,7 @@ interface FilaCruda {
   created_by: string;
   od_number: number;
   od_id: string;
+  od_status: string;
   cliente: string;
   cliente_id: string;
   canales: number;
@@ -84,7 +85,7 @@ export class InformeDesposteService {
     const hasta = where.hasta ? plantDateOnly(where.hasta) : null;
     return this.prisma.$queryRaw<FilaCruda[]>`
       select op.id, op.op_number, op.process_date, op.registration_date, op.status::text status, op.cerrada_at, op.created_at, op.created_by,
-             od.od_number, od.id od_id, c.concepto cliente, c.id cliente_id,
+             od.od_number, od.id od_id, od.status::text od_status, c.concepto cliente, c.id cliente_id,
              ((select count(*) from dispatch_order_item i where i.dispatch_order_id = od.id) + (select count(*) from canal_receipt_item r where r.dispatch_order_id = od.id))::int canales,
              ((select coalesce(sum(coalesce(i.despacho_kg, i.peso_caliente_kg)), 0) from dispatch_order_item i where i.dispatch_order_id = od.id) + (select coalesce(sum(coalesce(r.despacho_kg, r.peso_kg)), 0) from canal_receipt_item r where r.dispatch_order_id = od.id))::float kg_entrada,
              (select count(*) from rotulado_etiqueta e where e.production_order_id = op.id and e.deleted_at is null)::int etiquetas,
@@ -156,6 +157,9 @@ export class InformeDesposteService {
       cerradaAt: isoT(f.cerrada_at),
       estado: f.status,
       estadoReal,
+      trasladoEstado: f.od_status,
+      trasladoAbierto: f.od_status === 'activo',
+      conMovimientos: f.etiquetas + f.eliminadas + f.canast_cerradas + f.canast_abiertas > 0,
       canales: f.canales,
       kgEntrada: r2(kgEntrada),
       etiquetas: f.etiquetas,
@@ -179,6 +183,12 @@ export class InformeDesposteService {
   /** Lista 2.0 por rango de fecha de proceso y cliente. */
   async lista(ctx: AuthContext, desdeParam?: string, hastaParam?: string, cliente?: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
+    return this.listaInterna(ctx.plantId, desdeParam, hastaParam, cliente);
+  }
+
+  /** Misma lista sin exigir el módulo del informe (la usa 04.1 Listar). */
+  async listaInterna(plantId: string, desdeParam?: string, hastaParam?: string, cliente?: string, opciones: { odEstado?: boolean } = {}) {
+    void opciones;
     if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) throw new BadRequestException('Las fechas deben tener el formato AAAA-MM-DD.');
     const hoy = plantToday();
     const desde = desdeParam ?? hoy;
@@ -186,8 +196,8 @@ export class InformeDesposteService {
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
     const filtroCliente = cliente?.trim() ? cliente.trim() : null;
     const [filas, clientes] = await Promise.all([
-      this.filas(ctx.plantId, { desde, hasta, cliente: filtroCliente }),
-      this.prisma.$queryRaw<{ cliente: string }[]>`select distinct c.concepto cliente from production_order op join cliente c on c.id = op.cliente_id where op.plant_id = ${ctx.plantId}::uuid and op.deleted_at is null order by 1`,
+      this.filas(plantId, { desde, hasta, cliente: filtroCliente }),
+      this.prisma.$queryRaw<{ cliente: string }[]>`select distinct c.concepto cliente from production_order op join cliente c on c.id = op.cliente_id where op.plant_id = ${plantId}::uuid and op.deleted_at is null order by 1`,
     ]);
     return { tipo: 'desposte' as const, desde, hasta, cliente: filtroCliente, clientes: clientes.map((c) => c.cliente), rangos: RANGOS_DESPOSTE, filas: filas.map((f) => this.resumir(f, hoy)) };
   }
@@ -203,6 +213,11 @@ export class InformeDesposteService {
   /** Informe de producción 2.0 de una OP. */
   async detalle(ctx: AuthContext, id: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_INFORME_DESPOSTE);
+    return this.detalleInterno(ctx, id);
+  }
+
+  /** Mismo detalle sin exigir el módulo del informe (lo usa la ficha de 04.1 Listar). */
+  async detalleInterno(ctx: AuthContext, id: string) {
     const hoy = plantToday();
     const [fila] = await this.filas(ctx.plantId, { id });
     if (!fila) throw new NotFoundException('La orden de producción no existe.');

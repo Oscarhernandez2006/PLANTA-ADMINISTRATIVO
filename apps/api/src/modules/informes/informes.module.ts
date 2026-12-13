@@ -10,5 +10,6 @@ import { InformeDesposteService } from './informe-desposte.service';
 @Module({
   controllers: [InformesController, TrazabilidadPublicaController],
   providers: [InformesService, TrazabilidadService, InformeAcondicionamientoService, ConsolidadoHistoricoService, InformeDesposteService],
+  exports: [InformeDesposteService, InformeAcondicionamientoService],
 })
 export class InformesModule {}

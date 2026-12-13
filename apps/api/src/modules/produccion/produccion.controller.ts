@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -51,6 +51,12 @@ export class ProduccionController {
   @Get('ficha/:servicio/:id')
   ficha(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('id', ParseUUIDPipe) id: string) {
     return this.ordenes.detalle(user, servicio, id);
+  }
+
+  /** Id por servicio y número (para /listar?op=11 u ?oc=16). */
+  @Get('por-numero/:servicio/:numero')
+  porNumero(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('numero', ParseIntPipe) numero: number) {
+    return this.ordenes.porNumero(user, servicio, numero);
   }
 
   /** Preparación de la OP: canales por repartir y lo asignado a cada tienda. */

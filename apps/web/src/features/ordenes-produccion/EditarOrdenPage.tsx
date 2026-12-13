@@ -88,7 +88,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
   const esDesposte = servicio === 'desposte';
   const bloqueadoOrigen = !o.puedeCambiarOrigen;
   // Al cambiar de servicio los números se reasignan: aquí solo se avisa cuál sería.
-  const numero = cambiaServicio ? `${nombreOrden(servicio, o.siguiente[servicio])} (nuevo)` : nombreOrden(o.servicio, o.numero);
+  const numero = cambiaServicio ? `${nombreOrden(servicio, o.siguientes[servicio])} (nuevo)` : nombreOrden(o.servicio, o.numero);
 
   useEffect(() => {
     setTrasladoId('');
@@ -166,7 +166,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
             <Campo etiqueta={cambiaServicio ? 'Orden de despacho de Canal Fría (obligatoria para pasar a desposte)' : 'Orden de despacho de Canal Fría (traslado de canales a sala)'} htmlFor="ed-od" className="sm:col-span-2">
               {bloqueadoOrigen && !cambiaServicio ? (
                 <div className="flex items-center gap-2">
-                  <Input id="ed-od" readOnly tabIndex={-1} value={`OD${o.traslado} · ${fmtFecha(o.fechaTraslado)}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
+                  <Input id="ed-od" readOnly tabIndex={-1} value={`OD${o.numeroTraslado} · ${fmtFecha(o.fechaTraslado)}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
                   <BotonTraslado abierta={otAbierta} onToggle={() => setOtAbierta((v) => !v)} sigla="OD" abrir="Reabrir la OD: Canal Fría puede volver a pistolear o quitar canales" cerrar="Cerrar la OD: Canal Fría ya no modifica sus canales" />
                 </div>
               ) : (
@@ -176,7 +176,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
                     value={trasladoId}
                     onChange={setTrasladoId}
                     options={o.desposte.map((t) => ({ value: t.id, label: opcionOD(t) }))}
-                    placeholder={cambiaServicio ? 'Escribe el número de OD o el cliente' : `OD${o.traslado} · ${fmtFecha(o.fechaTraslado)} (escribe para cambiarla)`}
+                    placeholder={cambiaServicio ? 'Escribe el número de OD o el cliente' : `OD${o.numeroTraslado} · ${fmtFecha(o.fechaTraslado)} (escribe para cambiarla)`}
                     emptyText="Ninguna orden de despacho disponible"
                     className="min-w-0 flex-1"
                   />
@@ -199,11 +199,11 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
             </Campo>
             <Campo etiqueta="Orden de traslado de M.P. (postas) a sala" htmlFor="ed-ot">
               {cambiaServicio ? (
-                <Input id="ed-ot" readOnly tabIndex={-1} value={`OT${o.siguiente.traslado} · se abre al guardar`} className={bloqueado} />
+                <Input id="ed-ot" readOnly tabIndex={-1} value={`OT${o.siguientes.traslado} · se abre al guardar`} className={bloqueado} />
               ) : (
                 <div className="flex items-center gap-2">
-                  <Input id="ed-ot" readOnly tabIndex={-1} value={`OT${o.traslado} · ${fmtFecha(o.fechaTraslado)}${o.otItems ? ` · ${fmtEntero(o.otItems)} productos` : ''}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
-                  <Select aria-label={`Estado de la OT${o.traslado}`} value={otEstado} onChange={(e) => setOtEstado(e.target.value as EstadoTraslado)} className="w-auto shrink-0" title="Activa: la estación la registra en Traslado Porcionado o Inyectado · Cerrada: la OC sale en Rotulado Acondicionamiento · Inactiva: no sale en la estación">
+                  <Input id="ed-ot" readOnly tabIndex={-1} value={`OT${o.numeroTraslado} · ${fmtFecha(o.fechaTraslado)}${o.otItems ? ` · ${fmtEntero(o.otItems)} productos` : ''}`} className={cn(bloqueado, 'min-w-0 flex-1')} />
+                  <Select aria-label={`Estado de la OT${o.numeroTraslado}`} value={otEstado} onChange={(e) => setOtEstado(e.target.value as EstadoTraslado)} className="w-auto shrink-0" title="Activa: la estación la registra en Traslado Porcionado o Inyectado · Cerrada: la OC sale en Rotulado Acondicionamiento · Inactiva: no sale en la estación">
                     {ESTADOS_OT.map((x) => (
                       <option key={x.value} value={x.value}>
                         {x.label}
@@ -235,7 +235,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
               <option value="inyectado">Inyectado</option>
             </Select>
             <p className="mt-1 text-xs text-muted-foreground">
-              Aplica a la OC y a su OT{cambiaServicio ? '' : o.traslado}: la OT se registra en la estación en <strong>{moduloTraslado(proceso)}</strong>.
+              Aplica a la OC y a su OT{cambiaServicio ? '' : o.numeroTraslado}: la OT se registra en la estación en <strong>{moduloTraslado(proceso)}</strong>.
             </p>
           </Campo>
         )}
@@ -251,25 +251,25 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
           )}
           {cambiaServicio && (
             <p className="mt-1 text-amber-800">
-              Al guardar, {nombreOrden(o.servicio, o.numero)} se anula y se abre {nombreOrden(servicio, o.siguiente[servicio])}
-              {servicio === 'acondicionamiento' ? ` con su OT${o.siguiente.traslado}` : ''} con la misma fecha y estado.
+              Al guardar, {nombreOrden(o.servicio, o.numero)} se anula y se abre {nombreOrden(servicio, o.siguientes[servicio])}
+              {servicio === 'acondicionamiento' ? ` con su OT${o.siguientes.traslado}` : ''} con la misma fecha y estado.
             </p>
           )}
           {!cambiaServicio && !esDesposte && otEstado !== o.trasladoEstado && (
             <p className="mt-1 text-amber-800">
               {otEstado === 'activo'
-                ? `Al guardar se activa la OT${o.traslado}: vuelve a salir en ${moduloTraslado(proceso)} de la estación para agregar productos; la OC deja de verse en Rotulado hasta que se cierre.`
+                ? `Al guardar se activa la OT${o.numeroTraslado}: vuelve a salir en ${moduloTraslado(proceso)} de la estación para agregar productos; la OC deja de verse en Rotulado hasta que se cierre.`
                 : otEstado === 'facturado'
-                  ? `Al guardar se cierra la OT${o.traslado}: la OC aparece en Rotulado Acondicionamiento.`
-                  : `Al guardar se inactiva la OT${o.traslado}: no sale en ${moduloTraslado(proceso)} ni su OC en Rotulado hasta que se vuelva a activar o cerrar.`}
+                  ? `Al guardar se cierra la OT${o.numeroTraslado}: la OC aparece en Rotulado Acondicionamiento.`
+                  : `Al guardar se inactiva la OT${o.numeroTraslado}: no sale en ${moduloTraslado(proceso)} ni su OC en Rotulado hasta que se vuelva a activar o cerrar.`}
             </p>
           )}
           {!cambiaServicio && !esDesposte && proceso !== o.proceso && (
             <p className="mt-1 text-amber-800">
-              Al guardar, la OC{o.numero} y la OT{o.traslado} pasan a {proceso}: la OT sale en {moduloTraslado(proceso)} de la estación.
+              Al guardar, la OC{o.numero} y la OT{o.numeroTraslado} pasan a {proceso}: la OT sale en {moduloTraslado(proceso)} de la estación.
             </p>
           )}
-          {!cambiaServicio && esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OD${o.traslado}: Canal Fría puede volver a pistolear o quitar canales de la orden.` : `Al guardar se cierra la OD${o.traslado}: sus canales quedan fijas.`}</p>}
+          {!cambiaServicio && esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OD${o.numeroTraslado}: Canal Fría puede volver a pistolear o quitar canales de la orden.` : `Al guardar se cierra la OD${o.numeroTraslado}: sus canales quedan fijas.`}</p>}
         </div>
         {error && (
           <p role="alert" className="text-sm text-destructive sm:col-span-2">

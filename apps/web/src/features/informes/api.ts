@@ -518,7 +518,7 @@ export interface FilaDesposte {
   /* ---- 2.0 ---- */
   estadoReal?: EstadoRealOP;
   /** Acondicionamiento: inyectado / porcionado. */
-  proceso?: ProcesoAcond;
+  proceso?: ProcesoAcond | null;
   /** Rango normal del rendimiento de esta fila (depende del proceso en acondicionamiento). */
   rangoRnd?: RangoRnd;
   /** KPI del proceso en acondicionamiento (% de inyección o merma de porcionado). */
@@ -660,7 +660,7 @@ export interface InformeProduccion {
   totales: { canastillas: number; unds: number; kg: number; mermaKg: number; mermaPct: number | null; esperadas?: number | null };
   /* ---- 2.0 ---- */
   estadoReal?: EstadoRealOP;
-  proceso?: ProcesoAcond;
+  proceso?: ProcesoAcond | null;
   rangoRnd?: RangoRnd;
   kpi?: { nombre: string; valor: number } | null;
   otCompartida?: number;
