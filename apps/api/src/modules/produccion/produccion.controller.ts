@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patc
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { AsignarTiendaDto, CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
+import { AsignarTiendaDto, CrearLoteOrdenesDto, CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
 import { PreparacionService } from './preparacion.service';
 import { MODULO_EDITAR_OP, OrdenesProduccionService } from './ordenes-produccion.service';
 
@@ -29,6 +29,18 @@ export class ProduccionController {
   @Post()
   crear(@CurrentUser() user: AuthContext, @Body() dto: CrearOrdenProduccionDto) {
     return this.ordenes.crear(user, dto);
+  }
+
+  /** Registrar 2.0: contexto del cliente (canales en cava, postas, órdenes de hoy, últimas, avisos). */
+  @Get('contexto/:clienteId')
+  contexto(@CurrentUser() user: AuthContext, @Param('clienteId', ParseUUIDPipe) clienteId: string, @Query('servicio') servicio?: string) {
+    return this.ordenes.contexto(user, clienteId, servicio);
+  }
+
+  /** Registrar 2.0: varias órdenes de una vez. */
+  @Post('lote')
+  crearLote(@CurrentUser() user: AuthContext, @Body() dto: CrearLoteOrdenesDto) {
+    return this.ordenes.crearLote(user, dto.items);
   }
 
   /** 04.5 Editar información: la misma lista (con permiso de editar), la orden con sus opciones y el guardado. */

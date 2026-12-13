@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
+import { asegurarAccion } from '../../common/auth/acciones';
+import { anotarOP } from '../../common/op-bitacora';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
 import { InformeDesposteService } from '../informes/informe-desposte.service';
@@ -223,8 +225,117 @@ export class OrdenesProduccionService {
    */
   async crear(ctx: AuthContext, dto: CrearOrdenProduccionDto) {
     await asegurarModulo(this.prisma, ctx, MODULO_REGISTRAR_OP);
+    return this.crearValidada(ctx, dto);
+  }
+
+  /** Registro en lote: cada orden en su propia transacción; devuelve las creadas y los errores por fila. */
+  async crearLote(ctx: AuthContext, items: CrearOrdenProduccionDto[]) {
+    await asegurarModulo(this.prisma, ctx, MODULO_REGISTRAR_OP);
+    const creadas: Awaited<ReturnType<OrdenesProduccionService['crearValidada']>>[] = [];
+    const errores: { fila: number; error: string }[] = [];
+    for (const [i, item] of items.entries()) {
+      try {
+        creadas.push(await this.crearValidada(ctx, item));
+      } catch (e) {
+        const m = (e as { message?: unknown; response?: { message?: unknown } }).response?.message ?? (e as { message?: unknown }).message;
+        errores.push({ fila: i + 1, error: Array.isArray(m) ? m.join(' ') : String(m ?? e) });
+      }
+    }
+    return { creadas, errores };
+  }
+
+  /**
+   * Contexto del cliente para abrir la orden (Registrar 2.0): canales del cliente en cava (desposte),
+   * postas en inventario (acondicionamiento), órdenes abiertas hoy, últimas órdenes con rendimiento,
+   * fecha de sacrificio sugerida y los avisos que se mostrarán antes de guardar.
+   */
+  async contexto(ctx: AuthContext, clienteId: string, servicio?: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_REGISTRAR_OP);
+    const plantId = ctx.plantId;
+    const hoy = plantToday();
+    const cliente = await this.prisma.cliente.findFirst({ where: { id: clienteId }, select: { id: true, concepto: true, nit: true, active: true, _count: { select: { tiendas: true, productos: true } } } });
+    if (!cliente) throw new NotFoundException('El cliente no existe.');
+    const [canales, postas, odAbiertas, otAbiertas, ops, ocs] = await Promise.all([
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select coalesce(p.cava, 'SIN CAVA') cava, count(*)::int piezas, coalesce(sum(p.peso_kg), 0)::float kg, min(ob.date) sacrificio_min, max(ob.date) sacrificio_max,
+               count(*) filter (where p.pieza = 'canal')::int completas
+        from canal_pieza p
+        join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id
+        join orden_beneficio ob on ob.id = e.orden_beneficio_id
+        left join dispatch_order_item di on di.canal_pieza_id = p.id
+        left join canal_dispatch_order_item dci on dci.canal_pieza_id = p.id
+        where ob.plant_id = ${plantId}::uuid and ob.deleted_at is null and p.cava is not null and di.id is null and dci.id is null
+          and coalesce(p.cliente, ob.cliente) = ${cliente.concepto}
+        group by 1 order by 2 desc`,
+      this.prisma.$queryRaw<Record<string, unknown>[]>`
+        select count(*)::int canastillas, coalesce(sum(k.neto_kg), 0)::float kg, count(distinct k.product_id)::int productos
+        from rotulado_canastilla k
+        join production_order op on op.id = k.production_order_id
+        left join transfer_order_item ti on ti.canastilla_id = k.id
+        left join dispatch_product_item di on di.canastilla_id = k.id
+        where op.plant_id = ${plantId}::uuid and op.deleted_at is null and op.cliente_id = ${clienteId}::uuid and k.cerrada_at is not null and ti.id is null and di.id is null`,
+      this.prisma.dispatchOrder.findMany({ where: { plantId, clienteId, deletedAt: null, status: 'activo' }, select: { id: true, odNumber: true, processDate: true, _count: { select: { productionOrders: { where: { deletedAt: null } }, items: true } } }, orderBy: { odNumber: 'desc' } }),
+      this.prisma.transferOrder.findMany({ where: { plantId, clienteId, deletedAt: null, status: 'activo' }, select: { id: true, otNumber: true, processDate: true, proceso: true, _count: { select: { items: true, conditioningOrders: true } } }, orderBy: { otNumber: 'desc' } }),
+      this.desposte.listaInterna(plantId, '2000-01-01', '2100-01-01', cliente.concepto),
+      this.acond.listaInterna(plantId, '2000-01-01', '2100-01-01', cliente.concepto),
+    ]);
+    const ordenes = [...ops.filas.map((f) => ({ ...f, servicio: 'desposte' as const })), ...ocs.filas.map((f) => ({ ...f, servicio: 'acondicionamiento' as const }))].sort((a, b) => (a.fecha === b.fecha ? b.op - a.op : a.fecha < b.fecha ? 1 : -1));
+    const hoyOrdenes = ordenes.filter((o) => o.fecha === hoy && (!servicio || o.servicio === servicio));
+    const abiertas = ordenes.filter((o) => o.estadoReal !== 'cerrada');
+    const canalesTot = canales.reduce((s, c) => s + num(c.piezas), 0);
+    const kgCanales = canales.reduce((s, c) => s + num(c.kg), 0);
+    const sacrificioMin = canales.map((c) => c.sacrificio_min as Date | null).filter((x): x is Date => !!x).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
+    const p0 = postas[0] ?? {};
+    const avisos: { texto: string; grave: boolean; confirmar?: boolean }[] = [];
+    if (!cliente.active) avisos.push({ texto: 'El cliente está inactivo.', grave: true });
+    if (hoyOrdenes.length) avisos.push({ texto: `${cliente.concepto} ya tiene ${hoyOrdenes.length === 1 ? 'una orden' : `${hoyOrdenes.length} órdenes`} hoy: ${hoyOrdenes.map((o) => `${o.servicio === 'desposte' ? 'OP' : 'OC'}${o.op}`).join(', ')}.`, grave: false, confirmar: true });
+    if (servicio !== 'acondicionamiento') {
+      if (!cliente._count.tiendas) avisos.push({ texto: 'El cliente no tiene tiendas: en desposte la preparación reparte canales por tienda.', grave: false });
+      if (!canalesTot) avisos.push({ texto: 'El cliente no tiene canales en cava: la OD se abrirá vacía.', grave: false });
+      if (odAbiertas.length) avisos.push({ texto: `Tiene ${odAbiertas.length === 1 ? 'una OD abierta' : `${odAbiertas.length} OD abiertas`} en Canal Fría: ${odAbiertas.map((o) => `OD${o.odNumber}${o._count.productionOrders ? '' : ' (sin OP)'}`).join(', ')}.`, grave: false });
+    }
+    if (servicio !== 'desposte') {
+      if (!num(p0.canastillas)) avisos.push({ texto: 'El cliente no tiene postas en inventario para acondicionar.', grave: false });
+      if (otAbiertas.length) avisos.push({ texto: `Tiene ${otAbiertas.length === 1 ? 'una OT abierta' : `${otAbiertas.length} OT abiertas`}: ${otAbiertas.map((o) => `OT${o.otNumber} (${o.proceso})`).join(', ')}.`, grave: false });
+    }
+    if (!cliente._count.productos) avisos.push({ texto: 'El cliente no tiene PLU configurados: las etiquetas saldrán con el código general.', grave: false });
+    return {
+      cliente: { id: cliente.id, nombre: cliente.concepto, nit: cliente.nit, activo: cliente.active, tiendas: cliente._count.tiendas, productos: cliente._count.productos },
+      canales: { total: canalesTot, kg: Math.round(kgCanales * 10) / 10, completas: canales.reduce((s, c) => s + num(c.completas), 0), porCava: canales.map((c) => ({ cava: String(c.cava), piezas: num(c.piezas), kg: Math.round(num(c.kg) * 10) / 10, sacrificioMin: c.sacrificio_min ? d(c.sacrificio_min as Date) : null, sacrificioMax: c.sacrificio_max ? d(c.sacrificio_max as Date) : null })), sacrificioSugerido: sacrificioMin ? d(sacrificioMin) : null },
+      postas: { canastillas: num(p0.canastillas), kg: Math.round(num(p0.kg) * 10) / 10, productos: num(p0.productos) },
+      odAbiertas: odAbiertas.map((o) => ({ id: o.id, numero: o.odNumber, fecha: d(o.processDate), canales: o._count.items, ops: o._count.productionOrders })),
+      otAbiertas: otAbiertas.map((o) => ({ id: o.id, numero: o.otNumber, fecha: d(o.processDate), proceso: o.proceso, items: o._count.items, ocs: o._count.conditioningOrders })),
+      hoy: hoyOrdenes.map((o) => ({ id: o.id, servicio: o.servicio, numero: o.op, traslado: o.od, estadoReal: o.estadoReal, kgEtiquetado: o.kgEtiquetado })),
+      abiertas: abiertas.length,
+      ultimas: ordenes.slice(0, 5).map((o) => ({ id: o.id, servicio: o.servicio, numero: o.op, traslado: o.od, fecha: o.fecha, estadoReal: o.estadoReal, canales: o.canales, kgEntrada: o.kgEntrada, kgEtiquetado: o.kgEtiquetado, rendimiento: o.rendimiento, proceso: 'proceso' in o ? (o as { proceso?: string }).proceso ?? null : null })),
+      avisos,
+    };
+  }
+
+  /** Reglas de Registrar 2.0 antes de crear: fecha de proceso (hoy / mañana), fecha de sacrificio, registrar cerrada, confirmación de avisos; luego bitácora. */
+  private async crearValidada(ctx: AuthContext, dto: CrearOrdenProduccionDto) {
+    const hoy = plantToday();
+    const manana = new Date(Date.parse(hoy) + 86_400_000).toISOString().slice(0, 10);
+    const proceso = dto.processDate || hoy;
+    if (proceso !== hoy && proceso !== manana) throw new BadRequestException('La fecha de proceso solo puede ser hoy o mañana (turno nocturno).');
+    if (dto.fechaSacrificio && dto.fechaSacrificio > hoy) throw new BadRequestException('La fecha de sacrificio no puede ser futura.');
+    if (dto.status === 'inactivo') await asegurarAccion(this.prisma, ctx, MODULO_REGISTRAR_OP, 'cerrar');
+    const clienteId = dto.clienteId ?? (dto.trasladoId ? (await this.prisma.dispatchOrder.findFirst({ where: { id: dto.trasladoId, plantId: ctx.plantId }, select: { clienteId: true } }))?.clienteId : undefined);
+    if (clienteId && !dto.confirmado) {
+      const fecha = plantDateOnly(proceso);
+      const [ops, ocs] = await Promise.all([
+        dto.servicio === 'desposte' ? this.prisma.productionOrder.count({ where: { plantId: ctx.plantId, clienteId, processDate: fecha, deletedAt: null } }) : 0,
+        dto.servicio === 'acondicionamiento' ? this.prisma.conditioningOrder.count({ where: { plantId: ctx.plantId, clienteId, processDate: fecha, deletedAt: null } }) : 0,
+      ]);
+      if (ops + ocs > 0) throw new BadRequestException({ statusCode: 400, message: `El cliente ya tiene ${ops + ocs === 1 ? 'una orden' : `${ops + ocs} órdenes`} de ${dto.servicio} con fecha de proceso ${proceso}. Confirma que quieres abrir otra.`, confirmar: true });
+    }
+    const r = await this.crearInterna(ctx, dto, plantDateOnly(proceso));
+    await anotarOP(this.prisma, r.servicio, r.id, ctx.userId, 'creada', `${r.servicio === 'desposte' ? 'OP' : 'OC'}${r.numero} registrada para ${r.cliente} · ${r.servicio === 'desposte' ? 'OD' : 'OT'}${r.traslado}${'trasladoNuevo' in r && r.trasladoNuevo ? ' (nueva)' : ''} · proceso ${proceso}${'proceso' in r && r.proceso ? ` · ${r.proceso}` : ''}${dto.fechaSacrificio ? ` · sacrificio ${dto.fechaSacrificio}` : ''}${r.estado !== 'activo' ? ' · registrada cerrada' : ''}`, dto.motivo);
+    return { ...r, fecha: proceso };
+  }
+
+  private async crearInterna(ctx: AuthContext, dto: CrearOrdenProduccionDto, processDate: Date) {
     const registrationDate = new Date(plantToday());
-    const processDate = registrationDate;
     const status = dto.status ?? 'activo';
 
     if (dto.servicio === 'desposte') {
@@ -379,6 +490,12 @@ export class OrdenesProduccionService {
         await this.prisma.dispatchOrder.update({ where: { id: op.dispatchOrder.id }, data: { status: dto.otStatus } });
       }
       if (Object.keys(data).length) await this.prisma.productionOrder.update({ where: { id: op.id }, data });
+      const cambios: string[] = [];
+      if (data.dispatchOrderId) cambios.push(`OD → ${dto.trasladoId}`);
+      if (data.fechaSacrificio !== undefined) cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
+      if (data.status) cambios.push(`estado ${op.status} → ${dto.status}`);
+      if (dto.otStatus && dto.otStatus !== op.dispatchOrder.status && !data.dispatchOrderId) cambios.push(`OD${op.dispatchOrder.odNumber} ${op.dispatchOrder.status} → ${dto.otStatus}`);
+      if (cambios.length) await anotarOP(this.prisma, 'desposte', op.id, ctx.userId, 'editada', cambios.join(' · '), dto.motivo);
       return this.paraEditar(ctx, servicio, id);
     }
 
@@ -427,6 +544,13 @@ export class OrdenesProduccionService {
       }
       if (Object.keys(dataOC).length) await tx.conditioningOrder.update({ where: { id: oc.id }, data: dataOC });
       if (Object.keys(dataOT).length) await tx.transferOrder.update({ where: { id: ot.id }, data: dataOT });
+      const cambios: string[] = [];
+      if (dataOC.proceso) cambios.push(`tipo ${oc.proceso} → ${dto.proceso}`);
+      if (dataOC.fechaSacrificio !== undefined) cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
+      if (dataOC.status) cambios.push(`estado ${oc.status} → ${dto.status}`);
+      if (dataOC.clienteId) cambios.push('cliente cambiado');
+      if (dataOT.status) cambios.push(`OT${ot.otNumber} ${ot.status} → ${dto.otStatus}`);
+      if (cambios.length) await anotarOP(tx, 'acondicionamiento', oc.id, ctx.userId, 'editada', cambios.join(' · '), dto.motivo);
     });
     return this.paraEditar(ctx, servicio, id);
   }
@@ -462,13 +586,16 @@ export class OrdenesProduccionService {
         const ot = await tx.transferOrder.create({ data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate, processDate, clienteId: cliente.id, proceso, status: 'activo', createdById: ctx.userId }, select: { id: true } });
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:oc`}))`;
         const aggOc = await tx.conditioningOrder.aggregate({ _max: { ocNumber: true }, where: { plantId: ctx.plantId } });
-        return tx.conditioningOrder.create({ data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : op.fechaSacrificio, clienteId: cliente.id, transferOrderId: ot.id, proceso, status, createdById: ctx.userId }, select: { id: true } });
+        const oc = await tx.conditioningOrder.create({ data: { plantId: ctx.plantId, ocNumber: (aggOc._max.ocNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : op.fechaSacrificio, clienteId: cliente.id, transferOrderId: ot.id, proceso, status, createdById: ctx.userId }, select: { id: true, ocNumber: true } });
+        await anotarOP(tx, 'desposte', op.id, ctx.userId, 'anulada', `Cambio de servicio: la OP${op.opNumber} pasa a OC${oc.ocNumber}`, dto.motivo);
+        await anotarOP(tx, 'acondicionamiento', oc.id, ctx.userId, 'creada', `Creada por cambio de servicio desde la OP${op.opNumber}`, dto.motivo);
+        return oc;
       });
       return this.paraEditar(ctx, 'acondicionamiento', r.id);
     }
     // OC → OP: hace falta la OD de Canal Fría; se anulan la OC y su OT (sin productos) y se abre la OP.
     if (!dto.trasladoId) throw new BadRequestException('Para pasar a desposte selecciona la orden de despacho de Canal Fría.');
-    const oc = await this.prisma.conditioningOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, processDate: true, fechaSacrificio: true, status: true, transferOrderId: true } });
+    const oc = await this.prisma.conditioningOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, ocNumber: true, processDate: true, fechaSacrificio: true, status: true, transferOrderId: true } });
     if (!oc) throw new NotFoundException('La orden de acondicionamiento no existe.');
     const od = await this.odDisponible(ctx, dto.trasladoId);
     const otrasOC = await this.prisma.conditioningOrder.count({ where: { transferOrderId: oc.transferOrderId, deletedAt: null, id: { not: oc.id } } });
@@ -480,7 +607,10 @@ export class OrdenesProduccionService {
       if (!otrasOC) await tx.transferOrder.update({ where: { id: oc.transferOrderId }, data: { deletedAt: new Date(), deletedById: ctx.userId, status: 'inactivo', motivoAnulacion: 'Cambio de servicio a desposte (administrativo)' } });
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:op`}))`;
       const agg = await tx.productionOrder.aggregate({ _max: { opNumber: true }, where: { plantId: ctx.plantId } });
-      return tx.productionOrder.create({ data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : oc.fechaSacrificio, clienteId: od.clienteId, dispatchOrderId: od.id, status, createdById: ctx.userId }, select: { id: true } });
+      const op = await tx.productionOrder.create({ data: { plantId: ctx.plantId, opNumber: (agg._max.opNumber ?? 0) + 1, registrationDate, processDate, fechaSacrificio: dto.fechaSacrificio !== undefined ? this.fechaManual(dto.fechaSacrificio) : oc.fechaSacrificio, clienteId: od.clienteId, dispatchOrderId: od.id, status, createdById: ctx.userId }, select: { id: true, opNumber: true } });
+      await anotarOP(tx, 'acondicionamiento', oc.id, ctx.userId, 'anulada', `Cambio de servicio: la OC${oc.ocNumber} pasa a OP${op.opNumber}`, dto.motivo);
+      await anotarOP(tx, 'desposte', op.id, ctx.userId, 'creada', `Creada por cambio de servicio desde la OC${oc.ocNumber}`, dto.motivo);
+      return op;
     });
     return this.paraEditar(ctx, 'desposte', r.id);
   }

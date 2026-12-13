@@ -81,6 +81,8 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
   const [otAbierta, setOtAbierta] = useState(o.trasladoAbierto);
   const [otEstado, setOtEstado] = useState<EstadoTraslado>(o.trasladoEstado);
   const [fechaSacrificio, setFechaSacrificio] = useState(o.fechaSacrificio ?? '');
+  // Motivo del cambio: queda en la bitácora de la orden (ficha e informe).
+  const [motivo, setMotivo] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [ok, setOk] = useState<string | null>(null);
 
@@ -111,6 +113,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
     ...((fechaSacrificio || null) !== o.fechaSacrificio ? { fechaSacrificio: fechaSacrificio || null } : {}),
   };
   const hayCambios = Object.keys(cambios).length > 0;
+  if (hayCambios && motivo.trim()) cambios.motivo = motivo.trim();
   const faltaOD = cambiaServicio && esDesposte && !trasladoId;
   const puedeGuardar = hayCambios && !faltaOD && !editar.isPending;
 
@@ -128,6 +131,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
       setOk('Cambios guardados.');
       setTrasladoId('');
       setClienteId('');
+      setMotivo('');
     } catch (err) {
       setError(mensajeError(err, 'No se pudieron guardar los cambios.'));
     }
@@ -271,6 +275,9 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
           )}
           {!cambiaServicio && esDesposte && otAbierta !== o.trasladoAbierto && <p className="mt-1 text-amber-800">{otAbierta ? `Al guardar se reabre la OD${o.numeroTraslado}: Canal Fría puede volver a pistolear o quitar canales de la orden.` : `Al guardar se cierra la OD${o.numeroTraslado}: sus canales quedan fijas.`}</p>}
         </div>
+        <Campo etiqueta="Motivo del cambio (opcional, queda en la bitácora)" htmlFor="ed-motivo" className="sm:col-span-2">
+          <Input id="ed-motivo" value={motivo} maxLength={300} onChange={(e) => setMotivo(e.target.value)} placeholder="Ej.: el cliente pidió cambiar a inyectado" />
+        </Campo>
         {error && (
           <p role="alert" className="text-sm text-destructive sm:col-span-2">
             {error}

@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { idsFantasma, nombreVisible } from '../../common/fantasma';
+import { bitacoraOP } from '../../common/op-bitacora';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 
 export const MODULO_INFORME_DESPOSTE = '/orden-produccion/informe-desposte';
@@ -311,8 +312,10 @@ export class InformeDesposteService {
     ]);
 
     // Nombres (regla fantasma).
+    const propia = await bitacoraOP(this.prisma, 'desposte', op.id);
     const idsUsuarios = new Set<string>([op.createdById, op.dispatchOrder.createdById]);
     if (op.cerradaById) idsUsuarios.add(op.cerradaById);
+    propia.forEach((b) => idsUsuarios.add(b.userId));
     personal.forEach((p) => idsUsuarios.add(String(p.created_by)));
     tiendasPrep.forEach((t) => idsUsuarios.add(t.createdById));
     eliminadas.forEach((e) => e.deleted_by && idsUsuarios.add(String(e.deleted_by)));
@@ -400,7 +403,9 @@ export class InformeDesposteService {
       bitacora.push({ fecha: fecha.toISOString(), usuario: userId ? (nombre.get(userId) ?? '—') : '—', accion, detalle });
     };
     anotar(op.dispatchOrder.createdAt, op.dispatchOrder.createdById, 'traslado', `Orden de traslado OD${op.dispatchOrder.odNumber} a sala (${piezasEntrada} piezas · ${kgTxt(kgEntrada)})`);
-    anotar(op.createdAt, op.createdById, 'creada', `OP${op.opNumber} registrada para ${fila.cliente}, proceso ${iso(fila.process_date)}`);
+    // Bitácora propia (Registrar/Editar 2.0) si existe; si no, el registro se sintetiza.
+    if (!propia.some((b) => b.accion === 'creada')) anotar(op.createdAt, op.createdById, 'creada', `OP${op.opNumber} registrada para ${fila.cliente}, proceso ${iso(fila.process_date)}`);
+    for (const b of propia) anotar(b.createdAt, b.userId, b.accion, b.motivo ? `${b.detalle} · Motivo: ${b.motivo}` : b.detalle);
     for (const t of tiendasPrep) anotar(t.createdAt, t.createdById, 'preparacion', `${t.cantidad} canales para ${t.tienda.codigo} · ${t.tienda.nombre}`);
     if (fila.primera) anotar(fila.primera, null, 'etiquetado', 'Primera etiqueta impresa');
     for (const e of eliminadas) anotar(e.deleted_at as Date, e.deleted_by ? String(e.deleted_by) : null, 'eliminadas', `${num(e.n)} ${num(e.n) === 1 ? 'etiqueta eliminada' : 'etiquetas eliminadas'} (${kgTxt(num(e.kg))})`);

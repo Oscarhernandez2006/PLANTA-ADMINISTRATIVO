@@ -140,17 +140,77 @@ export interface OrdenProduccionCreada {
   cliente: string;
   estado: string;
   proceso?: string;
+  /** Fecha de proceso (YYYY-MM-DD). */
+  fecha?: string;
+}
+
+export interface CrearOPInput {
+  servicio: ServicioOP;
+  trasladoId?: string;
+  clienteId?: string;
+  status: 'activo' | 'inactivo';
+  proceso?: 'inyectado' | 'porcionado';
+  fechaSacrificio?: string | null;
+  /** Hoy (vacía) o mañana (turno nocturno). */
+  processDate?: string | null;
+  motivo?: string;
+  /** El usuario ya confirmó los avisos (otra orden del cliente el mismo día). */
+  confirmado?: boolean;
 }
 
 export function useCrearOP() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (input: { servicio: ServicioOP; trasladoId?: string; clienteId?: string; status: 'activo' | 'inactivo'; proceso?: 'inyectado' | 'porcionado'; fechaSacrificio?: string | null }) =>
-      (await api.post<OrdenProduccionCreada>('/ordenes-produccion', input)).data,
+    mutationFn: async (input: CrearOPInput) => (await api.post<OrdenProduccionCreada>('/ordenes-produccion', input)).data,
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['ordenes-produccion'] });
       void qc.invalidateQueries({ queryKey: ['informes'] });
     },
+  });
+}
+
+export interface LoteOPResultado {
+  creadas: OrdenProduccionCreada[];
+  errores: { fila: number; error: string }[];
+}
+
+export function useCrearLoteOP() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (items: CrearOPInput[]) => (await api.post<LoteOPResultado>('/ordenes-produccion/lote', { items })).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['ordenes-produccion'] });
+      void qc.invalidateQueries({ queryKey: ['informes'] });
+    },
+  });
+}
+
+export interface AvisoRegistro {
+  texto: string;
+  grave: boolean;
+  /** Se guarda igual, pero el usuario debe confirmarlo. */
+  confirmar?: boolean;
+}
+
+/** Registrar 2.0: lo que hay que saber del cliente antes de abrirle una orden. */
+export interface ContextoOP {
+  cliente: { id: string; nombre: string; nit: string | null; activo: boolean; tiendas: number; productos: number };
+  canales: { total: number; kg: number; completas: number; porCava: { cava: string; piezas: number; kg: number; sacrificioMin: string | null; sacrificioMax: string | null }[]; sacrificioSugerido: string | null };
+  postas: { canastillas: number; kg: number; productos: number };
+  odAbiertas: { id: string; numero: number; fecha: string; canales: number; ops: number }[];
+  otAbiertas: { id: string; numero: number; fecha: string; proceso: string; items: number; ocs: number }[];
+  hoy: { id: string; servicio: ServicioOP; numero: number; traslado: number; estadoReal: string; kgEtiquetado: number }[];
+  abiertas: number;
+  ultimas: { id: string; servicio: ServicioOP; numero: number; traslado: number; fecha: string; estadoReal: string; canales: number; kgEntrada: number; kgEtiquetado: number; rendimiento: number | null; proceso: string | null }[];
+  avisos: AvisoRegistro[];
+}
+
+export function useContextoOP(clienteId: string | null, servicio: ServicioOP) {
+  return useQuery({
+    queryKey: ['ordenes-produccion', 'contexto', clienteId, servicio],
+    queryFn: async () => (await api.get<ContextoOP>(`/ordenes-produccion/contexto/${clienteId}`, { params: { servicio } })).data,
+    enabled: !!clienteId,
+    staleTime: 10_000,
   });
 }
 /* 04.5 Editar información. */
@@ -181,6 +241,7 @@ export interface EditarOrdenInput {
   proceso?: 'inyectado' | 'porcionado';
   otStatus?: EstadoTraslado;
   fechaSacrificio?: string | null;
+  motivo?: string;
 }
 
 export function useEditarOP(servicio: string | undefined, id: string | undefined) {

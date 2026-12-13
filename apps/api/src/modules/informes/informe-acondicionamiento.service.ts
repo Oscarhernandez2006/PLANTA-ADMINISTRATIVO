@@ -3,6 +3,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { idsFantasma, nombreVisible } from '../../common/fantasma';
+import { bitacoraOP } from '../../common/op-bitacora';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { AvisoOP, EstadoRealOP } from './informe-desposte.service';
 
@@ -43,6 +44,7 @@ interface FilaCruda {
   ot_number: number;
   ot_id: string;
   ot_status: string;
+  ot_proceso: string;
   ot_closed_at: Date | null;
   cliente: string;
   cliente_id: string;
@@ -74,7 +76,7 @@ export class InformeAcondicionamientoService {
     const hasta = where.hasta ? plantDateOnly(where.hasta) : null;
     return this.prisma.$queryRaw<FilaCruda[]>`
       select oc.id, oc.oc_number, oc.process_date, oc.registration_date, oc.status::text status, oc.proceso::text proceso, oc.created_at, oc.created_by,
-             ot.ot_number, ot.id ot_id, ot.status::text ot_status, ot.closed_at ot_closed_at, c.concepto cliente, c.id cliente_id,
+             ot.ot_number, ot.id ot_id, ot.status::text ot_status, ot.proceso::text ot_proceso, ot.closed_at ot_closed_at, c.concepto cliente, c.id cliente_id,
              (select coalesce(sum(i.unds), 0) from transfer_order_item i where i.transfer_order_id = ot.id)::int piezas,
              (select coalesce(sum(i.neto_kg), 0) from transfer_order_item i where i.transfer_order_id = ot.id)::float kg_entrada,
              (select count(*) from acondicionamiento_etiqueta e where e.conditioning_order_id = oc.id and e.deleted_at is null)::int etiquetas,
@@ -131,6 +133,7 @@ export class InformeAcondicionamientoService {
     if (!cerrada && f.etiquetas > 0 && horasSinActividad != null && horasSinActividad > RANGOS.horasAbierta) avisos.push({ texto: `Abierta sin etiquetas nuevas hace ${horasSinActividad < 48 ? `${Math.round(horasSinActividad)} h` : `${Math.floor(horasSinActividad / 24)} días`}: falta cerrarla.`, grave: horasSinActividad > 72 });
     if (!cerrada && f.etiquetas === 0 && iso(f.process_date)! < hoy) avisos.push({ texto: 'Programada para un día que ya pasó y no se ha etiquetado nada.', grave: false });
     if (f.ot_status === 'activo' && f.etiquetas > 0) avisos.push({ texto: `La OT${f.ot_number} sigue abierta: la entrada puede cambiar.`, grave: false });
+    if (f.ot_proceso && f.ot_proceso !== f.proceso) avisos.push({ texto: `La OC es ${NOMBRE_PROCESO[f.proceso]} pero su OT${f.ot_number} está en Traslado ${NOMBRE_PROCESO[f.ot_proceso as Proceso] ?? f.ot_proceso}: la estación recibe las postas por el módulo equivocado.`, grave: true });
     const duracionMin = f.primera && f.ultima ? Math.round((f.ultima.getTime() - f.primera.getTime()) / 60_000) : null;
     return {
       id: f.id,
@@ -307,7 +310,9 @@ export class InformeAcondicionamientoService {
         order by 1, 2`,
     ]);
 
+    const propia = await bitacoraOP(this.prisma, 'acondicionamiento', oc.id);
     const idsUsuarios = new Set<string>([oc.createdById, oc.transferOrder.createdById]);
+    propia.forEach((b) => idsUsuarios.add(b.userId));
     if (oc.transferOrder.closedById) idsUsuarios.add(oc.transferOrder.closedById);
     personal.forEach((p) => idsUsuarios.add(String(p.created_by)));
     eliminadas.forEach((e) => e.deleted_by && idsUsuarios.add(String(e.deleted_by)));
@@ -388,7 +393,8 @@ export class InformeAcondicionamientoService {
     anotar(oc.transferOrder.createdAt, oc.transferOrder.createdById, 'traslado', `Orden de traslado OT${oc.transferOrder.otNumber} (${oc.transferOrder.proceso}) a sala: ${piezasEntrada} empaques · ${kgTxt(kgEntrada)}`);
     for (const a of oc.transferOrder.arrumes) anotar(a.terminadoAt, null, 'arrume', `Arrume ${a.numero}: bruto ${kgTxt(Number(a.pesoBrutoKg))} − canastillas ${kgTxt(Number(a.taraCanastillaKg))} − estiba ${kgTxt(Number(a.taraEstibaKg))}`);
     anotar(oc.transferOrder.closedAt, oc.transferOrder.closedById, 'traslado_cerrado', `OT${oc.transferOrder.otNumber} cerrada`);
-    anotar(oc.createdAt, oc.createdById, 'creada', `OC${oc.ocNumber} (${oc.proceso}) registrada para ${fila.cliente}, proceso ${iso(fila.process_date)}`);
+    if (!propia.some((b) => b.accion === 'creada')) anotar(oc.createdAt, oc.createdById, 'creada', `OC${oc.ocNumber} (${oc.proceso}) registrada para ${fila.cliente}, proceso ${iso(fila.process_date)}`);
+    for (const b of propia) anotar(b.createdAt, b.userId, b.accion, b.motivo ? `${b.detalle} · Motivo: ${b.motivo}` : b.detalle);
     if (fila.primera) anotar(fila.primera, null, 'etiquetado', 'Primera etiqueta impresa');
     for (const e of eliminadas) anotar(e.deleted_at as Date, e.deleted_by ? String(e.deleted_by) : null, 'eliminadas', `${num(e.n)} ${num(e.n) === 1 ? 'etiqueta eliminada' : 'etiquetas eliminadas'} (${kgTxt(num(e.kg))})`);
     for (const i of inventarios) anotar(i.created_at as Date, String(i.created_by), 'inventario', `Orden de inventario OI${num(i.oi_number)} (${num(i.canastillas)} canastillas)${i.closed_at ? ' · cerrada' : ''}`);

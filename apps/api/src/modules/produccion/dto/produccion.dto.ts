@@ -1,4 +1,5 @@
-import { IsDateString, IsIn, IsInt, IsOptional, IsUUID, Min, ValidateIf } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 /** Asignar (o reemplazar) la cantidad de canales de una tienda en la preparación de la OP. */
 export class AsignarTiendaDto {
@@ -39,6 +40,33 @@ export class CrearOrdenProduccionDto {
   @ValidateIf((_, v) => v !== null && v !== '')
   @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
   fechaSacrificio?: string | null;
+
+  /** Fecha de proceso (YYYY-MM-DD): hoy o mañana (turno nocturno). Vacía = hoy. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsDateString({}, { message: 'La fecha de proceso no es válida.' })
+  processDate?: string | null;
+
+  /** Motivo opcional (queda en la bitácora de la orden). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
+
+  /** El usuario ya confirmó los avisos (p. ej. otra orden del mismo cliente hoy). */
+  @IsOptional()
+  @IsBoolean()
+  confirmado?: boolean;
+}
+
+/** Registro en lote: varias órdenes de una vez (cada una con su OD/OT). */
+export class CrearLoteOrdenesDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(20)
+  @ValidateNested({ each: true })
+  @Type(() => CrearOrdenProduccionDto)
+  items!: CrearOrdenProduccionDto[];
 }
 
 /**
@@ -78,4 +106,10 @@ export class EditarOrdenProduccionDto {
   @ValidateIf((_, v) => v !== null && v !== '')
   @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
   fechaSacrificio?: string | null;
+
+  /** Motivo opcional (queda en la bitácora de la orden). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
 }

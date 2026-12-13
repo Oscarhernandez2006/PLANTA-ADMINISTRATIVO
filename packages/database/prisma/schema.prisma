@@ -1860,7 +1860,22 @@ model PesoEnPieEdicion {
   @@index([pesoEnPieId])
   @@map("peso_en_pie_edicion")
 }
-model Insensibilizacion {
+
+// Bitácora propia de las órdenes de producción (OP / OC): registrada, editada, cerrada… con motivo.
+// servicio + ordenId apuntan a ProductionOrder o ConditioningOrder (sin FK porque son dos tablas).
+model OrdenProduccionBitacora {
+  id        String   @id @default(uuid()) @db.Uuid
+  servicio  String
+  ordenId   String   @map("orden_id") @db.Uuid
+  accion    String
+  detalle   String
+  motivo    String?
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([servicio, ordenId, createdAt])
+  @@map("orden_produccion_bitacora")
+}model Insensibilizacion {
   id          String                  @id @default(uuid()) @db.Uuid
   plantId     String                  @map("plant_id") @db.Uuid
   pesoEnPieId String                  @unique @map("peso_en_pie_id") @db.Uuid
