@@ -118,6 +118,16 @@ export class InformesController {
     return this.acond.lista(user, desde, hasta, cliente);
   }
 
+  @Get('acondicionamiento/consolidado')
+  acondicionamientoConsolidado(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
+    return this.acond.consolidado(user, desde, hasta, cliente);
+  }
+
+  @Get('acondicionamiento/por-numero/:oc')
+  acondicionamientoPorNumero(@CurrentUser() user: AuthContext, @Param('oc', ParseIntPipe) oc: number) {
+    return this.acond.porNumero(user, oc);
+  }
+
   @Get('acondicionamiento/:id')
   acondicionamientoDetalle(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.acond.detalle(user, id);

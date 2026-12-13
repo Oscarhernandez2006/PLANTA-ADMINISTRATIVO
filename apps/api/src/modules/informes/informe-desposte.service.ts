@@ -162,6 +162,7 @@ export class InformeDesposteService {
       productos: f.productos,
       kgEtiquetado: r2(kgEtiquetado),
       rendimiento,
+      rangoRnd: RANGOS_DESPOSTE.rendimiento,
       mermaKg: r2(kgEtiquetado - kgEntrada),
       eliminadas: f.eliminadas,
       retomas: f.retomas,

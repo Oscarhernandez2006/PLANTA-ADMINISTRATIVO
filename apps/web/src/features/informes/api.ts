@@ -480,6 +480,13 @@ export function useTrazabilidadAnimal(codigo: string) {
 /* 01.6 Informe desposte / Informe acondicionamiento (mismas formas; ver tipo-informe.ts). */
 
 export type EstadoRealOP = 'programada' | 'en_proceso' | 'etiquetada' | 'cerrada';
+export type ProcesoAcond = 'porcionado' | 'inyectado';
+export interface RangoRnd {
+  min: number;
+  max: number;
+  graveMin: number;
+  graveMax: number;
+}
 export interface AvisoOP {
   texto: string;
   grave: boolean;
@@ -508,8 +515,15 @@ export interface FilaDesposte {
   kgEtiquetado: number;
   /** kg etiquetados / kg que entraron (balance de masa del desposte). */
   rendimiento: number | null;
-  /* ---- 2.0 (solo desposte; en acondicionamiento vienen vacíos) ---- */
+  /* ---- 2.0 ---- */
   estadoReal?: EstadoRealOP;
+  /** Acondicionamiento: inyectado / porcionado. */
+  proceso?: ProcesoAcond;
+  /** Rango normal del rendimiento de esta fila (depende del proceso en acondicionamiento). */
+  rangoRnd?: RangoRnd;
+  /** KPI del proceso en acondicionamiento (% de inyección o merma de porcionado). */
+  kpi?: { nombre: string; valor: number } | null;
+  otCompartida?: number;
   cerradaAt?: string | null;
   mermaKg?: number;
   eliminadas?: number;
@@ -530,6 +544,7 @@ export interface InformeDesposte {
   cliente: string | null;
   clientes: string[];
   rangos?: RangosDesposte;
+  rangosProceso?: Record<ProcesoAcond, RangoRnd>;
   filas: FilaDesposte[];
 }
 
@@ -545,10 +560,10 @@ export function useInformeDesposte(tipo: TipoInforme, filtro: FiltroSacrificio) 
   });
 }
 
-export function useOpPorNumero(op: number | null) {
+export function useOpPorNumero(tipo: TipoInforme, op: number | null) {
   return useQuery({
-    queryKey: ['informes', 'desposte', 'por-numero', op],
-    queryFn: async () => (await api.get<{ id: string }>(`/informes/desposte/por-numero/${op}`)).data,
+    queryKey: ['informes', tipo, 'por-numero', op],
+    queryFn: async () => (await api.get<{ id: string }>(`/informes/${tipo}/por-numero/${op}`)).data,
     enabled: op != null && op > 0,
     retry: false,
   });
@@ -639,12 +654,20 @@ export interface InformeProduccion {
   fechaRegistro: string;
   cerrada: boolean;
   cerradaAt: string | null;
-  traslado: { codigo: string; producto: string; piezas: number; kg: number; kgCaliente?: number | null; conFrio?: number }[];
+  traslado: { codigo: string; producto: string; categoria?: string | null; piezas: number; kg: number; kgCaliente?: number | null; conFrio?: number; reproceso?: number }[];
   totalesTraslado: { piezas: number; kg: number; canalesEquivalentes?: number; conFrio?: number };
   produccion: ProductoProduccion[];
   totales: { canastillas: number; unds: number; kg: number; mermaKg: number; mermaPct: number | null; esperadas?: number | null };
   /* ---- 2.0 ---- */
   estadoReal?: EstadoRealOP;
+  proceso?: ProcesoAcond;
+  rangoRnd?: RangoRnd;
+  kpi?: { nombre: string; valor: number } | null;
+  otCompartida?: number;
+  /** Acondicionamiento: la OT con sus arrumes, otras OC que la comparten y de qué OP/OC viene la M.P. */
+  ot?: { estado: string; cerradaAt: string | null; proceso: string; arrumes: { numero: number; brutoKg: number; taraCanastillasKg: number; taraEstibaKg: number; netoKg: number; terminadoAt: string | null }[]; otrasOC: { id: string; oc: number; estado: string; fecha: string }[]; origen: { tipo: string; numero: number; items: number; kg: number }[] };
+  /** Acondicionamiento: entrada → salida por categoría. */
+  transformacion?: { categoria: string; kgEntrada: number; kgSalida: number; pct: number | null; productosEntrada: string[]; productosSalida: string[] }[];
   canales?: number;
   kgEntrada?: number;
   etiquetas?: number;
@@ -687,15 +710,16 @@ export interface ConsolidadoDesposte {
   cliente: string | null;
   anterior: { desde: string; hasta: string; ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; rendimiento: number | null };
   totales: { ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; rendimiento: number | null; kgHora: number | null };
-  clientes: { cliente: string; ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; avisos: number; graves: number; rendimiento: number | null; kgHora: number | null }[];
-  productos: { cliente: string; codigo: string; producto: string; categoria: string | null; ops: number; unds: number; canastillas: number; kg: number; rnd: number | null; anteriorKg: number | null; variacionPct: number | null }[];
-  ops: { id: string; op: number; od: number; cliente: string; fecha: string; estadoReal: EstadoRealOP; canales: number; kgEntrada: number; kgEtiquetado: number; rendimiento: number | null; etiquetas: number; avisos: number; graves: number; duracionMin: number | null; kgHora: number | null }[];
+  porProceso?: { proceso: ProcesoAcond; ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; rendimiento: number | null; kgHora: number | null; anterior: { ops: number; kgEntrada: number; kgSalida: number; rendimiento: number | null } }[];
+  clientes: { cliente: string; proceso?: ProcesoAcond; ops: number; canales: number; kgEntrada: number; kgSalida: number; etiquetas: number; canastillas: number; eliminadas: number; retomas: number; avisos: number; graves: number; rendimiento: number | null; kgHora: number | null }[];
+  productos: { cliente: string; proceso?: ProcesoAcond; codigo: string; producto: string; categoria: string | null; ops: number; unds: number; canastillas: number; kg: number; rnd: number | null; anteriorKg: number | null; variacionPct: number | null }[];
+  ops: { id: string; op: number; od: number; cliente: string; proceso?: ProcesoAcond; fecha: string; estadoReal: EstadoRealOP; canales: number; kgEntrada: number; kgEtiquetado: number; rendimiento: number | null; etiquetas: number; avisos: number; graves: number; duracionMin: number | null; kgHora: number | null }[];
 }
 
-export function useConsolidadoDesposte(filtro: FiltroSacrificio, habilitado: boolean) {
+export function useConsolidadoDesposte(tipo: TipoInforme, filtro: FiltroSacrificio, habilitado: boolean) {
   return useQuery({
-    queryKey: ['informes', 'desposte', 'consolidado', filtro],
-    queryFn: async () => (await api.get<ConsolidadoDesposte>('/informes/desposte/consolidado', { params: { desde: filtro.desde, hasta: filtro.hasta, cliente: filtro.cliente || undefined } })).data,
+    queryKey: ['informes', tipo, 'consolidado', filtro],
+    queryFn: async () => (await api.get<ConsolidadoDesposte>(`/informes/${tipo}/consolidado`, { params: { desde: filtro.desde, hasta: filtro.hasta, cliente: filtro.cliente || undefined } })).data,
     enabled: habilitado,
     staleTime: 60_000,
   });

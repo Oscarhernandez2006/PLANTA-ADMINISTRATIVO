@@ -9,7 +9,7 @@ import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/features/auth/auth-context';
 import { fmtEntero } from '@/features/dashboard/formato';
-import { useConsolidadoDesposte, useInformeDesposte, useOpPorNumero, type ConsolidadoDesposte, type EstadoRealOP, type FilaDesposte, type FiltroSacrificio } from './api';
+import { useConsolidadoDesposte, useInformeDesposte, useOpPorNumero, type ConsolidadoDesposte, type EstadoRealOP, type FilaDesposte, type FiltroSacrificio, type ProcesoAcond, type RangoRnd } from './api';
 import { constructorHoja, escribirXlsx, type HojaSacrificio } from './sacrificio-excel';
 import { VistaHoja } from './VistaHoja';
 import { TIPOS, consecutivo, lote, trasladoNo, type ConfigTipo, type TipoInforme } from './tipo-informe';
@@ -48,6 +48,10 @@ export const ESTADO_REAL_OP: Record<EstadoRealOP, { texto: string; clase: string
   cerrada: { texto: 'Cerrada', clase: 'bg-emerald-100 text-emerald-800', punto: 'bg-emerald-500' },
 };
 const ORDEN_ESTADOS: EstadoRealOP[] = ['programada', 'en_proceso', 'etiquetada', 'cerrada'];
+export const PROCESO: Record<ProcesoAcond, { texto: string; clase: string }> = {
+  porcionado: { texto: 'Porcionado', clase: 'bg-violet-100 text-violet-800' },
+  inyectado: { texto: 'Inyectado', clase: 'bg-cyan-100 text-cyan-800' },
+};
 
 const ARCHIVOS: { id: string; icono: LucideIcon; iconoFila: LucideIcon; titulo: string; ruta: (base: string, id: string) => string }[] = [
   { id: 'informe', icono: FileText, iconoFila: FileText, titulo: 'Informe de producción', ruta: (base, id) => `${base}/${id}` },
@@ -55,10 +59,11 @@ const ARCHIVOS: { id: string; icono: LucideIcon; iconoFila: LucideIcon; titulo: 
   { id: 'tiendas', icono: ShoppingBasket, iconoFila: Tag, titulo: 'Detalle de embalaje x tiendas', ruta: (base, id) => `${base}/${id}/embalaje-tiendas` },
 ];
 
-type Columna = 'op' | 'cliente' | 'fecha' | 'canales' | 'kgEntrada' | 'kgEtiquetado' | 'rendimiento' | 'etiquetas' | 'avance' | 'avisos' | 'estado' | 'duracion';
+type Columna = 'op' | 'proceso' | 'cliente' | 'fecha' | 'canales' | 'kgEntrada' | 'kgEtiquetado' | 'rendimiento' | 'etiquetas' | 'avance' | 'avisos' | 'estado' | 'duracion';
 const avanceDe = (f: FilaDesposte) => (f.canastillas && f.canastillas.cerradas ? (f.canastillas.trasladadas + f.canastillas.despachadas) / f.canastillas.cerradas : 0);
 const VALOR: Record<Columna, (f: FilaDesposte) => string | number> = {
   op: (f) => f.op,
+  proceso: (f) => f.proceso ?? '',
   cliente: (f) => f.cliente,
   fecha: (f) => f.fecha,
   canales: (f) => f.canales,
@@ -77,7 +82,8 @@ export const InformeAcondicionamientoPage = () => <ListaInforme tipo="acondicion
 
 function ListaInforme({ tipo }: { tipo: TipoInforme }) {
   const c = TIPOS[tipo];
-  const dos = tipo === 'desposte';
+  const dos = true;
+  const acond = tipo === 'acondicionamiento';
   const hoy = hoyLocal();
   const { user } = useAuth();
   const [borrador, setBorrador] = useState<FiltroSacrificio>({ desde: `${hoy.slice(0, 7)}-01`, hasta: hoy, cliente: '' });
@@ -90,8 +96,8 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
   // ?op=11 abre esa OP directamente.
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const opParam = dos ? Number(params.get('op')) || null : null;
-  const porNumero = useOpPorNumero(opParam);
+  const opParam = Number(params.get(acond ? 'oc' : 'op')) || null;
+  const porNumero = useOpPorNumero(tipo, opParam);
   useEffect(() => {
     if (porNumero.data?.id) navigate(`${c.ruta}/${porNumero.data.id}`, { replace: true });
   }, [porNumero.data, navigate, c.ruta]);
@@ -111,23 +117,24 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
   };
   const [busqueda, setBusqueda] = useState('');
   const [estado, setEstado] = useState<EstadoRealOP | null>(null);
+  const [proceso, setProceso] = useState<ProcesoAcond | null>(null);
   const [soloAvisos, setSoloAvisos] = useState(false);
   const [orden, setOrden] = useState<{ col: Columna; asc: boolean }>({ col: 'op', asc: false });
   const ordenar = (col: Columna) => setOrden((o) => (o.col === col ? { col, asc: !o.asc } : { col, asc: col === 'cliente' }));
   const [vista, setVista] = useState<'ordenes' | 'consolidado'>('ordenes');
-  const consolidado = useConsolidadoDesposte(filtro, dos && vista === 'consolidado');
+  const consolidado = useConsolidadoDesposte(tipo, filtro, vista === 'consolidado');
 
   const todas = useMemo(() => data?.filas ?? [], [data]);
   const filas = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
-    const base = todas.filter((f) => (!estado || f.estadoReal === estado) && (!soloAvisos || (f.avisos ?? []).length > 0) && (!q || [lote({ tipo, op: f.op, od: f.od }), trasladoNo({ tipo, op: f.op, od: f.od }), f.cliente, f.fecha].some((v) => v.toLowerCase().includes(q))));
+    const base = todas.filter((f) => (!estado || f.estadoReal === estado) && (!proceso || f.proceso === proceso) && (!soloAvisos || (f.avisos ?? []).length > 0) && (!q || [lote({ tipo, op: f.op, od: f.od }), trasladoNo({ tipo, op: f.op, od: f.od }), f.cliente, f.fecha].some((v) => v.toLowerCase().includes(q))));
     const v = VALOR[orden.col];
     return [...base].sort((a, b) => {
       const x = v(a), y = v(b);
       const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'es');
       return (orden.asc ? r : -r) || b.op - a.op;
     });
-  }, [todas, busqueda, estado, soloAvisos, orden, tipo]);
+  }, [todas, busqueda, estado, proceso, soloAvisos, orden, tipo]);
   const conteo = (e: EstadoRealOP) => todas.filter((f) => f.estadoReal === e).length;
   const total = filas.reduce((a, f) => ({ canales: a.canales + f.canales, kgEntrada: a.kgEntrada + f.kgEntrada, kgEtiquetado: a.kgEtiquetado + f.kgEtiquetado, etiquetas: a.etiquetas + f.etiquetas, avisos: a.avisos + (f.avisos ?? []).length, graves: a.graves + (f.avisos ?? []).filter((x) => x.grave).length, cerradas: a.cerradas + (f.canastillas?.cerradas ?? 0), salidas: a.salidas + (f.canastillas ? f.canastillas.trasladadas + f.canastillas.despachadas : 0) }), { canales: 0, kgEntrada: 0, kgEtiquetado: 0, etiquetas: 0, avisos: 0, graves: 0, cerradas: 0, salidas: 0 });
 
@@ -150,8 +157,8 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
       fila(lbl(`${c.titulo.toUpperCase()} · ÓRDENES`, { span: cols, size: 14 }));
       fila(lbl('PERÍODO', { span: 2 }), { valor: `${fmtFecha(filtro.desde)} AL ${fmtFecha(filtro.hasta)}`, span: 4 }, lbl('ÓRDENES', { span: 2 }), { valor: filas.length, span: 2 }, lbl('CLIENTE', { span: 2 }), { valor: filtro.cliente || 'TODOS', span: 2 });
       vacia();
-      fila(...[c.orden, c.traslado, 'FECHA', 'CLIENTE', c.entradaCorta.toUpperCase(), 'KG ENTRADA', 'KG ETIQUETADOS', 'RND %', 'ETIQUETAS', 'PRODUCTOS', 'INICIO–FIN', 'KG/HORA', 'ESTADO', 'AVISOS'].map((h) => lbl(h)));
-      for (const f of filas) fila({ valor: f.op }, { valor: f.od }, { valor: fmtFecha(f.fecha) }, { valor: f.cliente, align: 'left' }, { valor: f.canales }, { valor: f.kgEntrada, fmt: '#,##0' }, { valor: f.kgEtiquetado, fmt: '#,##0' }, { valor: f.rendimiento, fmt: '0.0' }, { valor: f.etiquetas }, { valor: f.productos }, { valor: f.tiempos?.primera ? `${hora(f.tiempos.primera)} – ${hora(f.tiempos.ultima)}` : '—' }, { valor: f.tiempos?.kgHora ?? null, fmt: '#,##0' }, { valor: f.estadoReal ? ESTADO_REAL_OP[f.estadoReal].texto : f.cerrada ? 'Cerrada' : 'Activa' }, { valor: (f.avisos ?? []).map((a) => a.texto).join(' · ') || '—', align: 'left' });
+      fila(...[c.orden, c.traslado, 'FECHA', acond ? 'PROCESO · CLIENTE' : 'CLIENTE', c.entradaCorta.toUpperCase(), 'KG ENTRADA', 'KG ETIQUETADOS', 'RND %', 'ETIQUETAS', 'PRODUCTOS', 'INICIO–FIN', 'KG/HORA', 'ESTADO', 'AVISOS'].map((h) => lbl(h)));
+      for (const f of filas) fila({ valor: f.op }, { valor: f.od }, { valor: fmtFecha(f.fecha) }, { valor: f.proceso ? `${PROCESO[f.proceso].texto} · ${f.cliente}` : f.cliente, align: 'left' }, { valor: f.canales }, { valor: f.kgEntrada, fmt: '#,##0' }, { valor: f.kgEtiquetado, fmt: '#,##0' }, { valor: f.rendimiento, fmt: '0.0' }, { valor: f.etiquetas }, { valor: f.productos }, { valor: f.tiempos?.primera ? `${hora(f.tiempos.primera)} – ${hora(f.tiempos.ultima)}` : '—' }, { valor: f.tiempos?.kgHora ?? null, fmt: '#,##0' }, { valor: f.estadoReal ? ESTADO_REAL_OP[f.estadoReal].texto : f.cerrada ? 'Cerrada' : 'Activa' }, { valor: (f.avisos ?? []).map((a) => a.texto).join(' · ') || '—', align: 'left' });
       fila(lbl(`TOTALES · ${filas.length} ÓRDENES`, { span: 4, align: 'right' }), { valor: total.canales, bold: true }, { valor: total.kgEntrada, fmt: '#,##0', bold: true }, { valor: total.kgEtiquetado, fmt: '#,##0', bold: true }, { valor: total.kgEntrada ? (total.kgEtiquetado / total.kgEntrada) * 100 : null, fmt: '0.0', bold: true }, { valor: total.etiquetas, bold: true }, { valor: '', span: 5 });
       pie(user?.fullName ?? '');
       const hoja: HojaSacrificio = { nombre: `${c.api}-${filtro.desde}_${filtro.hasta}.xlsx`, anchos: [6, 6, 11, 30, 8, 11, 13, 8, 10, 10, 14, 9, 20, 60], filas: hf, horizontal: true, pestana: 'Órdenes' };
@@ -169,29 +176,35 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
       const cols = 12;
       const { filas: hf, fila, vacia, lbl, pie } = constructorHoja(cols);
       encabezadoEmpresa(fila, cols);
-      fila(lbl('CONSOLIDADO DE DESPOSTE', { span: cols, size: 14 }));
+      fila(lbl(acond ? 'CONSOLIDADO DE ACONDICIONAMIENTO' : 'CONSOLIDADO DE DESPOSTE', { span: cols, size: 14 }));
       fila(lbl('PERÍODO', { span: 2 }), { valor: `${fmtFecha(d.desde)} AL ${fmtFecha(d.hasta)}`, span: 4 }, lbl('ANTERIOR', { span: 2 }), { valor: `${fmtFecha(d.anterior.desde)} AL ${fmtFecha(d.anterior.hasta)}`, span: 4 });
       vacia();
       fila(lbl('TOTALES', { span: cols }));
       fila(...['', 'OP', 'CANALES', 'KG ENTRADA', 'KG SALIDA', 'RND %', 'ETIQUETAS', 'CANASTILLAS', 'ELIMINADAS', 'RETOMAS', 'KG/HORA', ''].map((h) => lbl(h)));
       fila(lbl('PERÍODO'), { valor: d.totales.ops }, { valor: d.totales.canales }, { valor: d.totales.kgEntrada, fmt: '#,##0' }, { valor: d.totales.kgSalida, fmt: '#,##0' }, { valor: d.totales.rendimiento, fmt: '0.0' }, { valor: d.totales.etiquetas }, { valor: d.totales.canastillas }, { valor: d.totales.eliminadas }, { valor: d.totales.retomas }, { valor: d.totales.kgHora, fmt: '#,##0' }, { valor: '' });
       fila(lbl('ANTERIOR'), { valor: d.anterior.ops }, { valor: d.anterior.canales }, { valor: d.anterior.kgEntrada, fmt: '#,##0' }, { valor: d.anterior.kgSalida, fmt: '#,##0' }, { valor: d.anterior.rendimiento, fmt: '0.0' }, { valor: d.anterior.etiquetas }, { valor: d.anterior.canastillas }, { valor: d.anterior.eliminadas }, { valor: d.anterior.retomas }, { valor: '', span: 2 });
+      if (d.porProceso) {
+        vacia();
+        fila(lbl('POR PROCESO', { span: cols }));
+        fila(...['PROCESO', 'OC', 'EMPAQUES', 'KG ENTRADA', 'KG SALIDA', 'RND %', 'ETIQUETAS', 'CANASTILLAS', 'ELIMINADAS', 'RETOMAS', 'KG/HORA', 'RND ANTERIOR'].map((h) => lbl(h)));
+        for (const x of d.porProceso) fila({ valor: PROCESO[x.proceso].texto, align: 'left' }, { valor: x.ops }, { valor: x.canales }, { valor: x.kgEntrada, fmt: '#,##0' }, { valor: x.kgSalida, fmt: '#,##0' }, { valor: x.rendimiento, fmt: '0.0' }, { valor: x.etiquetas }, { valor: x.canastillas }, { valor: x.eliminadas }, { valor: x.retomas }, { valor: x.kgHora, fmt: '#,##0' }, { valor: x.anterior.rendimiento, fmt: '0.0' });
+      }
       vacia();
       fila(lbl('POR CLIENTE', { span: cols }));
-      fila(...['CLIENTE', 'OP', 'CANALES', 'KG ENTRADA', 'KG SALIDA', 'RND %', 'ETIQUETAS', 'CANASTILLAS', 'ELIMINADAS', 'RETOMAS', 'KG/HORA', 'AVISOS'].map((h) => lbl(h)));
-      for (const x of d.clientes) fila({ valor: x.cliente, align: 'left' }, { valor: x.ops }, { valor: x.canales }, { valor: x.kgEntrada, fmt: '#,##0' }, { valor: x.kgSalida, fmt: '#,##0' }, { valor: x.rendimiento, fmt: '0.0' }, { valor: x.etiquetas }, { valor: x.canastillas }, { valor: x.eliminadas }, { valor: x.retomas }, { valor: x.kgHora, fmt: '#,##0' }, { valor: x.graves ? `${x.avisos} (${x.graves} graves)` : x.avisos });
+      fila(...['CLIENTE', c.orden, 'CANALES', 'KG ENTRADA', 'KG SALIDA', 'RND %', 'ETIQUETAS', 'CANASTILLAS', 'ELIMINADAS', 'RETOMAS', 'KG/HORA', 'AVISOS'].map((h) => lbl(h)));
+      for (const x of d.clientes) fila({ valor: x.proceso ? `${x.cliente} · ${PROCESO[x.proceso].texto}` : x.cliente, align: 'left' }, { valor: x.ops }, { valor: x.canales }, { valor: x.kgEntrada, fmt: '#,##0' }, { valor: x.kgSalida, fmt: '#,##0' }, { valor: x.rendimiento, fmt: '0.0' }, { valor: x.etiquetas }, { valor: x.canastillas }, { valor: x.eliminadas }, { valor: x.retomas }, { valor: x.kgHora, fmt: '#,##0' }, { valor: x.graves ? `${x.avisos} (${x.graves} graves)` : x.avisos });
       vacia();
       fila(lbl('POR PRODUCTO', { span: cols }));
       fila(...['CLIENTE', 'CÓDIGO', 'PRODUCTO', 'CATEGORÍA', 'OP', 'UNDS', 'CANASTILLAS', 'KG', 'RND %', 'KG ANTERIOR', 'VAR. %', ''].map((h) => lbl(h)));
-      for (const x of d.productos) fila({ valor: x.cliente, align: 'left' }, { valor: x.codigo }, { valor: x.producto, align: 'left' }, { valor: x.categoria ?? '—' }, { valor: x.ops }, { valor: x.unds }, { valor: x.canastillas }, { valor: x.kg, fmt: '#,##0.0' }, { valor: x.rnd, fmt: '0.00' }, { valor: x.anteriorKg, fmt: '#,##0.0' }, { valor: x.variacionPct, fmt: '0.0' }, { valor: '' });
+      for (const x of d.productos) fila({ valor: x.proceso ? `${x.cliente} · ${PROCESO[x.proceso].texto}` : x.cliente, align: 'left' }, { valor: x.codigo }, { valor: x.producto, align: 'left' }, { valor: x.categoria ?? '—' }, { valor: x.ops }, { valor: x.unds }, { valor: x.canastillas }, { valor: x.kg, fmt: '#,##0.0' }, { valor: x.rnd, fmt: '0.00' }, { valor: x.anteriorKg, fmt: '#,##0.0' }, { valor: x.variacionPct, fmt: '0.0' }, { valor: '' });
       vacia();
       fila(lbl('ÓRDENES', { span: cols }));
-      fila(...['OP', 'OD', 'FECHA', 'CLIENTE', 'ESTADO', 'CANALES', 'KG ENTRADA', 'KG SALIDA', 'RND %', 'ETIQUETAS', 'DURACIÓN', 'AVISOS'].map((h) => lbl(h)));
-      for (const o of d.ops) fila({ valor: o.op }, { valor: o.od }, { valor: fmtFecha(o.fecha) }, { valor: o.cliente, align: 'left' }, { valor: ESTADO_REAL_OP[o.estadoReal].texto }, { valor: o.canales }, { valor: o.kgEntrada, fmt: '#,##0' }, { valor: o.kgEtiquetado, fmt: '#,##0' }, { valor: o.rendimiento, fmt: '0.0' }, { valor: o.etiquetas }, { valor: duracion(o.duracionMin) }, { valor: o.graves ? `${o.avisos} (${o.graves} graves)` : o.avisos });
+      fila(...[c.orden, c.traslado, 'FECHA', 'CLIENTE', 'ESTADO', 'CANALES', 'KG ENTRADA', 'KG SALIDA', 'RND %', 'ETIQUETAS', 'DURACIÓN', 'AVISOS'].map((h) => lbl(h)));
+      for (const o of d.ops) fila({ valor: o.op }, { valor: o.od }, { valor: fmtFecha(o.fecha) }, { valor: o.proceso ? `${o.cliente} · ${PROCESO[o.proceso].texto}` : o.cliente, align: 'left' }, { valor: ESTADO_REAL_OP[o.estadoReal].texto }, { valor: o.canales }, { valor: o.kgEntrada, fmt: '#,##0' }, { valor: o.kgEtiquetado, fmt: '#,##0' }, { valor: o.rendimiento, fmt: '0.0' }, { valor: o.etiquetas }, { valor: duracion(o.duracionMin) }, { valor: o.graves ? `${o.avisos} (${o.graves} graves)` : o.avisos });
       pie(user?.fullName ?? '');
-      const hoja: HojaSacrificio = { nombre: `consolidado-desposte-${d.desde}_${d.hasta}.xlsx`, anchos: [30, 10, 34, 16, 8, 11, 12, 11, 9, 12, 10, 16], filas: hf, horizontal: true, pestana: 'Consolidado' };
+      const hoja: HojaSacrificio = { nombre: `consolidado-${c.api}-${d.desde}_${d.hasta}.xlsx`, anchos: [30, 10, 34, 16, 8, 11, 12, 11, 9, 12, 10, 16], filas: hf, horizontal: true, pestana: 'Consolidado' };
       const r = await escribirXlsx(hoja);
-      setDocumento({ url: r.url, nombre: r.nombre, hoja: r.hoja, titulo: `Consolidado de desposte · ${fmtFecha(d.desde)} al ${fmtFecha(d.hasta)} · Excel` });
+      setDocumento({ url: r.url, nombre: r.nombre, hoja: r.hoja, titulo: `Consolidado de ${c.fechaProceso} · ${fmtFecha(d.desde)} al ${fmtFecha(d.hasta)} · Excel` });
     } finally {
       setGenerando(false);
     }
@@ -273,7 +286,7 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
       </Card>
 
       {dos && vista === 'consolidado' ? (
-        <Consolidado q={consolidado} onExcel={() => void exportarConsolidado()} generando={generando} ruta={c.ruta} />
+        <Consolidado q={consolidado} onExcel={() => void exportarConsolidado()} generando={generando} ruta={c.ruta} orden={c.orden} traslado={c.traslado} entrada={c.entradaCorta} />
       ) : (
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
@@ -288,6 +301,12 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
                     <span className={cn('size-1.5 rounded-full', ESTADO_REAL_OP[e].punto)} /> {ESTADO_REAL_OP[e].texto} <span className="tabular-nums">{conteo(e)}</span>
                   </button>
                 ))}
+                {acond &&
+                  (Object.keys(PROCESO) as ProcesoAcond[]).map((pr) => (
+                    <button key={pr} type="button" onClick={() => setProceso(proceso === pr ? null : pr)} className={cn('inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold', PROCESO[pr].clase, proceso === pr && 'ring-2 ring-ring')}>
+                      {PROCESO[pr].texto} <span className="tabular-nums">{todas.filter((f) => f.proceso === pr).length}</span>
+                    </button>
+                  ))}
                 <label className="flex items-center gap-1.5 text-xs">
                   <input type="checkbox" checked={soloAvisos} onChange={(e) => setSoloAvisos(e.target.checked)} /> Solo con avisos
                 </label>
@@ -330,7 +349,7 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
                     <div className="flex flex-wrap gap-x-3 text-xs tabular-nums">
                       <span>{fmtEntero(f.canales)} {c.entradaCorta.toLowerCase()}</span>
                       <span>{fmtKgs(f.kgEntrada)} → {fmtKgs(f.kgEtiquetado)}</span>
-                      <span className={claseRnd(f, data?.rangos)}>{fmtPct(f.rendimiento)}</span>
+                      <span className={claseRnd(f)}>{fmtPct(f.rendimiento)}</span>
                       {(f.avisos ?? []).length > 0 && <AvisosChip avisos={f.avisos!} />}
                     </div>
                   </li>
@@ -347,6 +366,7 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
                       ))}
                       <Th col="op">Consecutivo</Th>
                       <Th col="fecha">Fecha</Th>
+                      {acond && <Th col="proceso">Proceso</Th>}
                       <Th col="cliente" className="text-left">
                         Cliente
                       </Th>
@@ -363,12 +383,12 @@ function ListaInforme({ tipo }: { tipo: TipoInforme }) {
                   </thead>
                   <tbody className="divide-y divide-border">
                     {filas.map((f) => (
-                      <FilaOP key={f.id} f={f} c={c} rangos={data?.rangos} />
+                      <FilaOP key={f.id} f={f} c={c} />
                     ))}
                   </tbody>
                   <tfoot className="border-t border-border bg-muted/30 text-xs font-semibold">
                     <tr className="text-center tabular-nums [&>td]:whitespace-nowrap [&>td]:px-2 [&>td]:py-2.5">
-                      <td colSpan={6} className="text-left">
+                      <td colSpan={acond ? 7 : 6} className="text-left">
                         {fmtEntero(filas.length)} {filas.length === 1 ? 'orden' : 'órdenes'}
                       </td>
                       <td>{fmtEntero(total.canales)}</td>
@@ -399,10 +419,11 @@ function encabezadoEmpresa(fila: ReturnType<typeof constructorHoja>['fila'], col
   fila({ valor: 'MALAMBO - ATLÁNTICO', span: cols - 4, bold: true });
 }
 
-const claseRnd = (f: { rendimiento: number | null }, r?: { rendimiento: { min: number; max: number; graveMin: number; graveMax: number } }) => {
+export const claseRnd = (f: { rendimiento: number | null; rangoRnd?: RangoRnd; cerrada?: boolean }) => {
+  const r = f.rangoRnd;
   if (f.rendimiento == null || !r) return '';
-  if (f.rendimiento > r.rendimiento.graveMax || f.rendimiento < r.rendimiento.graveMin) return 'font-semibold text-red-700';
-  if (f.rendimiento > r.rendimiento.max || f.rendimiento < r.rendimiento.min) return 'font-semibold text-amber-800';
+  if (f.rendimiento > r.graveMax || (f.rendimiento < r.graveMin && f.cerrada)) return 'font-semibold text-red-700';
+  if (f.rendimiento > r.max || f.rendimiento < r.min) return 'font-semibold text-amber-800';
   return '';
 };
 
@@ -432,9 +453,10 @@ function EstadoChip({ f }: { f: FilaDesposte }) {
   );
 }
 
-function FilaOP({ f, c, rangos }: { f: FilaDesposte; c: ConfigTipo; rangos?: { rendimiento: { min: number; max: number; graveMin: number; graveMax: number } } }) {
+function FilaOP({ f, c }: { f: FilaDesposte; c: ConfigTipo }) {
   const r = { tipo: c.tipo, op: f.op, od: f.od };
-  const dos = c.tipo === 'desposte';
+  const dos = true;
+  const acond = c.tipo === 'acondicionamiento';
   const k = f.canastillas;
   const salidas = k ? k.trasladadas + k.despachadas : 0;
   const pct = k && k.cerradas ? Math.min(100, Math.round((salidas / k.cerradas) * 100)) : 0;
@@ -453,6 +475,7 @@ function FilaOP({ f, c, rangos }: { f: FilaDesposte; c: ConfigTipo; rangos?: { r
         </Link>
       </td>
       <td>{fmtFecha(f.fecha)}</td>
+      {acond && <td>{f.proceso ? <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold', PROCESO[f.proceso].clase)}>{PROCESO[f.proceso].texto}</span> : '—'}</td>}
       <td className="max-w-64 truncate text-left" title={f.cliente}>
         {f.cliente}
         {f.productos > 0 && <span className="text-xs text-muted-foreground"> · {f.productos} prod.</span>}
@@ -460,7 +483,10 @@ function FilaOP({ f, c, rangos }: { f: FilaDesposte; c: ConfigTipo; rangos?: { r
       <td>{fmtEntero(f.canales)}</td>
       <td>{fmtKgs(f.kgEntrada)}</td>
       <td>{fmtKgs(f.kgEtiquetado)}</td>
-      <td className={claseRnd(f, rangos)}>{fmtPct(f.rendimiento)}</td>
+      <td className={claseRnd(f)} title={f.kpi ? `: ${n1.format(f.kpi.valor)} %` : undefined}>
+        {fmtPct(f.rendimiento)}
+        {f.kpi && <span className="block text-[10px] text-muted-foreground">{f.kpi.nombre === 'Inyección' ? 'iny.' : 'merma'} {n1.format(f.kpi.valor)} %</span>}
+      </td>
       <td>{fmtEntero(f.etiquetas)}</td>
       {dos && (
         <td className="text-xs" title={f.tiempos?.primera ? `${hora(f.tiempos.primera)} – ${hora(f.tiempos.ultima)} · ${f.tiempos.kgHora ?? '—'} kg/h · ${f.estaciones} estaciones · ${f.operarios} operarios` : undefined}>
@@ -475,7 +501,7 @@ function FilaOP({ f, c, rangos }: { f: FilaDesposte; c: ConfigTipo; rangos?: { r
         </td>
       )}
       {dos && (
-        <td title={k ? `${k.cerradas} canastillas cerradas · ${k.trasladadas} a proceso (OT) · ${k.despachadas} despachadas (DC)${k.abiertas ? ` · ${k.abiertas} sin cerrar` : ''}` : undefined}>
+        <td title={k ? `${k.cerradas} canastillas cerradas · ${k.trasladadas} ${acond ? 'reprocesadas' : 'a proceso'} (OT) · ${k.despachadas} despachadas (DC)${k.abiertas ? ` · ${k.abiertas} sin cerrar` : ''}` : undefined}>
           {k && k.cerradas ? (
             <div className="mx-auto w-20">
               <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -500,7 +526,7 @@ function FilaOP({ f, c, rangos }: { f: FilaDesposte; c: ConfigTipo; rangos?: { r
 
 /* -------------------------------- Consolidado del periodo -------------------------------- */
 
-function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof useConsolidadoDesposte>; onExcel: () => void; generando: boolean; ruta: string }) {
+function Consolidado({ q, onExcel, generando, ruta, orden, traslado, entrada }: { q: ReturnType<typeof useConsolidadoDesposte>; onExcel: () => void; generando: boolean; ruta: string; orden: string; traslado: string; entrada: string }) {
   const d = q.data;
   const [clienteSel, setClienteSel] = useState<string | null>(null);
   const [verTodos, setVerTodos] = useState(false);
@@ -540,7 +566,7 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
         </div>
         <div className="grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
           <Dato titulo="Órdenes" valor={d.totales.ops} anterior={d.anterior.ops} />
-          <Dato titulo="Canales" valor={d.totales.canales} anterior={d.anterior.canales} />
+          <Dato titulo={entrada} valor={d.totales.canales} anterior={d.anterior.canales} />
           <Dato titulo="Kg entrada" valor={d.totales.kgEntrada} anterior={d.anterior.kgEntrada} />
           <Dato titulo="Kg etiquetados" valor={d.totales.kgSalida} anterior={d.anterior.kgSalida} />
           <Dato titulo="Rendimiento" valor={d.totales.rendimiento} anterior={d.anterior.rendimiento} sufijo="%" />
@@ -551,6 +577,36 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
         </p>
       </Card>
 
+      {d.porProceso && (
+        <Card className="grid gap-3 p-4 sm:grid-cols-2">
+          {d.porProceso.map((x) => (
+            <div key={x.proceso} className="rounded-lg border border-border p-3">
+              <div className="flex items-center gap-2">
+                <span className={cn('rounded-full px-2 py-0.5 text-xs font-semibold', PROCESO[x.proceso].clase)}>{PROCESO[x.proceso].texto}</span>
+                <span className="text-xs text-muted-foreground">{x.ops} órdenes · {fmtEntero(x.canales)} empaques</span>
+              </div>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-sm tabular-nums">
+                <div>
+                  <div className="text-[10px] uppercase text-muted-foreground">Kg entrada</div>
+                  <div className="font-semibold">{kg.format(x.kgEntrada)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-muted-foreground">Kg salida</div>
+                  <div className="font-semibold">{kg.format(x.kgSalida)}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase text-muted-foreground">{x.proceso === 'inyectado' ? 'Inyección' : 'Merma'}</div>
+                  <div className="font-semibold">{x.rendimiento == null ? '—' : `${n1.format(x.proceso === 'inyectado' ? x.rendimiento - 100 : 100 - x.rendimiento)} %`}</div>
+                </div>
+              </div>
+              <div className="mt-1 text-[11px] text-muted-foreground">
+                rnd {fmtPct(x.rendimiento)} · ant. {fmtPct(x.anterior.rendimiento)}{x.kgHora ? ` · ${kg.format(x.kgHora)} kg/h` : ''} · {fmtEntero(x.eliminadas)} eliminadas
+              </div>
+            </div>
+          ))}
+        </Card>
+      )}
+
       <Card className="overflow-hidden">
         <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-sm font-semibold">Por cliente</h2>
         <div className="scrollbar-app overflow-x-auto">
@@ -558,8 +614,8 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
             <thead className="text-center text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
                 <th className="text-left">Cliente</th>
-                <th>OP</th>
-                <th>Canales</th>
+                <th>{orden}</th>
+                <th>{entrada}</th>
                 <th>Kg entrada</th>
                 <th>Kg etiq.</th>
                 <th>Rnd</th>
@@ -573,8 +629,11 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
             </thead>
             <tbody className="divide-y divide-border text-center tabular-nums">
               {d.clientes.map((x) => (
-                <tr key={x.cliente} onClick={() => setClienteSel(clienteSel === x.cliente ? null : x.cliente)} className={cn('cursor-pointer hover:bg-accent/60 [&>td]:px-2 [&>td]:py-1.5', clienteSel === x.cliente && 'bg-primary/5')}>
-                  <td className="text-left font-medium">{x.cliente}</td>
+                <tr key={`|${x.proceso ?? ''}`} onClick={() => setClienteSel(clienteSel === x.cliente ? null : x.cliente)} className={cn('cursor-pointer hover:bg-accent/60 [&>td]:px-2 [&>td]:py-1.5', clienteSel === x.cliente && 'bg-primary/5')}>
+                  <td className="text-left font-medium">
+                    {x.cliente}
+                    {x.proceso && <span className={cn('ml-2 rounded-full px-2 py-0.5 text-[10px] font-semibold', PROCESO[x.proceso].clase)}>{PROCESO[x.proceso].texto}</span>}
+                  </td>
                   <td>{x.ops}</td>
                   <td>{fmtEntero(x.canales)}</td>
                   <td>{fmtKgs(x.kgEntrada)}</td>
@@ -606,7 +665,7 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
                 <th>Código</th>
                 <th className="text-left">Producto</th>
                 <th>Categoría</th>
-                <th>OP</th>
+                <th>{orden}</th>
                 <th>Unds</th>
                 <th>Canast.</th>
                 <th>Kg</th>
@@ -617,10 +676,13 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
             </thead>
             <tbody className="divide-y divide-border text-center tabular-nums">
               {lista.map((p) => (
-                <tr key={`${p.cliente}|${p.codigo}`} className="hover:bg-accent/60 [&>td]:px-2 [&>td]:py-1.5">
+                <tr key={`${p.cliente}|${p.proceso ?? ''}|${p.codigo}`} className="hover:bg-accent/60 [&>td]:px-2 [&>td]:py-1.5">
                   {!clienteSel && <td className="max-w-48 truncate text-left text-xs">{p.cliente}</td>}
                   <td>{p.codigo}</td>
-                  <td className="text-left">{p.producto}</td>
+                  <td className="text-left">
+                    {p.producto}
+                    {p.proceso && <span className={cn('ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold', PROCESO[p.proceso].clase)}>{PROCESO[p.proceso].texto}</span>}
+                  </td>
                   <td className="text-xs">{p.categoria ?? '—'}</td>
                   <td>{p.ops}</td>
                   <td>{fmtEntero(p.unds)}</td>
@@ -647,11 +709,11 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
           <table className="w-full text-sm">
             <thead className="text-center text-xs text-muted-foreground">
               <tr className="[&>th]:whitespace-nowrap [&>th]:px-2 [&>th]:py-2 [&>th]:font-semibold">
-                <th>OP</th>
+                <th>{orden}</th>
                 <th>Fecha</th>
                 <th className="text-left">Cliente</th>
                 <th>Estado</th>
-                <th>Canales</th>
+                <th>{entrada}</th>
                 <th>Kg entrada</th>
                 <th>Kg etiq.</th>
                 <th>Rnd</th>
@@ -667,11 +729,14 @@ function Consolidado({ q, onExcel, generando, ruta }: { q: ReturnType<typeof use
                   <tr key={o.id} className="hover:bg-accent/60 [&>td]:px-2 [&>td]:py-1.5">
                     <td>
                       <Link to={`${ruta}/${o.id}`} className="font-semibold text-primary hover:underline">
-                        OP{o.op}-OD{o.od}
+                        {orden}{o.op}-{traslado}{o.od}
                       </Link>
                     </td>
                     <td>{fmtFecha(o.fecha)}</td>
-                    <td className="text-left">{o.cliente}</td>
+                    <td className="text-left">
+                      {o.cliente}
+                      {o.proceso && <span className={cn('ml-2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold', PROCESO[o.proceso].clase)}>{PROCESO[o.proceso].texto}</span>}
+                    </td>
                     <td>
                       <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold', ESTADO_REAL_OP[o.estadoReal].clase)}>{ESTADO_REAL_OP[o.estadoReal].texto}</span>
                     </td>

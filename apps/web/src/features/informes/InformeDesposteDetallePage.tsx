@@ -15,7 +15,7 @@ import type { HojaSacrificio } from './sacrificio-excel';
 import { VistaHoja } from './VistaHoja';
 import { PreparacionTiendas } from './PreparacionTiendas';
 import { ModalTrasladoOT } from '@/features/despacho/ModalTrasladoOT';
-import { AvisosChip, duracion, ESTADO_REAL_OP, fechaHora, fmtFecha, hora } from './InformeDespostePage';
+import { AvisosChip, claseRnd, duracion, ESTADO_REAL_OP, fechaHora, fmtFecha, hora, PROCESO } from './InformeDespostePage';
 
 /* Informe de producción 2.0 de una OP: estado real, anterior/siguiente, avisos, entrada vs salida
  * con comparativo del cliente, tiempos, personal por estación/operario, producción por producto
@@ -51,10 +51,10 @@ function textoWhatsApp(r: InformeProduccion) {
     `${r.cliente} · ${fmtFecha(r.fechaIngreso)}${r.estadoReal ? ` · ${ESTADO_REAL_OP[r.estadoReal].texto}` : r.cerrada ? ' · Cerrada' : ' · Activa'}`,
     `Entrada: ${r.totalesTraslado.piezas} ${cfg(r).materiaPrima} · ${kg0.format(r.totalesTraslado.kg)} kg`,
     `Salida: ${t.unds} unds · ${t.canastillas} canastillas · ${kg0.format(t.kg)} kg`,
-    `Rendimiento: ${t.mermaPct == null ? '—' : `${n1.format(100 + t.mermaPct)} %`}${r.comparativo?.rnd != null ? ` (prom. cliente ${n1.format(r.comparativo.rnd)} %)` : ''}`,
+    `Rendimiento: ${t.mermaPct == null ? '—' : `${n1.format(100 + t.mermaPct)} %`}${r.kpi ? ` · ${r.kpi.nombre} ${n1.format(r.kpi.valor)} %` : ''}${r.comparativo?.rnd != null ? ` (prom. cliente ${n1.format(r.comparativo.rnd)} %)` : ''}`,
   ];
   if (r.tiempos?.duracionMin != null) l.push(`Tiempo: ${hora(r.tiempos.primera)} – ${hora(r.tiempos.ultima)} (${duracion(r.tiempos.duracionMin)}) · ${r.tiempos.kgHora ? `${kg0.format(r.tiempos.kgHora)} kg/h` : ''}`);
-  if (r.canastillas) l.push(`Salida: ${r.canastillas.despachadas} despachadas · ${r.canastillas.trasladadas} a proceso · ${r.salida?.enInventario ?? 0} en inventario`);
+  if (r.canastillas) l.push(`Salida: ${r.canastillas.despachadas} despachadas · ${r.canastillas.trasladadas} ${r.tipo === 'acondicionamiento' ? 'reprocesadas' : 'a proceso'} · ${r.salida?.enInventario ?? 0} en inventario`);
   const top = [...r.produccion].sort((a, b) => b.kg - a.kg).slice(0, 5);
   if (top.length) l.push('', '*Principales productos*', ...top.map((p) => `• ${p.producto}: ${kg0.format(p.kg)} kg (${p.rnd == null ? '—' : `${n1.format(p.rnd)} %`})`));
   if (r.avisos?.length) l.push('', `*${r.avisos.length} ${r.avisos.length === 1 ? 'aviso' : 'avisos'}*`, ...r.avisos.map((a) => `${a.grave ? '🔴' : '🟡'} ${a.texto}`));
@@ -112,7 +112,7 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
     }
   };
   const estado = data?.estadoReal ? ESTADO_REAL_OP[data.estadoReal] : null;
-  const dos = tipo === 'desposte';
+  const dos = !!data?.estadoReal;
 
   return (
     <div className="flex flex-col gap-5">
@@ -131,6 +131,7 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
             <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold tracking-tight sm:text-2xl">
               Informe de producción {data ? consecutivo(data) : ''}
               {estado && <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', estado.clase)}>{estado.texto}</span>}
+              {data?.proceso && <span className={cn('rounded-full px-2.5 py-0.5 text-xs font-semibold', PROCESO[data.proceso].clase)}>{PROCESO[data.proceso].texto}</span>}
               {data && <span className="text-base font-normal text-muted-foreground">{data.cliente} · {fmtFecha(data.fechaIngreso)}</span>}
             </h1>
           </div>
@@ -138,17 +139,17 @@ function DetalleInforme({ tipo }: { tipo: TipoInforme }) {
         <div role="toolbar" aria-label="Archivos del informe" className="flex flex-wrap items-center gap-1">
           {dos && data && (
             <>
-              <Link to={data.anterior ? `${c.ruta}/${data.anterior.id}` : '#'} aria-disabled={!data.anterior} title={data.anterior ? `OP${data.anterior.opNumber}` : 'No hay anterior'} className={cn(botonIcono, !data.anterior && 'pointer-events-none opacity-30')}>
+              <Link to={data.anterior ? `${c.ruta}/${data.anterior.id}` : '#'} aria-disabled={!data.anterior} title={data.anterior ? `${c.orden}${data.anterior.opNumber}` : 'No hay anterior'} className={cn(botonIcono, !data.anterior && 'pointer-events-none opacity-30')}>
                 <ChevronLeft className="size-5" />
               </Link>
-              <Link to={data.siguiente ? `${c.ruta}/${data.siguiente.id}` : '#'} aria-disabled={!data.siguiente} title={data.siguiente ? `OP${data.siguiente.opNumber}` : 'No hay siguiente'} className={cn(botonIcono, !data.siguiente && 'pointer-events-none opacity-30')}>
+              <Link to={data.siguiente ? `${c.ruta}/${data.siguiente.id}` : '#'} aria-disabled={!data.siguiente} title={data.siguiente ? `${c.orden}${data.siguiente.opNumber}` : 'No hay siguiente'} className={cn(botonIcono, !data.siguiente && 'pointer-events-none opacity-30')}>
                 <ChevronRight className="size-5" />
               </Link>
               <span className="mx-1 h-6 w-px bg-border" />
-              <Link to={`/orden-produccion/listar/desposte/${data.id}`} title="Ficha de la orden de producción (Listar)" className={botonIcono}>
+              <Link to={`/orden-produccion/listar/${tipo}/${data.id}`} title="Ficha de la orden (Listar)" className={botonIcono}>
                 <ClipboardList className="size-5" />
               </Link>
-              <Link to={`/orden-produccion/editar/desposte/${data.id}`} title="Editar información de la OP" className={botonIcono}>
+              <Link to={`/orden-produccion/editar/${tipo}/${data.id}`} title={`Editar información de la ${c.orden}`} className={botonIcono}>
                 <SquarePen className="size-5" />
               </Link>
               <span className="mx-1 h-6 w-px bg-border" />
@@ -208,7 +209,8 @@ const VALOR_PROD: Record<ColProd, (p: ProductoProduccion) => string | number> = 
 
 function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme; onVerOT?: (otId: string) => void }) {
   const t = r.totales;
-  const dos = tipo === 'desposte' && !!r.estadoReal;
+  const dos = !!r.estadoReal;
+  const acond = tipo === 'acondicionamiento';
   const [orden, setOrden] = useState<{ col: ColProd; asc: boolean }>({ col: 'codigo', asc: true });
   const [agrupar, setAgrupar] = useState<'ninguno' | 'categoria' | 'empaque'>('ninguno');
   const ordenar = (col: ColProd) => setOrden((o) => (o.col === col ? { col, asc: !o.asc } : { col, asc: ['codigo', 'producto', 'categoria', 'empaque'].includes(col) }));
@@ -240,8 +242,7 @@ function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme;
     </th>
   );
   const rnd = t.mermaPct == null ? null : 100 + t.mermaPct;
-  const rango = r.rangos?.rendimiento;
-  const claseRnd = rnd == null || !rango ? '' : rnd > rango.graveMax || rnd < rango.graveMin ? 'text-red-700' : rnd > rango.max || rnd < rango.min ? 'text-amber-800' : 'text-primary';
+  const claseRndCab = claseRnd({ rendimiento: rnd, rangoRnd: r.rangoRnd, cerrada: r.cerrada }) || 'text-primary';
   const k = r.canastillas;
   const nCols = 7 + (hayEsperadas ? 2 : 0) + (hayHist ? 1 : 0) + (dos ? 1 : 0);
 
@@ -287,11 +288,11 @@ function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme;
 
       {dos && (
         <Card className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-5">
-          <Tarjeta titulo="Entrada" valor={`${kg0.format(r.totalesTraslado.kg)} kg`} sub={`${r.totalesTraslado.piezas} piezas · ${r.totalesTraslado.canalesEquivalentes ?? '—'} canales${r.totalesTraslado.conFrio != null && r.totalesTraslado.conFrio < r.totalesTraslado.piezas ? ` · ${r.totalesTraslado.piezas - r.totalesTraslado.conFrio} sin repesar en frío` : ''}`} />
+          <Tarjeta titulo="Entrada" valor={`${kg0.format(r.totalesTraslado.kg)} kg`} sub={acond ? `${r.totalesTraslado.piezas} empaques${r.ot?.origen.length ? ` · de ${r.ot.origen.map((o) => `${o.tipo}${o.numero}`).join(', ')}` : ''}${r.otCompartida ? ` · OT compartida con ${r.otCompartida} OC` : ''}` : `${r.totalesTraslado.piezas} piezas · ${r.totalesTraslado.canalesEquivalentes ?? '—'} canales${r.totalesTraslado.conFrio != null && r.totalesTraslado.conFrio < r.totalesTraslado.piezas ? ` · ${r.totalesTraslado.piezas - r.totalesTraslado.conFrio} sin repesar en frío` : ''}`} />
           <Tarjeta titulo="Salida etiquetada" valor={`${kg0.format(t.kg)} kg`} sub={`${fmtEntero(t.unds)} unds · ${fmtEntero(t.canastillas)} canastillas · ${r.produccion.length} productos`} />
-          <Tarjeta titulo="Rendimiento" valor={rnd == null ? '—' : `${n1.format(rnd)} %`} clase={claseRnd} sub={r.comparativo?.rnd != null ? `prom. cliente ${n1.format(r.comparativo.rnd)} % (${r.comparativo.ops} OP) · ${t.mermaKg >= 0 ? '+' : ''}${kg0.format(t.mermaKg)} kg` : `${t.mermaKg >= 0 ? '+' : ''}${kg0.format(t.mermaKg)} kg vs entrada`} />
+          <Tarjeta titulo={r.kpi ? r.kpi.nombre : 'Rendimiento'} valor={r.kpi ? `${n1.format(r.kpi.valor)} %` : rnd == null ? '—' : `${n1.format(rnd)} %`} clase={claseRndCab} sub={`${r.kpi && rnd != null ? `rnd ${n1.format(rnd)} % · ` : ''}${r.comparativo?.rnd != null ? `prom. cliente ${n1.format(r.comparativo.rnd)} % (${r.comparativo.ops} ${cfg(r).orden}) · ` : ''}${t.mermaKg >= 0 ? '+' : ''}${kg0.format(t.mermaKg)} kg vs entrada`} />
           <Tarjeta titulo="Tiempo" valor={r.tiempos?.duracionMin != null ? duracion(r.tiempos.duracionMin) : '—'} sub={r.tiempos?.primera ? `${hora(r.tiempos.primera)} – ${hora(r.tiempos.ultima)} · ${r.tiempos.kgHora ? `${kg0.format(r.tiempos.kgHora)} kg/h` : ''}${r.tiempos.etiquetasHora ? ` · ${kg0.format(r.tiempos.etiquetasHora)} etq/h` : ''}` : 'sin etiquetas'} />
-          <Tarjeta titulo="Salida de sala" valor={k ? `${k.despachadas + k.trasladadas}/${k.cerradas}` : '—'} sub={k ? `${k.despachadas} despachadas · ${k.trasladadas} a proceso · ${r.salida?.enInventario ?? 0} en inventario${k.abiertas ? ` · ${k.abiertas} sin cerrar` : ''}` : ''} barra={k && k.cerradas ? ((k.despachadas + k.trasladadas) / k.cerradas) * 100 : null} />
+          <Tarjeta titulo="Salida de sala" valor={k ? `${k.despachadas + k.trasladadas}/${k.cerradas}` : '—'} sub={k ? `${k.despachadas} despachadas · ${k.trasladadas} ${acond ? 'reprocesadas' : 'a proceso'} · ${r.salida?.enInventario ?? 0} en inventario${k.abiertas ? ` · ${k.abiertas} sin cerrar` : ''}` : ''} barra={k && k.cerradas ? ((k.despachadas + k.trasladadas) / k.cerradas) * 100 : null} />
         </Card>
       )}
 
@@ -316,7 +317,7 @@ function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme;
                 <th>Producto</th>
                 <th className="w-28">Piezas</th>
                 <th className="w-32">Cant. (kg)</th>
-                {dos && <th className="w-32">Kg caliente</th>}
+                {dos && <th className="w-32">{acond ? 'Kg etiqueta' : 'Kg caliente'}</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-border text-center tabular-nums">
@@ -324,7 +325,10 @@ function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme;
                 <tr key={`${x.codigo}-${x.producto}`} className="[&>td]:px-3 [&>td]:py-2">
                   <td>{pad2(i + 1)}</td>
                   <td>{x.codigo}</td>
-                  <td>{x.producto}</td>
+                  <td>
+                    {x.producto}
+                    {!!x.reproceso && <span className="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-900">reproceso {x.reproceso}</span>}
+                  </td>
                   <td>{fmtEntero(x.piezas)}</td>
                   <td>{fmtKg(x.kg)}</td>
                   {dos && <td className="text-muted-foreground">{x.kgCaliente == null ? '—' : fmtKg(x.kgCaliente)}</td>}
@@ -454,10 +458,108 @@ function Cuerpo({ r, tipo, onVerOT }: { r: InformeProduccion; tipo: TipoInforme;
         </p>
       </Card>
 
+      {acond && r.ot && <OrdenTraslado r={r} onVerOT={onVerOT} />}
+      {acond && r.transformacion && r.transformacion.length > 0 && <Transformacion r={r} />}
       {dos && r.personal && r.personal.length > 0 && <Personal r={r} />}
       {dos && r.salida && <Salida r={r} />}
       {dos && r.bitacora && <Bitacora r={r} />}
     </>
+  );
+}
+
+function OrdenTraslado({ r, onVerOT }: { r: InformeProduccion; onVerOT?: (otId: string) => void }) {
+  const ot = r.ot!;
+  return (
+    <Card className="grid gap-0 divide-y divide-border p-0 lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+      <div className="p-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          OT{r.od} · {ot.proceso}
+        </h3>
+        <p className="mt-1 text-sm">
+          Estado <b>{ot.estado}</b>
+          {ot.cerradaAt && <span className="text-muted-foreground"> · cerrada {fechaHora(ot.cerradaAt)}</span>}
+        </p>
+        {ot.origen.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Materia prima de {ot.origen.map((o) => `${o.tipo}${o.numero} (${o.items} · ${kg0.format(o.kg)} kg)`).join(', ')}</p>}
+        {ot.otrasOC.length > 0 && <p className="mt-1 text-xs font-semibold text-destructive">OT compartida con {ot.otrasOC.map((o) => `OC${o.oc} (${o.estado})`).join(', ')}: la entrada se cuenta repetida.</p>}
+        {r.odId && (
+          <button type="button" onClick={() => onVerOT?.(r.odId!)} className="mt-2 text-xs text-primary hover:underline">
+            Ver la OT empaque por empaque
+          </button>
+        )}
+      </div>
+      <div className="p-4 lg:col-span-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Arrumes de la OT (porcionado)</h3>
+        {ot.arrumes.length === 0 ? (
+          <p className="mt-1 text-sm text-muted-foreground">{ot.proceso === 'inyectado' ? 'En inyectado la OT se pistolea etiqueta por etiqueta: no hay arrume.' : 'Sin arrumes registrados.'}</p>
+        ) : (
+          <table className="mt-1 w-full text-sm">
+            <thead className="text-center text-xs text-muted-foreground">
+              <tr className="[&>th]:px-2 [&>th]:py-1 [&>th]:font-semibold">
+                <th>Arrume</th>
+                <th>Bruto</th>
+                <th>Tara canastillas</th>
+                <th>Tara estiba</th>
+                <th>Neto</th>
+                <th>Terminado</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border text-center tabular-nums">
+              {ot.arrumes.map((a) => (
+                <tr key={a.numero} className="[&>td]:px-2 [&>td]:py-1">
+                  <td>{a.numero}</td>
+                  <td>{fmtKg(a.brutoKg)}</td>
+                  <td>{fmtKg(a.taraCanastillasKg)}</td>
+                  <td>{fmtKg(a.taraEstibaKg)}</td>
+                  <td className="font-semibold">{fmtKg(a.netoKg)}</td>
+                  <td>{a.terminadoAt ? fechaHora(a.terminadoAt) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+function Transformacion({ r }: { r: InformeProduccion }) {
+  return (
+    <Card className="overflow-hidden">
+      <h2 className="border-b border-border bg-muted/50 px-4 py-2.5 text-sm font-semibold">
+        Transformación entrada → salida <span className="font-normal text-muted-foreground">· por categoría</span>
+      </h2>
+      <div className="scrollbar-app overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-center text-xs text-muted-foreground">
+            <tr className="[&>th]:px-3 [&>th]:py-2 [&>th]:font-semibold">
+              <th className="text-left">Categoría</th>
+              <th className="text-left">Entró</th>
+              <th>Kg entrada</th>
+              <th className="text-left">Salió</th>
+              <th>Kg salida</th>
+              <th>%</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border text-center tabular-nums">
+            {r.transformacion!.map((x) => (
+              <tr key={x.categoria} className="[&>td]:px-3 [&>td]:py-1.5">
+                <td className="text-left font-medium">{x.categoria}</td>
+                <td className="max-w-64 truncate text-left text-xs" title={x.productosEntrada.join(', ')}>
+                  {x.productosEntrada.join(', ') || '—'}
+                </td>
+                <td>{x.kgEntrada ? fmtKg(x.kgEntrada) : '—'}</td>
+                <td className="max-w-64 truncate text-left text-xs" title={x.productosSalida.join(', ')}>
+                  {x.productosSalida.join(', ') || '—'}
+                </td>
+                <td>{x.kgSalida ? fmtKg(x.kgSalida) : '—'}</td>
+                <td className={cn(x.pct != null && claseRnd({ rendimiento: x.pct, rangoRnd: r.rangoRnd, cerrada: r.cerrada }))}>{x.pct == null ? '—' : `${n1.format(x.pct)} %`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Lo que entró por la OT y lo que salió etiquetado, por categoría del producto: en porcionado el % debe ser ≤ 100 (merma de corte) y en inyectado &gt; 100 (gana salmuera). Una categoría que sale sin haber entrado indica que el producto cambió de familia (p. ej. cogote → carne molida).</p>
+    </Card>
   );
 }
 
@@ -592,7 +694,7 @@ function Salida({ r }: { r: InformeProduccion }) {
                 {s.documentos.map((d) => (
                   <tr key={`${d.tipo}${d.numero}`} className="[&>td]:px-3 [&>td]:py-1.5">
                     <td className="text-left font-medium">
-                      {d.tipo === 'ot' ? `OT${d.numero}` : `DC${d.numero}`} <span className="text-xs font-normal text-muted-foreground">{d.tipo === 'ot' ? 'a proceso' : 'despacho'}{d.estado !== 'activo' ? ` · ${d.estado}` : ''}</span>
+                      {d.tipo === 'ot' ? `OT${d.numero}` : `DC${d.numero}`} <span className="text-xs font-normal text-muted-foreground">{d.tipo === 'ot' ? (d.destino ?? 'a proceso') : 'despacho'}{d.estado !== 'activo' ? ` · ${d.estado}` : ''}</span>
                     </td>
                     <td>{fmtFecha(d.fecha)}</td>
                     <td className="max-w-56 truncate text-left text-xs" title={d.destino ?? ''}>
@@ -644,7 +746,7 @@ function Salida({ r }: { r: InformeProduccion }) {
   );
 }
 
-const ACCION: Record<string, string> = { traslado: 'OD a sala', creada: 'Registrada', preparacion: 'Preparación', etiquetado: 'Etiquetado', eliminadas: 'Eliminadas', inventario: 'Punteo', traslado_proceso: 'A proceso', despacho: 'Despacho', cerrada: 'Cerrada' };
+const ACCION: Record<string, string> = { traslado: 'Traslado a sala', arrume: 'Arrume', traslado_cerrado: 'OT cerrada', creada: 'Registrada', preparacion: 'Preparación', etiquetado: 'Etiquetado', eliminadas: 'Eliminadas', inventario: 'Punteo', traslado_proceso: 'A proceso', despacho: 'Despacho', cerrada: 'Cerrada' };
 
 function Bitacora({ r }: { r: InformeProduccion }) {
   const [todas, setTodas] = useState(false);
