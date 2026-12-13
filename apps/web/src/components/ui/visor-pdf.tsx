@@ -18,12 +18,15 @@ export function VisorPdf({
   cargando,
   titulo,
   contenido,
+  acciones,
   onCerrar,
 }: {
   documento: DocumentoPdf | null;
   cargando: boolean;
   titulo: string;
   contenido?: ReactNode;
+  /** Botones extra en la barra (p. ej. "Guardar en la guía"). */
+  acciones?: ReactNode;
   onCerrar: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -66,6 +69,7 @@ export function VisorPdf({
               <ExternalLink /> <span className="hidden sm:inline">Abrir</span>
             </Button>
           )}
+          {acciones}
           <Button variant="default" size="sm" onClick={descargar} disabled={!documento}>
             <Download /> Descargar
           </Button>

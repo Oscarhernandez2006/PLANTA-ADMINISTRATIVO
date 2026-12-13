@@ -38,3 +38,5 @@ _*.ps1
 _*.sql
 _*.js
 _*.cjs
+
+apps/api/adjuntos/

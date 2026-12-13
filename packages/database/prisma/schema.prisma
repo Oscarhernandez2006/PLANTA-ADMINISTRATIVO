@@ -430,12 +430,35 @@ model PesoCamion {
   updatedAt       DateTime         @updatedAt @map("updated_at") @db.Timestamptz(6)
   deletedAt       DateTime?        @map("deleted_at") @db.Timestamptz(6)
 
+  // Guía ICA: fecha de expedición y vencimiento (digitadas en Editar guía).
+  guiaExpedicion DateTime? @map("guia_expedicion") @db.Date
+  guiaVence      DateTime? @map("guia_vence") @db.Date
+
+  bitacora PesoCamionBitacora[]
+  adjuntos PesoCamionAdjunto[]
+
   @@unique([plantId, date, reference])
   @@index([plantId, status])
   @@index([plantId, pieStatus])
   @@map("peso_camion")
 }
 
+// Bitácora de la guía de movilización (Editar guía 2.0): creada, editada, cerrada… con el
+// detalle legible, el motivo, quién y cuándo.
+model PesoCamionBitacora {
+  id           String   @id @default(uuid()) @db.Uuid
+  pesoCamionId String   @map("peso_camion_id") @db.Uuid
+  accion       String
+  detalle      String
+  motivo       String?
+  userId       String   @map("user_id") @db.Uuid
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  pesoCamion PesoCamion @relation(fields: [pesoCamionId], references: [id], onDelete: Cascade)
+
+  @@index([pesoCamionId, createdAt])
+  @@map("peso_camion_bitacora")
+}
 // Orden de Despacho (O.D.): consecutivo propio por planta (OD0000001).
 model DispatchOrder {
   id               String              @id @default(uuid()) @db.Uuid
@@ -2353,4 +2376,25 @@ model TallerActividad {
 
   @@index([plantId, createdAt])
   @@map("taller_actividad")
+}
+
+// Documento adjunto de la guía (Editar guía 2.0): la guía ICA escaneada en PDF desde el
+// celular/computador, u otro soporte. El archivo vive en disco (ADJUNTOS_DIR), aquí la ficha.
+model PesoCamionAdjunto {
+  id           String    @id @default(uuid()) @db.Uuid
+  pesoCamionId String    @map("peso_camion_id") @db.Uuid
+  nombre       String
+  mime         String
+  bytes        Int
+  paginas      Int?
+  ruta         String
+  descripcion  String?
+  userId       String    @map("user_id") @db.Uuid
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  deletedAt    DateTime? @map("deleted_at") @db.Timestamptz(6)
+
+  pesoCamion PesoCamion @relation(fields: [pesoCamionId], references: [id], onDelete: Cascade)
+
+  @@index([pesoCamionId])
+  @@map("peso_camion_adjunto")
 }

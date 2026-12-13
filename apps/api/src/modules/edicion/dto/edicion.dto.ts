@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayNotEmpty, IsArray, IsIn, IsNumber, IsOptional, IsString, IsUUID, Length, Min, ValidateNested } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 /** Editar guía: la guía no cambia; sí el cliente, la procedencia, el proveedor, el estado y la nota. */
 export class EditarGuiaDto {
@@ -27,6 +27,74 @@ export class EditarGuiaDto {
   @IsString()
   @Length(0, 1000)
   observaciones?: string;
+
+  /* 2.0 */
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  @Length(0, 12)
+  placa?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  @Length(0, 120)
+  conductor?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsInt()
+  @Min(0)
+  @Max(5000)
+  cantidad?: number | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @IsString()
+  @Length(0, 40)
+  referenciaLote?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'La fecha de expedición debe ser AAAA-MM-DD.' })
+  guiaExpedicion?: string | null;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v != null)
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'La fecha de vencimiento debe ser AAAA-MM-DD.' })
+  guiaVence?: string | null;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 300)
+  motivo?: string;
+}
+
+/** Adjunto de la guía (PDF/imagen en base64): la guía escaneada desde el celular o el computador. */
+export class AdjuntoGuiaDto {
+  // `nombre` y `base64` llevan @Matches para que el MayusculasPipe no los toque (el base64 se dañaría).
+  @IsString()
+  @Length(1, 120)
+  @Matches(/^[^\\/:*?"<>|\u0000-\u001f]+$/)
+  nombre!: string;
+
+  @IsIn(['application/pdf', 'image/jpeg', 'image/png'])
+  mime!: string;
+
+  @IsString()
+  @Length(10, 25_000_000)
+  @Matches(/^[A-Za-z0-9+/]+={0,2}$/)
+  base64!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  paginas?: number;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 200)
+  descripcion?: string;
 }
 
 export class PiezaCanalEdicionDto {
