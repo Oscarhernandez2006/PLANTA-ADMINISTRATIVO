@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -62,6 +62,24 @@ export class InformesController {
     return this.trazabilidad.animal(user, codigo);
   }
 
+  /** Buscador 2.0: código, precinto, OB-posición, OB Tturno, OB, guía o BP → animal o lista. */
+  @Get('animal-buscar')
+  animalBuscar(@CurrentUser() user: AuthContext, @Query('q') q: string) {
+    return this.trazabilidad.buscar(user, q ?? '');
+  }
+
+  /** Consulta por lote: varios códigos/precintos → una fila por animal. */
+  @Post('animal-lote')
+  animalLote(@CurrentUser() user: AuthContext, @Body() body: { codigos?: string[] }) {
+    return this.trazabilidad.lote(user, Array.isArray(body?.codigos) ? body.codigos.map(String) : []);
+  }
+
+  /** Enlace público (30 días) de la trazabilidad de un animal. */
+  @Post('animal/:codigo/enlace')
+  animalEnlace(@CurrentUser() user: AuthContext, @Param('codigo') codigo: string) {
+    return this.trazabilidad.enlace(user, codigo);
+  }
+
   /** 01.6 Informe desposte: órdenes de producción entre `desde` y `hasta`, opcionalmente de un cliente. */
   @Get('desposte')
   desposte(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
@@ -94,5 +112,16 @@ export class InformesController {
   @Get('acondicionamiento/:id/embalaje')
   acondicionamientoEmbalaje(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.acond.embalaje(user, id);
+  }
+}
+
+/** Trazabilidad pública: la ve el cliente con el enlace firmado, sin iniciar sesión. */
+@Controller('publico')
+export class TrazabilidadPublicaController {
+  constructor(private readonly trazabilidad: TrazabilidadService) {}
+
+  @Get('trazabilidad/:token')
+  publica(@Param('token') token: string) {
+    return this.trazabilidad.publica(token);
   }
 }

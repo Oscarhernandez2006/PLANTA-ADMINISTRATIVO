@@ -388,6 +388,77 @@ export interface TrazabilidadAnimal {
     orden: { pepProm: number | null; pecProm: number | null; pielProm: number | null; rendimiento: number | null; animalesPesados: number };
     tiempos: { basculaABoxMin: number | null; boxAPielMin: number | null; boxACanalMin: number | null };
   };
+  /* 2.0 */
+  companeros: CompaneroAnimal[];
+  ranking: { rendimiento: Posicion | null; pepKg: Posicion | null; pielKg: Posicion | null };
+  proveedor: { nombre: string; rendimiento: number | null; reses: number; lotes: number } | null;
+  productosDesposte: { op: number; fecha: string | null; estado: string; etiquetas: number; kg: number; productos: { producto: string; etiquetas: number; kg: number }[] }[];
+  avisos: { texto: string; grave: boolean }[];
+}
+
+export interface Posicion {
+  posicion: number;
+  de: number;
+}
+
+export interface CompaneroAnimal {
+  sequence: number;
+  codigo: string;
+  turno: number;
+  tipo: string | null;
+  pepKg: number | null;
+  pecKg: number | null;
+  pielKg: number | null;
+  rendimiento: number | null;
+  situacion: string;
+  actual: boolean;
+}
+
+/** Fila de una lista de animales (búsqueda por OB/guía/BP o consulta por lote). */
+export interface FilaAnimalLista {
+  codigo: string;
+  ob: number;
+  fecha: string;
+  cliente: string;
+  sequence: number;
+  turno: number;
+  guia: string | null;
+  tipo: string | null;
+  proveedor: string | null;
+  pepKg: number | null;
+  pecKg: number | null;
+  pielKg: number | null;
+  rendimiento: number | null;
+  situacion: string;
+}
+
+export type ResultadoBusqueda = { tipo: 'animal'; codigo: string } | { tipo: 'lista'; titulo: string; animales: FilaAnimalLista[] };
+
+export async function buscarAnimal(q: string) {
+  return (await api.get<ResultadoBusqueda>('/informes/animal-buscar', { params: { q } })).data;
+}
+
+export type FilaLote = { entrada: string; error: string } | ({ entrada: string; error: null } & FilaAnimalLista);
+
+export function useLoteAnimales() {
+  return useMutation({ mutationFn: async (codigos: string[]) => (await api.post<{ filas: FilaLote[] }>('/informes/animal-lote', { codigos })).data });
+}
+
+export function useEnlaceAnimal() {
+  return useMutation({ mutationFn: async (codigo: string) => (await api.post<{ token: string; codigo: string; vence: string }>(`/informes/animal/${codigo}/enlace`)).data });
+}
+
+export interface TrazabilidadPublica {
+  codigo: string;
+  orden: { reference: number; date: string; cliente: string };
+  identidad: { tipo: string | null; canalTipo: CanalTipo | null; guia: string | null; procedencia: string | null; proveedor: string | null; situacion: string; turno: number | null };
+  pasos: { etapa: string; at: string | null; estado: PasoTrazabilidad['estado']; datos: { etiqueta: string; valor: string }[] }[];
+  piezas: { nombre: string; precinto: string; pesoKg: number; pesadaAt: string | null; situacion: string }[];
+  resumen: { pepKg: number | null; pecKg: number | null; pielKg: number | null; rendimiento: number | null };
+}
+
+export function useTrazabilidadPublica(token: string) {
+  return useQuery({ queryKey: ['publico', 'trazabilidad', token], queryFn: async () => (await api.get<TrazabilidadPublica>(`/publico/trazabilidad/${token}`)).data, enabled: !!token, retry: false });
 }
 
 /** Código del animal (8 dígitos) o precinto de la canal ({lote}-{turno}{1|2|3}{I|D}). */

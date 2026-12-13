@@ -173,3 +173,14 @@ main table th,
 main table td {
   white-space: nowrap;
 }
+
+/* Reimprimir precinto (Consultar por número de animal): al imprimir solo salen las etiquetas a tamaño real. */
+@media print {
+  body.imprimir-precinto #root > * {
+    display: none !important;
+  }
+  body.imprimir-precinto #precinto-print {
+    display: block !important;
+    padding: 8mm;
+  }
+}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Barcode, ChevronLeft, ChevronRight, FileText, LoaderCircle, Search } from 'lucide-react';
+import { Barcode, ChevronLeft, ChevronRight, ClipboardList, FileText, LoaderCircle, Search } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -9,7 +9,8 @@ import { cn } from '@/lib/utils';
 import { fmtMin } from '@/features/dashboard/formato';
 import { useAuth } from '@/features/auth/auth-context';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
-import { ES_BUSQUEDA_ANIMAL, useTrazabilidadAnimal, type PasoTrazabilidad, type PiezaTrazabilidad, type TrazabilidadAnimal } from './api';
+import { buscarAnimal, useTrazabilidadAnimal, type PasoTrazabilidad, type PiezaTrazabilidad, type ResultadoBusqueda, type TrazabilidadAnimal } from './api';
+import { Acciones, Avisos, BotonEscanear, Companeros, ConsultaLote, guardarReciente, leerRecientes, ListaAnimales, PosicionTexto, PrecintosParaImprimir, ProductosDesposte, ProveedorRef, SemaforoRnd } from './ConsultarAnimalExtras';
 import { generarFichaAnimalPdf } from './ficha-animal-export';
 import { PrecintoPreview, type DatosPrecinto } from '@/components/PrecintoPreview';
 
@@ -19,7 +20,6 @@ import { PrecintoPreview, type DatosPrecinto } from '@/components/PrecintoPrevie
  * hora y el operario de cada paso, los pesos frente al promedio de su orden y una ficha PDF. */
 
 const fmtKg = (n: number | null | undefined, dec = 1) => (n == null ? '—' : `${n.toLocaleString('en-US', { minimumFractionDigits: dec, maximumFractionDigits: dec })} kg`);
-const fmtPct = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} %`);
 const fmtFecha = (f: string) => {
   const [y, m, d] = f.split('-').map(Number);
   return new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(y, m - 1, d));
@@ -33,20 +33,55 @@ export function ConsultarAnimalPage() {
   const [texto, setTexto] = useState(codigo);
   const { data, isFetching, isError, error } = useTrazabilidadAnimal(codigo);
   const { user } = useAuth();
-  const valido = ES_BUSQUEDA_ANIMAL.test(texto.trim().toUpperCase());
+  const valido = texto.trim().length >= 2;
+  const [lista, setLista] = useState<Extract<ResultadoBusqueda, { tipo: 'lista' }> | null>(null);
+  const [errorBusqueda, setErrorBusqueda] = useState<string | null>(null);
+  const [buscando, setBuscando] = useState(false);
+  const [recientes, setRecientes] = useState<string[]>(leerRecientes);
+  const [lote, setLote] = useState(false);
 
   const ir = useCallback(
     (c: string) => {
       setTexto(c);
       setParams({ codigo: c });
+      setRecientes(guardarReciente(c));
     },
     [setParams],
   );
+  // Buscador 2.0: lo que escriba el usuario (código, precinto, OB28-3, OB28 T22, OB28, guía, BP) lo resuelve el servidor.
+  const resolver = useCallback(
+    async (q: string) => {
+      setErrorBusqueda(null);
+      setBuscando(true);
+      try {
+        const r = await buscarAnimal(q);
+        if (r.tipo === 'animal') {
+          setLista(null);
+          ir(r.codigo);
+        } else setLista(r);
+      } catch (e) {
+        setErrorBusqueda(mensajeError(e, 'No se pudo buscar.'));
+      } finally {
+        setBuscando(false);
+      }
+    },
+    [ir],
+  );
   const buscar = (e: React.FormEvent) => {
     e.preventDefault();
-    if (valido) ir(texto.trim().toUpperCase());
+    if (valido) void resolver(texto.trim().toUpperCase());
   };
   useEffect(() => setTexto(codigo), [codigo]);
+  // ← → recorren los compañeros de la orden.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!data || (e.target as HTMLElement)?.tagName === 'INPUT' || (e.target as HTMLElement)?.tagName === 'TEXTAREA') return;
+      if (e.key === 'ArrowLeft' && data.vecinos.anterior) ir(data.vecinos.anterior);
+      if (e.key === 'ArrowRight' && data.vecinos.siguiente) ir(data.vecinos.siguiente);
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [data, ir]);
 
   // Ficha PDF en el visor antes de descargar.
   const [pdf, setPdf] = useState<(DocumentoPdf & { titulo: string }) | null>(null);
@@ -89,17 +124,39 @@ export function ConsultarAnimalPage() {
             <span className="inline-flex items-center gap-1">
               <Barcode className="size-3.5" /> Código del animal o precinto
             </span>
-            <Input value={texto} onChange={(e) => setTexto(e.target.value.toUpperCase().replace(/[^0-9ID-]/g, '').slice(0, 16))} autoFocus placeholder="Ej. 26500029 o 21-292I" aria-describedby="ayuda-codigo" className="w-full font-mono text-base tracking-wider sm:w-60" />
+            <Input value={texto} onChange={(e) => setTexto(e.target.value.toUpperCase().slice(0, 40))} autoFocus placeholder="26500029 · 21-292I · OB28-3 · OB28 T22 · guía · BP12" aria-describedby="ayuda-codigo" className="w-full font-mono text-base tracking-wider sm:w-80" />
           </label>
-          <Button type="submit" disabled={!valido || isFetching} className="h-9">
-            {isFetching ? <LoaderCircle className="animate-spin" /> : <Search />}
+          <Button type="submit" disabled={!valido || isFetching || buscando} className="h-9">
+            {isFetching || buscando ? <LoaderCircle className="animate-spin" /> : <Search />}
             Buscar
           </Button>
+          <BotonEscanear onLeido={(v) => { setTexto(v); void resolver(v); }} />
+          <Button type="button" variant={lote ? 'default' : 'outline'} className="h-9" onClick={() => setLote((v) => !v)} title="Consultar varios códigos a la vez">
+            <ClipboardList /> Por lote
+          </Button>
           <p id="ayuda-codigo" className="basis-full text-xs text-muted-foreground">
-            Código del tiquete de báscula en pie (año + semana + número semanal) o el precinto que lleva la canal (lote-turno, el que se pistolea en cava).
+            Código del tiquete de báscula en pie, precinto de la canal, <b>OB28-3</b> (posición en la orden), <b>OB28 T22</b> (turno), <b>OB28</b> o la <b>guía</b> (lista de animales), <b>BP12</b> (báscula en pie). En el celular, escanea el QR del precinto.
           </p>
+          {errorBusqueda && (
+            <p role="alert" className="basis-full text-sm text-destructive">
+              {errorBusqueda}
+            </p>
+          )}
+          {recientes.length > 0 && (
+            <div className="flex basis-full flex-wrap items-center gap-1.5 text-xs">
+              <span className="text-muted-foreground">Recientes:</span>
+              {recientes.map((r) => (
+                <button key={r} type="button" onClick={() => ir(r)} className={cn('rounded-full border px-2 py-0.5 font-mono', r === codigo ? 'border-primary bg-primary text-primary-foreground' : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground')}>
+                  {r}
+                </button>
+              ))}
+            </div>
+          )}
         </form>
       </Card>
+
+      {lote && <ConsultaLote onCerrar={() => setLote(false)} />}
+      {lista && <ListaAnimales titulo={lista.titulo} animales={lista.animales} onCerrar={() => setLista(null)} />}
 
       {isError && (
         <Card className="px-5 py-6 text-sm text-destructive" role="alert">
@@ -110,7 +167,10 @@ export function ConsultarAnimalPage() {
       {data && (
         <>
           <Identidad t={data} onIr={ir} onFicha={() => void verFicha()} generando={generando} />
+          <Avisos avisos={data.avisos} />
+          <Companeros t={data} />
           {data.piezas.length > 0 && data.identidad.canalTipo && <Precintos t={data} />}
+          <ProductosDesposte t={data} />
           <div className="grid gap-5 lg:grid-cols-[minmax(0,3fr)_minmax(18rem,2fr)]">
             <Card className="p-4 sm:p-5">
               <h2 className="mb-4 text-sm font-semibold">Recorrido en planta</h2>
@@ -186,8 +246,15 @@ function Identidad({ t, onIr, onFicha, generando }: { t: TrazabilidadAnimal; onI
         <span className="text-muted-foreground">Situación actual: </span>
         <span className="font-semibold">{i.situacion}</span>
       </p>
+      <Acciones t={t} />
     </Card>
   );
+}
+
+function datosPrecinto(t: TrazabilidadAnimal, p: PiezaTrazabilidad): DatosPrecinto {
+  const [y, m, d] = t.orden.date.split('-');
+  const i = t.identidad;
+  return { fechaSacrificio: `${d}/${m}/${y}`, lote: t.orden.reference, guia: t.orden.guias.join(', ') || '—', expendio: i.expendio ?? '', cliente: t.orden.cliente, tipoAnimal: i.tipo ?? '—', ref: i.turno ?? 0, turno: i.turno ?? 0, pesoKg: p.pesoKg, canalTipo: i.canalTipo!, pieza: p.pieza, codigo: p.precinto };
 }
 
 function Precintos({ t }: { t: TrazabilidadAnimal }) {
@@ -197,6 +264,7 @@ function Precintos({ t }: { t: TrazabilidadAnimal }) {
     <Card className="p-4 sm:p-5">
       <h2 className="text-sm font-semibold">{t.piezas.length > 1 ? 'Precintos impresos en Canal Caliente' : 'Precinto impreso en Canal Caliente'}</h2>
       <p className="mb-3 text-xs text-muted-foreground">Tal como salió de la impresora al pesar la canal; el código del QR y de las barras es el que se pistolea en cava y despacho.</p>
+      <PrecintosParaImprimir datos={t.piezas.map((p) => datosPrecinto(t, p))} />
       <ul className="flex flex-col gap-3">
         {t.piezas.map((p) => {
           const datos: DatosPrecinto = {
@@ -273,11 +341,11 @@ function Delta({ valor, referencia, unidad = 'kg' }: { valor: number | null; ref
 
 function Resumen({ t }: { t: TrazabilidadAnimal }) {
   const r = t.resumen;
-  const filas: { etiqueta: string; valor: string; delta?: React.ReactNode; destacado?: boolean }[] = [
-    { etiqueta: 'Peso en pie', valor: fmtKg(r.pepKg, 2), delta: <Delta valor={r.pepKg} referencia={r.orden.pepProm} /> },
+  const filas: { etiqueta: string; valor: React.ReactNode; delta?: React.ReactNode; destacado?: boolean }[] = [
+    { etiqueta: 'Peso en pie', valor: fmtKg(r.pepKg, 2), delta: <><Delta valor={r.pepKg} referencia={r.orden.pepProm} /> <PosicionTexto p={t.ranking.pepKg} /></> },
     { etiqueta: 'Peso en caliente', valor: fmtKg(r.pecKg), delta: <Delta valor={r.pecKg} referencia={r.orden.pecProm} />, destacado: true },
-    { etiqueta: 'Rendimiento', valor: fmtPct(r.rendimiento), delta: r.rendimiento != null && r.orden.rendimiento != null ? <span className="text-xs text-muted-foreground">{`${r.rendimiento - r.orden.rendimiento >= 0 ? '+' : '−'}${Math.abs(r.rendimiento - r.orden.rendimiento).toFixed(1)} pts vs. la orden`}</span> : null },
-    { etiqueta: 'Piel', valor: fmtKg(r.pielKg), delta: <Delta valor={r.pielKg} referencia={r.orden.pielProm} /> },
+    { etiqueta: 'Rendimiento', valor: <SemaforoRnd v={r.rendimiento} ref={r.orden.rendimiento} />, delta: <>{r.rendimiento != null && r.orden.rendimiento != null && <span className="text-xs text-muted-foreground">{`${r.rendimiento - r.orden.rendimiento >= 0 ? '+' : '−'}${Math.abs(r.rendimiento - r.orden.rendimiento).toFixed(1)} pts vs. la orden`}</span>} <PosicionTexto p={t.ranking.rendimiento} /></> },
+    { etiqueta: 'Piel', valor: fmtKg(r.pielKg), delta: <><Delta valor={r.pielKg} referencia={r.orden.pielProm} /> <PosicionTexto p={t.ranking.pielKg} /></> },
     { etiqueta: 'Peso en frío', valor: r.pecfKg == null ? 'Sin pesar' : fmtKg(r.pecfKg), delta: r.mermaFrioKg != null ? <span className="text-xs text-muted-foreground">merma {fmtKg(r.mermaFrioKg)}</span> : null },
   ];
   const tiempos = [
@@ -301,6 +369,9 @@ function Resumen({ t }: { t: TrazabilidadAnimal }) {
           </div>
         ))}
       </dl>
+      <div className="mt-3">
+        <ProveedorRef t={t} />
+      </div>
       <h2 className="mb-2 mt-4 text-sm font-semibold">Tiempos</h2>
       <dl className="grid grid-cols-3 gap-2">
         {tiempos.map(([et, m]) => (

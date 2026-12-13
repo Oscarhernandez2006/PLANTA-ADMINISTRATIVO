@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import type { CanalPiezaTipo } from '@prisma/client';
 import { precintoDe } from '../../common/precinto';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -37,10 +38,16 @@ export class TrazabilidadService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly informes: InformesService,
+    private readonly jwt: JwtService,
   ) {}
 
   async animal(ctx: AuthContext, entrada: string) {
     await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ANIMAL);
+    return this.construir(ctx, entrada);
+  }
+
+  /** Arma la trazabilidad sin validar el módulo (la usa el enlace público). */
+  private async construir(ctx: AuthContext, entrada: string) {
     const texto = entrada.trim().toUpperCase();
     // El mismo buscador acepta el código del animal (AASSTTTT) o el precinto de la canal
     // ({lote}-{turno}{1|2|3}{I|D}), que es el "brazalete" que lleva pegada la pieza.
@@ -287,8 +294,82 @@ export class TrazabilidadService {
 
     if (!a && !pie) throw new NotFoundException(`El código ${codigo} corresponde al animal ${ubic.sequence} de la OB${detalle.reference}, pero no tiene registro en Peso en Pie ni en Sacrificio.`);
 
+    // ---- Compañeros de orden y posición del animal (2.0) ----
+    const companeros = detalle.animales.map((x) => ({
+      sequence: x.sequence,
+      codigo: x.codigo,
+      turno: x.turno,
+      tipo: x.tipo,
+      pepKg: x.pepKg,
+      pecKg: x.pecKg,
+      pielKg: x.pielKg,
+      rendimiento: x.rendimiento,
+      situacion: x.ordenDespacho ? `Despachada ${x.ordenDespacho}` : x.pecKg != null ? 'Canal pesada' : 'Sacrificado',
+      actual: x.sequence === ubic.sequence,
+    }));
+    const posicionDe = (clave: 'rendimiento' | 'pepKg' | 'pielKg') => {
+      const vals = detalle.animales.map((x) => x[clave]).filter((v): v is number => v != null).sort((x, y) => y - x);
+      const mio = a?.[clave] ?? null;
+      return mio == null || !vals.length ? null : { posicion: vals.findIndex((v) => v <= mio) + 1, de: vals.length };
+    };
+    const ranking = { rendimiento: posicionDe('rendimiento'), pepKg: posicionDe('pepKg'), pielKg: posicionDe('pielKg') };
+
+    // ---- Histórico del proveedor (120 días) ----
+    const proveedorNombre = camion?.proveedor ?? pie?.proveedor ?? a?.proveedor ?? null;
+    const hist = proveedorNombre
+      ? await this.prisma.$queryRaw<{ rnd: number | null; reses: number; lotes: number }[]>`
+          select (sum(h.peso_caliente_kg) / nullif(sum(h.peso_pie_kg), 0) * 100)::float rnd, coalesce(sum(h.novillo + h.novilla + h.vaca + h.toro + h.bufalo), 0)::int reses, count(*)::int lotes
+          from historico_beneficio h
+          where h.plant_id = ${ctx.plantId}::uuid and h.deleted_at is null and h.proveedor = ${proveedorNombre}
+            and h.fecha >= current_date - 120 and h.peso_pie_kg > 0 and h.peso_caliente_kg > 0`
+      : [];
+    const proveedor = proveedorNombre ? { nombre: proveedorNombre, rendimiento: hist[0]?.rnd == null ? null : r1(Number(hist[0].rnd)), reses: Number(hist[0]?.reses ?? 0), lotes: Number(hist[0]?.lotes ?? 0) } : null;
+
+    // ---- Productos del desposte de las OP donde entró la canal (por OP, no por canal) ----
+    const opIds = [...new Set(piezasOrd.flatMap((p) => p.despacho?.dispatchOrder.productionOrders.map((op) => op.opNumber) ?? []))];
+    const ops = opIds.length ? await this.prisma.productionOrder.findMany({ where: { plantId: ctx.plantId, opNumber: { in: opIds } }, select: { id: true, opNumber: true, processDate: true, status: true, cerradaAt: true } }) : [];
+    const productosDesposte = [] as { op: number; fecha: string | null; estado: string; etiquetas: number; kg: number; productos: { producto: string; etiquetas: number; kg: number }[] }[];
+    for (const op of ops) {
+      const grupos = await this.prisma.rotuladoEtiqueta.groupBy({ by: ['productId'], where: { productionOrderId: op.id }, _count: { _all: true }, _sum: { netoKg: true } });
+      const prods = grupos.length ? await this.prisma.product.findMany({ where: { id: { in: grupos.map((g) => g.productId) } }, select: { id: true, nombre: true } }) : [];
+      const nombreProd = new Map(prods.map((x) => [x.id, x.nombre]));
+      const productos = grupos.map((g) => ({ producto: nombreProd.get(g.productId) ?? '—', etiquetas: g._count._all, kg: r1(Number(g._sum.netoKg ?? 0)) })).sort((x, y) => y.kg - x.kg);
+      productosDesposte.push({ op: op.opNumber, fecha: fecha(op.processDate), estado: op.cerradaAt ? 'cerrada' : op.status, etiquetas: productos.reduce((s, x) => s + x.etiquetas, 0), kg: r1(productos.reduce((s, x) => s + x.kg, 0)), productos });
+    }
+
+    // ---- Avisos de trazabilidad ----
+    const avisos: { texto: string; grave: boolean }[] = [];
+    const tBox = resumen.tiempos.basculaABoxMin;
+    if (tBox != null && tBox > 24 * 60) avisos.push({ texto: `Pasaron ${Math.round(tBox / 60)} h entre la báscula en pie y el box (lo normal es el mismo día).`, grave: false });
+    if (resumen.tiempos.boxACanalMin != null && resumen.tiempos.boxACanalMin > 90) avisos.push({ texto: `Pasaron ${resumen.tiempos.boxACanalMin} min entre el box y el pesaje de la canal (más de 90).`, grave: false });
+    if (resumen.tiempos.boxACanalMin != null && resumen.tiempos.boxACanalMin < 0) avisos.push({ texto: 'La canal aparece pesada antes de la hora del box: revisar relojes o digitación.', grave: true });
+    for (const s of pendientes.filter((x) => x.estado === 'sin_registro')) avisos.push({ texto: `Sin registro: ${s.etapa}.`, grave: true });
+    if (pie?.tipoPesaje === 'promediado') avisos.push({ texto: 'Peso en pie promediado (la guía se pesó por lote): el rendimiento individual es estimado.', grave: false });
+    if ((evento?.pielEdiciones.length ?? 0) > 0) avisos.push({ texto: `El peso de la piel fue corregido ${evento!.pielEdiciones.length} ${evento!.pielEdiciones.length === 1 ? 'vez' : 'veces'}.`, grave: false });
+    const correccionesCanal = piezasOrd.reduce((s, p) => s + p.ediciones.length, 0);
+    if (correccionesCanal > 0) avisos.push({ texto: `La canal tiene ${correccionesCanal} ${correccionesCanal === 1 ? 'corrección' : 'correcciones'} registradas.`, grave: false });
+    if (a && a.rendimiento != null && (a.rendimiento < 45 || a.rendimiento > 62)) avisos.push({ texto: `Rendimiento ${a.rendimiento.toFixed(1)} % fuera de 45–62 %.`, grave: a.rendimiento < 40 || a.rendimiento > 70 });
+    if (a && a.pielKg != null && a.pepKg && (a.pielKg / a.pepKg < 0.05 || a.pielKg / a.pepKg > 0.11)) avisos.push({ texto: `Piel ${((a.pielKg / a.pepKg) * 100).toFixed(1)} % del peso en pie (lo normal es 5–11 %).`, grave: false });
+    if (evento?.canalTipo === 'media_canal' && piezasOrd.length === 1) avisos.push({ texto: 'Media canal sin su pareja pesada.', grave: true });
+    for (const pz of piezas) {
+      if (!pz.salida && !pz.cava) avisos.push({ texto: `${pz.nombre}: pesada sin cava registrada.`, grave: false });
+      if (!pz.salida && pz.pesadaAt) {
+        const dias = Math.floor((Date.now() - new Date(pz.pesadaAt).getTime()) / 86_400_000);
+        if (dias >= 3) avisos.push({ texto: `${pz.nombre}: ${dias} días en cava sin despachar.`, grave: dias >= 7 });
+      }
+    }
+    if (piezasOrd.length) {
+      const repetidos = await this.prisma.canalPieza.count({ where: { evento: { ordenBeneficio: { plantId: ctx.plantId, reference: detalle.reference } }, turno: a?.turno ?? -1, pieza: { in: piezasOrd.map((p) => p.pieza) }, id: { notIn: piezasOrd.map((p) => p.id) } } });
+      if (repetidos > 0) avisos.push({ texto: 'Hay otra pieza en la misma orden con el mismo turno: precinto repetido.', grave: true });
+    }
+
     return {
       codigo,
+      companeros,
+      ranking,
+      proveedor,
+      productosDesposte,
+      avisos,
       precinto: texto !== codigo ? texto : null,
       orden,
       sequence: ubic.sequence,
@@ -310,6 +391,133 @@ export class TrazabilidadService {
       pasos: [...hechos, ...pendientes],
       piezas,
       resumen,
+    };
+  }
+
+  /**
+   * Buscador 2.0: resuelve lo que escriba el usuario a un animal o a una lista de animales.
+   * Acepta código (AASSTTTT), precinto (lote-turno…), `OB28-3` (posición en la orden),
+   * `OB28 T22` (turno del día), guía de movilización (letras y números, ≥ 10) y `BP123`.
+   */
+  async buscar(ctx: AuthContext, entrada: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ANIMAL);
+    const q = entrada.trim().toUpperCase().replace(/\s+/g, ' ');
+    if (!q) throw new BadRequestException('Escribe qué buscar.');
+    if (/^\d{8}$/.test(q)) return { tipo: 'animal' as const, codigo: q };
+    let m = /^OB\s?(\d{1,7})\s?[-/ ]\s?(\d{1,4})$/.exec(q) ?? /^OB\s?(\d{1,7})\s?P\s?(\d{1,4})$/.exec(q);
+    if (m) {
+      const detalle = await this.informes.detalleOrden(ctx, m[1]);
+      const an = detalle.animales.find((x) => x.sequence === Number(m![2]));
+      if (!an) throw new NotFoundException(`La OB${m[1]} no tiene animal en la posición ${m[2]} (tiene ${detalle.animalCount}).`);
+      return { tipo: 'animal' as const, codigo: an.codigo };
+    }
+    m = /^OB\s?(\d{1,7})\s?T\s?(\d{1,4})$/.exec(q);
+    if (m) {
+      const detalle = await this.informes.detalleOrden(ctx, m[1]);
+      const an = detalle.animales.find((x) => x.turno === Number(m![2]));
+      if (!an) throw new NotFoundException(`En la OB${m[1]} no hay ningún animal con turno ${m[2]}.`);
+      return { tipo: 'animal' as const, codigo: an.codigo };
+    }
+    m = /^OB\s?(\d{1,7})$/.exec(q);
+    if (m) return this.listaDeOrden(ctx, Number(m[1]));
+    m = /^BP\s?(\d{1,7})$/.exec(q);
+    if (m) {
+      const pie = await this.prisma.pesoEnPie.findFirst({ where: { plantId: ctx.plantId, deletedAt: null, bpReference: Number(m[1]) }, select: { guia: true } });
+      if (!pie?.guia) throw new NotFoundException(`No hay báscula en pie BP${m[1]}.`);
+      return this.listaDeGuia(ctx, pie.guia, `BP${m[1]} · guía ${pie.guia}`);
+    }
+    if (/^\d{1,7}-\d{1,5}[123][ID]?$/.test(q)) return { tipo: 'animal' as const, codigo: await this.codigoDesdePrecinto(ctx, q) };
+    if (/^[A-Z0-9-]{8,}$/.test(q) && /[A-Z]/.test(q)) return this.listaDeGuia(ctx, q, `Guía ${q}`);
+    throw new BadRequestException('No reconozco lo que escribiste. Prueba con el código del animal (26500029), el precinto (21-292I), OB28-3 (posición), OB28 T22 (turno), OB28, la guía o BP123.');
+  }
+
+  private async listaDeOrden(ctx: AuthContext, reference: number) {
+    const detalle = await this.informes.detalleOrden(ctx, String(reference));
+    return { tipo: 'lista' as const, titulo: `OB${reference} · ${detalle.cliente} · ${detalle.date}`, animales: this.filasLista(detalle) };
+  }
+
+  private async listaDeGuia(ctx: AuthContext, guia: string, titulo: string) {
+    const ordenes = await this.prisma.ordenBeneficio.findMany({ where: { plantId: ctx.plantId, deletedAt: null, guias: { has: guia } }, orderBy: { reference: 'asc' }, select: { reference: true } });
+    if (!ordenes.length) {
+      const pie = await this.prisma.pesoEnPie.count({ where: { plantId: ctx.plantId, deletedAt: null, guia } });
+      throw new NotFoundException(pie ? `La guía ${guia} tiene ${pie} animales en Peso en Pie pero todavía no tiene orden de beneficio.` : `No hay ninguna guía ${guia}.`);
+    }
+    const animales = [] as ReturnType<TrazabilidadService['filasLista']>;
+    for (const o of ordenes) animales.push(...this.filasLista(await this.informes.detalleOrden(ctx, String(o.reference))).filter((x) => x.guia === guia));
+    return { tipo: 'lista' as const, titulo: `${titulo} · ${ordenes.map((o) => `OB${o.reference}`).join(', ')}`, animales };
+  }
+
+  private filasLista(detalle: Awaited<ReturnType<InformesService['detalleOrden']>>) {
+    return detalle.animales.map((x) => ({
+      codigo: x.codigo,
+      ob: detalle.reference,
+      fecha: detalle.date,
+      cliente: detalle.cliente,
+      sequence: x.sequence,
+      turno: x.turno,
+      guia: x.guia,
+      tipo: x.tipo,
+      proveedor: x.proveedor,
+      pepKg: x.pepKg,
+      pecKg: x.pecKg,
+      pielKg: x.pielKg,
+      rendimiento: x.rendimiento,
+      situacion: x.ordenDespacho ? `Despachada ${x.ordenDespacho}${x.clienteDespacho ? ` · ${x.clienteDespacho}` : ''}` : x.pecKg != null ? 'Canal pesada' : 'Sacrificado',
+    }));
+  }
+
+  /** Consulta por lote: varios códigos (o precintos) a la vez → una fila por animal, en el orden pedido. */
+  async lote(ctx: AuthContext, entradas: string[]) {
+    await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ANIMAL);
+    const lista = [...new Set(entradas.map((e) => e.trim().toUpperCase()).filter(Boolean))].slice(0, 200);
+    if (!lista.length) throw new BadRequestException('Pega al menos un código.');
+    const cacheOB = new Map<number, Awaited<ReturnType<InformesService['detalleOrden']>>>();
+    const filas: ({ entrada: string; error: string } | ({ entrada: string; error: null } & ReturnType<TrazabilidadService['filasLista']>[number]))[] = [];
+    for (const entrada of lista) {
+      try {
+        const codigo = /^\d{8}$/.test(entrada) ? entrada : await this.codigoDesdePrecinto(ctx, entrada);
+        const ubic = await this.informes.ubicarAnimal(ctx, codigo);
+        let detalle = cacheOB.get(ubic.reference);
+        if (!detalle) cacheOB.set(ubic.reference, (detalle = await this.informes.detalleOrden(ctx, String(ubic.reference))));
+        const fila = this.filasLista(detalle).find((x) => x.sequence === ubic.sequence);
+        if (!fila) filas.push({ entrada, error: `Animal ${ubic.sequence} de la OB${ubic.reference} sin registro.` });
+        else filas.push({ entrada, error: null, ...fila });
+      } catch (e) {
+        const r = (e as { response?: { message?: string } }).response?.message ?? (e as Error).message;
+        filas.push({ entrada, error: String(r) });
+      }
+    }
+    return { filas };
+  }
+
+  /** Enlace público (30 días) para que el cliente vea la trazabilidad del animal sin usuario. */
+  async enlace(ctx: AuthContext, codigo: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_CONSULTAR_ANIMAL);
+    const t = await this.animal(ctx, codigo);
+    const token = this.jwt.sign({ t: 'traz', c: t.codigo, p: ctx.plantId }, { expiresIn: '30d' });
+    return { token, codigo: t.codigo, vence: new Date(Date.now() + 30 * 86_400_000).toISOString() };
+  }
+
+  /** Vista pública reducida: sin operarios, sin precios, sin datos de otros animales. */
+  async publica(token: string) {
+    let datos: { t?: string; c?: string; p?: string };
+    try {
+      datos = this.jwt.verify(token);
+    } catch {
+      throw new UnauthorizedException('El enlace no es válido o ya venció.');
+    }
+    if (datos.t !== 'traz' || !datos.c || !datos.p) throw new UnauthorizedException('El enlace no es válido.');
+    const planta = await this.prisma.appUser.findFirst({ where: { plantId: datos.p, active: true }, select: { id: true, role: true } });
+    if (!planta) throw new UnauthorizedException('El enlace no es válido.');
+    // Se consulta con un contexto "de sistema" de la planta: los permisos de módulo no aplican al enlace.
+    const t = await this.construir({ userId: planta.id, plantId: datos.p, role: planta.role }, datos.c);
+    return {
+      codigo: t.codigo,
+      orden: { reference: t.orden.reference, date: t.orden.date, cliente: t.orden.cliente },
+      identidad: { tipo: t.identidad.tipo, canalTipo: t.identidad.canalTipo, guia: t.identidad.guia, procedencia: t.identidad.procedencia, proveedor: t.identidad.proveedor, situacion: t.identidad.situacion, turno: t.identidad.turno },
+      pasos: t.pasos.filter((p) => !/^Corrección/.test(p.etapa)).map((p) => ({ etapa: p.etapa, at: p.at, estado: p.estado, datos: p.datos.filter((d) => !/observaci|consecutivo|placa|corregid|correcci/i.test(d.etiqueta)) })),
+      piezas: t.piezas.map((p) => ({ nombre: p.nombre, precinto: p.precinto, pesoKg: p.pesoKg, pesadaAt: p.pesadaAt, situacion: p.situacion })),
+      resumen: { pepKg: t.resumen.pepKg, pecKg: t.resumen.pecKg, pielKg: t.resumen.pielKg, rendimiento: t.resumen.rendimiento },
     };
   }
 

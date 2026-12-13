@@ -53,6 +53,7 @@ import { EditarOrdenPage } from './features/ordenes-beneficio/EditarOrdenPage';
 import { MoverAnimalesListaPage, MoverAnimalesPage } from './features/ordenes-beneficio/MoverAnimalesPage';
 import { EditarGuiaPage, GuiasPage } from './features/edicion/GuiasPage';
 import { CanalCalienteListaPage, EditarCanalCalientePage } from './features/edicion/CanalCalientePage';
+import { TrazabilidadPublicaPage } from './features/informes/TrazabilidadPublicaPage';
 
 // Rutas del administrativo. Cada módulo que se migre desde PLANTA agrega aquí su ruta
 // y su entrada en components/layout/nav-config.tsx.
@@ -160,6 +161,9 @@ function Splash() {
 
 function Gate() {
   const { user, loading, showWelcome, dismissWelcome } = useAuth();
+  // Enlace público de trazabilidad (/t/<token>): se ve sin iniciar sesión.
+  const publico = /^\/t\/[^/]+/.exec(window.location.pathname);
+  if (publico) return <TrazabilidadPublicaPage token={decodeURIComponent(window.location.pathname.slice(3))} />;
   if (loading) return <Splash />;
   if (!user) return <LoginPage />;
   if (showWelcome) return <WelcomeScreen onDone={dismissWelcome} />;
