@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsBoolean, IsDateString, IsIn, IsInt, IsOptional, IsString, IsUUID, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
 
 /** Asignar (o reemplazar) la cantidad de canales de una tienda en la preparación de la OP. */
 export class AsignarTiendaDto {
@@ -89,9 +89,10 @@ export class EditarOrdenProduccionDto {
   @IsUUID('4', { message: 'Selecciona el cliente.' })
   clienteId?: string;
 
+  /** Estado de la orden: activo = abierta; facturado = cerrada (igual que la estación); inactivo se acepta por compatibilidad y equivale a cerrada. */
   @IsOptional()
-  @IsIn(['activo', 'inactivo'])
-  status?: 'activo' | 'inactivo';
+  @IsIn(['activo', 'facturado', 'inactivo'])
+  status?: 'activo' | 'facturado' | 'inactivo';
 
   @IsOptional()
   @IsIn(['inyectado', 'porcionado'])
@@ -107,9 +108,69 @@ export class EditarOrdenProduccionDto {
   @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
   fechaSacrificio?: string | null;
 
-  /** Motivo opcional (queda en la bitácora de la orden). */
+  /** Fecha de proceso (YYYY-MM-DD), a lo sumo un día antes o después de la de registro. */
+  @IsOptional()
+  @IsDateString({}, { message: 'La fecha de proceso no es válida.' })
+  processDate?: string;
+
+  /** Acondicionamiento: poner la OT en el mismo tipo (porcionado/inyectado) que la OC. */
+  @IsOptional()
+  @IsBoolean()
+  alinearOT?: boolean;
+
+  /** Acondicionamiento: sacar la OC de una OT compartida abriéndole una OT propia (solo sin etiquetas). */
+  @IsOptional()
+  @IsBoolean()
+  otPropia?: boolean;
+
+  /** Al cerrar: cerrar también las canastillas con producto que sigan abiertas. */
+  @IsOptional()
+  @IsBoolean()
+  cerrarCanastillas?: boolean;
+
+  /** El usuario ya confirmó los avisos (reabrir con canastillas despachadas, etc.). */
+  @IsOptional()
+  @IsBoolean()
+  confirmado?: boolean;
+
+  /** Motivo (queda en la bitácora; obligatorio al reabrir, anular o mover fechas con etiquetas). */
   @IsOptional()
   @IsString()
   @MaxLength(300)
   motivo?: string;
+}
+
+/** Anular una orden (solo sin etiquetas): motivo obligatorio. */
+export class AnularOrdenProduccionDto {
+  @IsString()
+  @MinLength(5, { message: 'Escribe el motivo de la anulación (mínimo 5 letras).' })
+  @MaxLength(300)
+  motivo!: string;
+}
+
+/** Cierre en lote desde la lista de Editar. */
+export class CerrarLoteOrdenesDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(50)
+  @ValidateNested({ each: true })
+  @Type(() => OrdenRefDto)
+  items!: OrdenRefDto[];
+
+  @IsOptional()
+  @IsBoolean()
+  cerrarCanastillas?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
+}
+
+export class OrdenRefDto {
+  @IsIn(['desposte', 'acondicionamiento'])
+  servicio!: 'desposte' | 'acondicionamiento';
+
+  @IsUUID('4')
+  id!: string;
 }

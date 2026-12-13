@@ -695,6 +695,8 @@ model ConditioningOrder {
   transferOrderId  String              @map("transfer_order_id") @db.Uuid
   proceso          ConditioningProceso @default(porcionado)
   status           DispatchOrderStatus @default(activo)
+  cerradaAt        DateTime?           @map("cerrada_at") @db.Timestamptz(6)
+  cerradaById      String?             @map("cerrada_by") @db.Uuid
   createdById      String              @map("created_by") @db.Uuid
   createdAt        DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)

@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
-import { asegurarAccion } from '../../common/auth/acciones';
+import { accionDenegada, asegurarAccion } from '../../common/auth/acciones';
 import { anotarOP } from '../../common/op-bitacora';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
@@ -411,34 +412,97 @@ export class OrdenesProduccionService {
   /** Movimientos que bloquean cambiar servicio o cliente: etiquetas/canastillas de la orden y, en acondicionamiento, productos trasladados a la OT. */
   private async movimientos(servicio: ServicioOP, id: string) {
     if (servicio === 'desposte') {
-      const [etiquetas, canastillas, tiendas] = await Promise.all([
+      const [etiquetas, canastillas, tiendas, abiertas, despachadas, trasladadas] = await Promise.all([
         this.prisma.rotuladoEtiqueta.count({ where: { productionOrderId: id, deletedAt: null } }),
         this.prisma.rotuladoCanastilla.count({ where: { productionOrderId: id } }),
         this.prisma.productionOrderTienda.count({ where: { productionOrderId: id } }),
+        this.canastillasAbiertas('desposte', id),
+        this.prisma.dispatchProductItem.count({ where: { canastilla: { productionOrderId: id } } }),
+        this.prisma.transferOrderItem.count({ where: { canastilla: { productionOrderId: id } } }),
       ]);
-      return { etiquetas, canastillas, itemsOT: 0, tiendas, total: etiquetas + canastillas };
+      return { etiquetas, canastillas, itemsOT: 0, tiendas, total: etiquetas + canastillas, abiertas, despachadas, trasladadas };
     }
     const oc = await this.prisma.conditioningOrder.findUnique({ where: { id }, select: { transferOrderId: true } });
-    const [etiquetas, canastillas, itemsOT] = await Promise.all([
+    const [etiquetas, canastillas, itemsOT, abiertas, despachadas, trasladadas] = await Promise.all([
       this.prisma.acondicionamientoEtiqueta.count({ where: { conditioningOrderId: id, deletedAt: null } }),
       this.prisma.acondicionamientoCanastilla.count({ where: { conditioningOrderId: id } }),
       oc ? this.prisma.transferOrderItem.count({ where: { transferOrderId: oc.transferOrderId } }) : 0,
+      this.canastillasAbiertas('acondicionamiento', id),
+      this.prisma.dispatchProductItem.count({ where: { acondCanastilla: { conditioningOrderId: id } } }),
+      this.prisma.transferOrderItem.count({ where: { acondCanastilla: { conditioningOrderId: id } } }),
     ]);
-    return { etiquetas, canastillas, itemsOT, tiendas: 0, total: etiquetas + canastillas + itemsOT };
+    return { etiquetas, canastillas, itemsOT, tiendas: 0, total: etiquetas + canastillas + itemsOT, abiertas, despachadas, trasladadas };
   }
 
-  /** Ficha + lo que hace falta para editarla: movimientos, qué se puede cambiar y las opciones (OD de Canal Fría, clientes). */
+  /** Canastillas con producto que siguen abiertas (las mismas que la estación exige cerrar antes de cerrar la orden). */
+  private async canastillasAbiertas(servicio: ServicioOP, id: string) {
+    const filas =
+      servicio === 'desposte'
+        ? await this.prisma.$queryRaw<{ id: string; numero: number; codigo: string; producto: string; piezas: number }[]>`
+            select k.id, k.numero, p.codigo, p.nombre producto, (select count(*) from rotulado_etiqueta e where e.canastilla_id = k.id and e.deleted_at is null)::int piezas
+            from rotulado_canastilla k join product p on p.id = k.product_id
+            where k.production_order_id = ${id}::uuid and k.cerrada_at is null and exists (select 1 from rotulado_etiqueta e where e.canastilla_id = k.id and e.deleted_at is null)
+            order by k.numero`
+        : await this.prisma.$queryRaw<{ id: string; numero: number; codigo: string; producto: string; piezas: number }[]>`
+            select k.id, k.numero, p.codigo, p.nombre producto, (select count(*) from acondicionamiento_etiqueta e where e.canastilla_id = k.id and e.deleted_at is null)::int piezas
+            from acondicionamiento_canastilla k join product p on p.id = k.product_id
+            where k.conditioning_order_id = ${id}::uuid and k.cerrada_at is null and exists (select 1 from acondicionamiento_etiqueta e where e.canastilla_id = k.id and e.deleted_at is null)
+            order by k.numero`;
+    return filas.map((c) => ({ id: String(c.id), numero: num(c.numero), codigo: String(c.codigo), producto: String(c.producto), piezas: num(c.piezas) }));
+  }
+
+  /** Ficha + lo que hace falta para editarla: movimientos, coherencia OC↔OT, fechas calculadas, qué se puede cambiar y las opciones (OD de Canal Fría, clientes). */
   async paraEditar(ctx: AuthContext, servicio: string, id: string) {
     const ficha = await this.detalle(ctx, servicio, id, MODULO_EDITAR_OP);
-    const [mov, opciones] = await Promise.all([this.movimientos(ficha.servicio, ficha.id), this.opcionesEdicion(ctx)]);
+    const [mov, opciones, yo] = await Promise.all([this.movimientos(ficha.servicio, ficha.id), this.opcionesEdicion(ctx), this.prisma.appUser.findUnique({ where: { id: ctx.userId }, select: { accesoTotal: true, modulos: true } })]);
+    const puede = (a: 'cerrar' | 'reabrir' | 'anular' | 'editar') => !!yo && (yo.accesoTotal || !yo.modulos.includes(accionDenegada(MODULO_EDITAR_OP, a)));
+    const hoy = plantToday();
+    const diasAbierta = ficha.estadoReal === 'cerrada' ? 0 : Math.max(0, Math.round((Date.parse(hoy) - Date.parse(ficha.fecha)) / 86_400_000));
+    // Fecha de sacrificio calculada de las canales / postas (la que usaría la estación si no hay manual).
+    const calculadas = ficha.fechaSacrificio ? await this.fechasSacrificioCalculadas(ficha.servicio, ficha.id) : ficha.fechasSacrificio;
+    const coherencia =
+      ficha.servicio === 'acondicionamiento'
+        ? {
+            otProcesoDistinto: !!ficha.trasladoProceso && ficha.trasladoProceso !== ficha.proceso,
+            otCompartida: ficha.ot.otrasOC.length > 0,
+            otInactiva: ficha.trasladoEstado === 'inactivo' && ficha.estado === 'activo',
+            puedeOtPropia: ficha.ot.otrasOC.length > 0 && mov.etiquetas === 0,
+          }
+        : { otProcesoDistinto: false, otCompartida: false, otInactiva: ficha.trasladoEstado === 'inactivo' && ficha.estado === 'activo', puedeOtPropia: false };
     return {
       ...ficha,
       movimientos: mov,
       puedeCambiarOrigen: mov.total === 0,
       // OT con productos: se puede reabrir para agregar más, nunca anular ni cambiar de cliente.
       otItems: mov.itemsOT,
+      canastillasAbiertas: mov.abiertas,
+      coherencia,
+      diasAbierta,
+      fechaSacrificioCalculada: calculadas[0] ?? null,
+      fechasSacrificioCalculadas: calculadas,
+      /** Rango permitido para la fecha de proceso: ±1 día de la de registro. */
+      fechaProcesoMin: d(new Date(Date.parse(ficha.fechaRegistro) - 86_400_000)),
+      fechaProcesoMax: d(new Date(Date.parse(ficha.fechaRegistro) + 86_400_000)),
+      puedeAnular: mov.etiquetas === 0 && ficha.estado === 'activo',
+      permisos: { cerrar: puede('cerrar'), reabrir: puede('reabrir'), anular: puede('anular'), editar: puede('editar') },
       ...opciones,
     };
+  }
+
+  private async fechasSacrificioCalculadas(servicio: ServicioOP, id: string) {
+    const filas =
+      servicio === 'desposte'
+        ? await this.prisma.$queryRaw<{ fecha: Date }[]>`
+            select distinct ob.date fecha from production_order op join dispatch_order_item i on i.dispatch_order_id = op.dispatch_order_id
+            join canal_pieza cp on cp.id = i.canal_pieza_id join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
+            where op.id = ${id}::uuid
+            union select distinct r.fecha_beneficio from production_order op join canal_receipt_item r on r.dispatch_order_id = op.dispatch_order_id where op.id = ${id}::uuid and r.fecha_beneficio is not null
+            order by 1`
+        : await this.prisma.$queryRaw<{ fecha: Date }[]>`
+            select distinct re.fecha_sacrificio fecha from conditioning_order oc join transfer_order_item i on i.transfer_order_id = oc.transfer_order_id left join rotulado_etiqueta re on re.id = i.etiqueta_id where oc.id = ${id}::uuid and re.fecha_sacrificio is not null
+            union select distinct re.fecha_sacrificio from conditioning_order oc join transfer_order_item i on i.transfer_order_id = oc.transfer_order_id join rotulado_etiqueta re on re.canastilla_id = i.canastilla_id where oc.id = ${id}::uuid and i.canastilla_id is not null
+            order by 1`;
+    return filas.map((f) => d(f.fecha));
   }
 
   private async opcionesEdicion(ctx: AuthContext) {
@@ -446,12 +510,75 @@ export class OrdenesProduccionService {
     return { desposte: c.desposte, clientes: c.clientes, siguientes: c.siguiente };
   }
 
+  /** 'inactivo' (Editar 1.0) y 'facturado' (estación) son "cerrada". */
+  private cerradaDe(status: string) {
+    return status !== 'activo';
+  }
+
   /**
-   * Guarda los cambios de Editar información:
-   *  - estado: siempre (la fecha de proceso no se cambia: es la del día en que se creó);
-   *  - tipo (acondicionamiento): siempre;
+   * Cierre con las reglas de la estación: tiene que haber etiquetas y ninguna canastilla con producto
+   * abierta (o se cierran aquí mismo si el usuario lo pidió). Devuelve las canastillas que cerró.
+   */
+  private async validarCierre(tx: Prisma.TransactionClient, ctx: AuthContext, servicio: ServicioOP, id: string, numero: string, mov: Awaited<ReturnType<OrdenesProduccionService['movimientos']>>, dto: EditarOrdenProduccionDto) {
+    await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OP, 'cerrar');
+    if (!mov.etiquetas) throw new BadRequestException({ statusCode: 400, message: `La ${numero} no tiene etiquetas: no hay nada que cerrar. Si no se va a procesar, anúlala.`, sinEtiquetas: true });
+    if (!mov.abiertas.length) return [] as number[];
+    if (!dto.cerrarCanastillas) {
+      throw new BadRequestException({
+        statusCode: 400,
+        message: `Hay ${mov.abiertas.length === 1 ? 'una canastilla abierta con producto' : `${mov.abiertas.length} canastillas abiertas con producto`}: ${mov.abiertas
+          .slice(0, 4)
+          .map((c) => `N.º ${c.numero} (${c.codigo}, ${c.piezas} ${c.piezas === 1 ? 'pieza' : 'piezas'})`)
+          .join(', ')}${mov.abiertas.length > 4 ? ' y más' : ''}. Ciérralas antes de cerrar la orden o marca "cerrar las canastillas".`,
+        canastillasAbiertas: mov.abiertas,
+      });
+    }
+    // Igual que la estación: unds = piezas, neto = suma, tara = la de sus piezas, bruto = neto + tara, diseño 2.
+    const cerradas: number[] = [];
+    for (const c of mov.abiertas) {
+      const piezas =
+        servicio === 'desposte'
+          ? await tx.rotuladoEtiqueta.findMany({ where: { canastillaId: c.id, deletedAt: null }, select: { netoKg: true, taraKg: true }, orderBy: { createdAt: 'desc' } })
+          : await tx.acondicionamientoEtiqueta.findMany({ where: { canastillaId: c.id, deletedAt: null }, select: { netoKg: true, taraKg: true }, orderBy: { createdAt: 'desc' } });
+      if (!piezas.length) continue;
+      const neto = Math.round(piezas.reduce((s, p) => s + Number(p.netoKg), 0) * 100) / 100;
+      const tara = Number(piezas[0].taraKg);
+      const data = { unds: piezas.length, netoKg: neto, taraKg: tara, brutoKg: Math.round((neto + tara) * 100) / 100, cerradaAt: new Date(), cerradaById: ctx.userId, diseno: 2 };
+      if (servicio === 'desposte') await tx.rotuladoCanastilla.update({ where: { id: c.id }, data });
+      else await tx.acondicionamientoCanastilla.update({ where: { id: c.id }, data });
+      cerradas.push(c.numero);
+    }
+    return cerradas;
+  }
+
+  /** Reapertura: permiso, motivo y confirmación si ya salieron canastillas. */
+  private async validarReapertura(ctx: AuthContext, numero: string, mov: Awaited<ReturnType<OrdenesProduccionService['movimientos']>>, dto: EditarOrdenProduccionDto) {
+    await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OP, 'reabrir');
+    if (!dto.motivo?.trim()) throw new BadRequestException('Para reabrir la orden escribe el motivo.');
+    const salieron = mov.despachadas + mov.trasladadas;
+    if (salieron && !dto.confirmado) {
+      throw new BadRequestException({ statusCode: 400, message: `La ${numero} ya tiene ${salieron} ${salieron === 1 ? 'canastilla que salió' : 'canastillas que salieron'} (despachadas o a proceso). Se puede reabrir para etiquetar más, pero lo que salió no cambia. ¿Confirmas?`, confirmar: true });
+    }
+  }
+
+  /** Fecha de proceso: ±1 día de la de registro; con etiquetas exige el permiso `editar` y motivo. */
+  private async validarFechaProceso(ctx: AuthContext, nueva: string, registro: Date, etiquetas: number, dto: EditarOrdenProduccionDto) {
+    const dif = Math.abs(Date.parse(nueva) - Date.parse(d(registro))) / 86_400_000;
+    if (dif > 1) throw new BadRequestException(`La fecha de proceso solo puede moverse un día antes o después de la de registro (${d(registro)}).`);
+    if (etiquetas) {
+      await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OP, 'editar');
+      if (!dto.motivo?.trim()) throw new BadRequestException('La orden ya tiene etiquetas: escribe el motivo para cambiar la fecha de proceso.');
+    }
+  }
+
+  /**
+   * Guarda los cambios de Editar información 2.0:
+   *  - estado: cerrar (= estación: facturado, con etiquetas y sin canastillas abiertas; permiso `cerrar`) o
+   *    reabrir (permiso `reabrir`, motivo, confirmación si ya salieron canastillas);
+   *  - fecha de proceso (±1 día; con etiquetas permiso `editar` + motivo) y fecha de sacrificio;
+   *  - tipo (acondicionamiento), alinear la OT al tipo de la OC, OT propia si la OT es compartida;
    *  - OD (desposte) o cliente (acondicionamiento): solo sin movimientos;
-   *  - estado de la OT: cerrarla (la OC sale en Operativo) o reabrirla para agregar productos;
+   *  - estado de la OT / OD: cerrarla o reabrirla;
    *  - servicio: solo sin movimientos; la orden se anula y se crea la del otro servicio.
    */
   async editar(ctx: AuthContext, servicio: string, id: string, dto: EditarOrdenProduccionDto) {
@@ -466,50 +593,80 @@ export class OrdenesProduccionService {
     }
 
     if (servicio === 'desposte') {
-      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, dispatchOrderId: true, status: true, cerradaAt: true, dispatchOrder: { select: { id: true, odNumber: true, status: true } } } });
+      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, opNumber: true, dispatchOrderId: true, status: true, processDate: true, registrationDate: true, cerradaAt: true, dispatchOrder: { select: { id: true, odNumber: true, status: true } } } });
       if (!op) throw new NotFoundException('La orden de producción no existe.');
+      const nombre = `OP${op.opNumber}`;
       const data: Record<string, unknown> = {};
+      const cambios: string[] = [];
       if (dto.trasladoId && dto.trasladoId !== op.dispatchOrderId) {
         if (mov.total || mov.tiendas) throw new BadRequestException('No se puede cambiar la orden de despacho: la OP ya tiene movimientos o tiendas preparadas.');
         const od = await this.odDisponible(ctx, dto.trasladoId);
         data.dispatchOrderId = od.id;
         data.clienteId = od.clienteId;
+        cambios.push(`OD${op.dispatchOrder.odNumber} → OD${od.odNumber}`);
       }
-      if (dto.fechaSacrificio !== undefined) data.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
-      if (dto.status && dto.status !== op.status) {
-        data.status = dto.status;
-        // Cerrar desde el administrativo deja el mismo rastro que el cierre con PIN en la estación.
-        data.cerradaAt = dto.status === 'inactivo' ? new Date() : null;
-        data.cerradaById = dto.status === 'inactivo' ? ctx.userId : null;
+      if (dto.fechaSacrificio !== undefined) {
+        data.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
+        cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
       }
-      // Estado de la OD (traslado de canales a sala): cerrarla o reabrirla para que Canal Fría
-      // pistolee/quite canales; la OD actual (no la nueva, si se cambió).
-      if (dto.otStatus && dto.otStatus !== op.dispatchOrder.status && !data.dispatchOrderId) {
-        if (op.dispatchOrder.status === 'inactivo') throw new BadRequestException(`La OD${op.dispatchOrder.odNumber} está inactiva.`);
-        if (dto.otStatus === 'inactivo') throw new BadRequestException('La orden de despacho de Canal Fría solo se abre o se cierra.');
-        await this.prisma.dispatchOrder.update({ where: { id: op.dispatchOrder.id }, data: { status: dto.otStatus } });
+      if (dto.processDate && dto.processDate !== d(op.processDate)) {
+        await this.validarFechaProceso(ctx, dto.processDate, op.registrationDate, mov.etiquetas, dto);
+        data.processDate = plantDateOnly(dto.processDate);
+        cambios.push(`proceso ${d(op.processDate)} → ${dto.processDate}`);
       }
-      if (Object.keys(data).length) await this.prisma.productionOrder.update({ where: { id: op.id }, data });
-      const cambios: string[] = [];
-      if (data.dispatchOrderId) cambios.push(`OD → ${dto.trasladoId}`);
-      if (data.fechaSacrificio !== undefined) cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
-      if (data.status) cambios.push(`estado ${op.status} → ${dto.status}`);
-      if (dto.otStatus && dto.otStatus !== op.dispatchOrder.status && !data.dispatchOrderId) cambios.push(`OD${op.dispatchOrder.odNumber} ${op.dispatchOrder.status} → ${dto.otStatus}`);
-      if (cambios.length) await anotarOP(this.prisma, 'desposte', op.id, ctx.userId, 'editada', cambios.join(' · '), dto.motivo);
+      let accion: string = 'editada';
+      let canastillasCerradas: number[] = [];
+      const quiereCerrar = dto.status && this.cerradaDe(dto.status) && !this.cerradaDe(op.status);
+      const quiereReabrir = dto.status === 'activo' && this.cerradaDe(op.status);
+      if (quiereReabrir) await this.validarReapertura(ctx, nombre, mov, dto);
+      await this.prisma.$transaction(async (tx) => {
+        if (quiereCerrar) {
+          canastillasCerradas = await this.validarCierre(tx, ctx, 'desposte', op.id, nombre, mov, dto);
+          data.status = 'facturado';
+          data.cerradaAt = new Date();
+          data.cerradaById = ctx.userId;
+          accion = 'cerrada';
+          cambios.push(`cerrada desde el administrativo${canastillasCerradas.length ? ` · canastillas cerradas: ${canastillasCerradas.join(', ')}` : ''}`);
+        } else if (quiereReabrir) {
+          data.status = 'activo';
+          data.cerradaAt = null;
+          data.cerradaById = null;
+          accion = 'reabierta';
+          cambios.push(`reabierta (estaba ${op.status === 'inactivo' ? 'inactiva' : 'cerrada'}${op.cerradaAt ? ` desde ${op.cerradaAt.toISOString().slice(0, 16).replace('T', ' ')}` : ''})`);
+        }
+        // Estado de la OD (traslado de canales a sala): cerrarla o reabrirla para que Canal Fría
+        // pistolee/quite canales; la OD actual (no la nueva, si se cambió).
+        if (dto.otStatus && dto.otStatus !== op.dispatchOrder.status && !data.dispatchOrderId) {
+          if (op.dispatchOrder.status === 'inactivo') throw new BadRequestException(`La OD${op.dispatchOrder.odNumber} está inactiva.`);
+          if (dto.otStatus === 'inactivo') throw new BadRequestException('La orden de despacho de Canal Fría solo se abre o se cierra.');
+          await tx.dispatchOrder.update({ where: { id: op.dispatchOrder.id }, data: { status: dto.otStatus } });
+          cambios.push(`OD${op.dispatchOrder.odNumber} ${op.dispatchOrder.status === 'activo' ? 'cerrada' : 'reabierta'}`);
+        }
+        if (Object.keys(data).length) await tx.productionOrder.update({ where: { id: op.id }, data });
+        if (cambios.length) await anotarOP(tx, 'desposte', op.id, ctx.userId, accion, cambios.join(' · '), dto.motivo);
+      });
       return this.paraEditar(ctx, servicio, id);
     }
 
     const oc = await this.prisma.conditioningOrder.findFirst({
       where: { id, plantId: ctx.plantId, deletedAt: null },
-      select: { id: true, clienteId: true, status: true, proceso: true, transferOrder: { select: { id: true, otNumber: true, status: true, closedAt: true } } },
+      select: { id: true, ocNumber: true, clienteId: true, status: true, proceso: true, processDate: true, registrationDate: true, cerradaAt: true, transferOrder: { select: { id: true, otNumber: true, status: true, closedAt: true, proceso: true, _count: { select: { conditioningOrders: { where: { deletedAt: null } } } } } } },
     });
     if (!oc) throw new NotFoundException('La orden de acondicionamiento no existe.');
     const ot = oc.transferOrder;
+    const nombre = `OC${oc.ocNumber}`;
+    const quiereCerrar = dto.status && this.cerradaDe(dto.status) && !this.cerradaDe(oc.status);
+    const quiereReabrir = dto.status === 'activo' && this.cerradaDe(oc.status);
+    if (quiereReabrir) await this.validarReapertura(ctx, nombre, mov, dto);
+    if (dto.processDate && dto.processDate !== d(oc.processDate)) await this.validarFechaProceso(ctx, dto.processDate, oc.registrationDate, mov.etiquetas, dto);
     await this.prisma.$transaction(async (tx) => {
       const dataOC: Record<string, unknown> = {};
       const dataOT: Record<string, unknown> = {};
+      const cambios: string[] = [];
+      let accion: string = 'editada';
+      const procesoFinal = dto.proceso ?? oc.proceso;
       // Bloquea la fila de la OT, igual que el pistoleo y los arrumes de Traslado en la estación.
-      if ((dto.proceso && dto.proceso !== oc.proceso) || (dto.otStatus && dto.otStatus !== ot.status)) {
+      if ((dto.proceso && dto.proceso !== oc.proceso) || (dto.otStatus && dto.otStatus !== ot.status) || dto.alinearOT || dto.otPropia) {
         await tx.$queryRaw`SELECT id FROM transfer_order WHERE id = ${ot.id}::uuid FOR UPDATE`;
       }
       if (dto.proceso && dto.proceso !== oc.proceso) {
@@ -520,18 +677,60 @@ export class OrdenesProduccionService {
           throw new BadRequestException(`La OT${ot.otNumber} ya tiene arrumes pesados en Traslado Porcionado: no se puede cambiar a inyectado.`);
         }
         dataOC.proceso = dto.proceso;
-        dataOT.proceso = dto.proceso;
+        if (!dto.otPropia) dataOT.proceso = dto.proceso;
+        cambios.push(`tipo ${oc.proceso} → ${dto.proceso}`);
+      } else if (dto.alinearOT && ot.proceso !== procesoFinal && !dto.otPropia) {
+        // La OC ya tiene el tipo correcto pero la OT quedó en el otro módulo (OC10/OT10).
+        const arrumes = await tx.arrume.count({ where: { transferOrderId: ot.id } });
+        if (arrumes && procesoFinal === 'inyectado') throw new BadRequestException(`La OT${ot.otNumber} ya tiene arrumes pesados en Traslado Porcionado: no se puede pasar a inyectado.`);
+        if (ot._count.conditioningOrders > 1) throw new BadRequestException(`La OT${ot.otNumber} es compartida con otra OC: alinearla cambiaría también la otra. Abre una OT propia.`);
+        dataOT.proceso = procesoFinal;
+        cambios.push(`OT${ot.otNumber} alineada a ${procesoFinal}`);
       }
-      if (dto.fechaSacrificio !== undefined) dataOC.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
-      if (dto.status && dto.status !== oc.status) dataOC.status = dto.status;
+      if (dto.otPropia) {
+        // Sacar la OC de una OT compartida: se abre una OT nueva (vacía, activa) del mismo cliente y tipo.
+        if (ot._count.conditioningOrders < 2) throw new BadRequestException(`La OT${ot.otNumber} no es compartida: no hace falta una OT propia.`);
+        if (mov.etiquetas) throw new BadRequestException(`La ${nombre} ya tiene etiquetas hechas con las postas de la OT${ot.otNumber}: no se puede mover a otra OT.`);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:ot`}))`;
+        const aggOt = await tx.transferOrder.aggregate({ _max: { otNumber: true }, where: { plantId: ctx.plantId } });
+        const nueva = await tx.transferOrder.create({
+          data: { plantId: ctx.plantId, otNumber: (aggOt._max.otNumber ?? 0) + 1, registrationDate: new Date(plantToday()), processDate: oc.processDate, clienteId: dto.clienteId ?? oc.clienteId, proceso: procesoFinal, status: 'activo', createdById: ctx.userId },
+          select: { id: true, otNumber: true },
+        });
+        dataOC.transferOrderId = nueva.id;
+        cambios.push(`OT${ot.otNumber} (compartida) → OT${nueva.otNumber} propia`);
+      }
+      if (dto.fechaSacrificio !== undefined) {
+        dataOC.fechaSacrificio = this.fechaManual(dto.fechaSacrificio);
+        cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
+      }
+      if (dto.processDate && dto.processDate !== d(oc.processDate)) {
+        dataOC.processDate = plantDateOnly(dto.processDate);
+        cambios.push(`proceso ${d(oc.processDate)} → ${dto.processDate}`);
+      }
+      if (quiereCerrar) {
+        const cerradas = await this.validarCierre(tx, ctx, 'acondicionamiento', oc.id, nombre, mov, dto);
+        dataOC.status = 'facturado';
+        dataOC.cerradaAt = new Date();
+        dataOC.cerradaById = ctx.userId;
+        accion = 'cerrada';
+        cambios.push(`cerrada desde el administrativo${cerradas.length ? ` · canastillas cerradas: ${cerradas.join(', ')}` : ''}`);
+      } else if (quiereReabrir) {
+        dataOC.status = 'activo';
+        dataOC.cerradaAt = null;
+        dataOC.cerradaById = null;
+        accion = 'reabierta';
+        cambios.push(`reabierta (estaba ${oc.status === 'inactivo' ? 'inactiva' : 'cerrada'})`);
+      }
       if (dto.clienteId && dto.clienteId !== oc.clienteId) {
         if (mov.total) throw new BadRequestException('No se puede cambiar el cliente: la orden ya tiene movimientos.');
-        const cliente = await tx.cliente.findFirst({ where: { id: dto.clienteId, active: true }, select: { id: true } });
+        const cliente = await tx.cliente.findFirst({ where: { id: dto.clienteId, active: true }, select: { id: true, concepto: true } });
         if (!cliente) throw new BadRequestException('El cliente no existe o está inactivo.');
         dataOC.clienteId = cliente.id;
-        dataOT.clienteId = cliente.id;
+        if (!dto.otPropia) dataOT.clienteId = cliente.id;
+        cambios.push(`cliente → ${cliente.concepto}`);
       }
-      if (dto.otStatus && dto.otStatus !== ot.status) {
+      if (dto.otStatus && dto.otStatus !== ot.status && !dto.otPropia) {
         // Activa = se registra en la estación (Traslado Porcionado o Inyectado); cerrada = la OC sale en
         // Rotulado Acondicionamiento; inactiva = no sale en ningún lado hasta volver a activarla.
         if (dto.otStatus !== 'activo') {
@@ -541,18 +740,69 @@ export class OrdenesProduccionService {
         dataOT.status = dto.otStatus;
         dataOT.closedAt = dto.otStatus === 'facturado' ? new Date() : null;
         dataOT.closedById = dto.otStatus === 'facturado' ? ctx.userId : null;
+        cambios.push(`OT${ot.otNumber} ${ot.status} → ${dto.otStatus}`);
       }
       if (Object.keys(dataOC).length) await tx.conditioningOrder.update({ where: { id: oc.id }, data: dataOC });
       if (Object.keys(dataOT).length) await tx.transferOrder.update({ where: { id: ot.id }, data: dataOT });
-      const cambios: string[] = [];
-      if (dataOC.proceso) cambios.push(`tipo ${oc.proceso} → ${dto.proceso}`);
-      if (dataOC.fechaSacrificio !== undefined) cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
-      if (dataOC.status) cambios.push(`estado ${oc.status} → ${dto.status}`);
-      if (dataOC.clienteId) cambios.push('cliente cambiado');
-      if (dataOT.status) cambios.push(`OT${ot.otNumber} ${ot.status} → ${dto.otStatus}`);
-      if (cambios.length) await anotarOP(tx, 'acondicionamiento', oc.id, ctx.userId, 'editada', cambios.join(' · '), dto.motivo);
+      if (cambios.length) await anotarOP(tx, 'acondicionamiento', oc.id, ctx.userId, accion, cambios.join(' · '), dto.motivo);
     });
     return this.paraEditar(ctx, servicio, id);
+  }
+
+  /**
+   * Anula una orden sin etiquetas (permiso `anular`, motivo obligatorio). Desposte: la OD queda libre
+   * para otra OP, o se anula si está vacía y no tiene otra OP. Acondicionamiento: la OT se anula si no
+   * tiene postas ni otras OC; si tiene postas hay que devolverlas en la estación antes.
+   */
+  async anular(ctx: AuthContext, servicio: string, id: string, motivo: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_EDITAR_OP);
+    await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OP, 'anular');
+    if (servicio !== 'desposte' && servicio !== 'acondicionamiento') throw new BadRequestException('El servicio debe ser desposte o acondicionamiento.');
+    const mov = await this.movimientos(servicio, id);
+    if (mov.etiquetas) throw new BadRequestException(`La orden ya tiene ${mov.etiquetas} etiquetas: no se puede anular. Ciérrala.`);
+    const ahora = new Date();
+    if (servicio === 'desposte') {
+      const op = await this.prisma.productionOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, opNumber: true, status: true, cliente: { select: { concepto: true } }, dispatchOrder: { select: { id: true, odNumber: true, status: true, _count: { select: { items: true, canalesRecibidas: true, productionOrders: { where: { deletedAt: null } } } } } } } });
+      if (!op) throw new NotFoundException('La orden de producción no existe.');
+      const od = op.dispatchOrder;
+      const odVacia = od._count.items + od._count.canalesRecibidas === 0 && od._count.productionOrders === 1;
+      await this.prisma.$transaction(async (tx) => {
+        await tx.productionOrder.update({ where: { id: op.id }, data: { deletedAt: ahora } });
+        if (odVacia) await tx.dispatchOrder.update({ where: { id: od.id }, data: { deletedAt: ahora, status: 'inactivo' } });
+        await anotarOP(tx, 'desposte', op.id, ctx.userId, 'anulada', `OP${op.opNumber} de ${op.cliente.concepto} anulada · OD${od.odNumber} ${odVacia ? 'anulada (estaba vacía)' : `queda ${od._count.items ? `con ${od._count.items} canales ` : ''}libre para otra OP`}`, motivo);
+      });
+      return { ok: true, servicio: 'desposte' as const, numero: op.opNumber, traslado: od.odNumber, trasladoAnulado: odVacia };
+    }
+    const oc = await this.prisma.conditioningOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, ocNumber: true, cliente: { select: { concepto: true } }, transferOrder: { select: { id: true, otNumber: true, _count: { select: { items: true, conditioningOrders: { where: { deletedAt: null } } } } } } } });
+    if (!oc) throw new NotFoundException('La orden de acondicionamiento no existe.');
+    const ot = oc.transferOrder;
+    const compartida = ot._count.conditioningOrders > 1;
+    if (ot._count.items && !compartida) {
+      throw new BadRequestException(`La OT${ot.otNumber} tiene ${ot._count.items} postas trasladadas: devuélvelas al inventario en la estación (o reabre la OT) antes de anular la OC${oc.ocNumber}.`);
+    }
+    await this.prisma.$transaction(async (tx) => {
+      await tx.conditioningOrder.update({ where: { id: oc.id }, data: { deletedAt: ahora } });
+      if (!compartida) await tx.transferOrder.update({ where: { id: ot.id }, data: { deletedAt: ahora, deletedById: ctx.userId, status: 'inactivo', motivoAnulacion: `Anulada con la OC${oc.ocNumber} (administrativo): ${motivo}` } });
+      await anotarOP(tx, 'acondicionamiento', oc.id, ctx.userId, 'anulada', `OC${oc.ocNumber} de ${oc.cliente.concepto} anulada · OT${ot.otNumber} ${compartida ? 'sigue con la otra OC' : 'anulada'}`, motivo);
+    });
+    return { ok: true, servicio: 'acondicionamiento' as const, numero: oc.ocNumber, traslado: ot.otNumber, trasladoAnulado: !compartida };
+  }
+
+  /** Cierre en lote desde la lista: cada orden con las reglas de la estación; informa cuáles no pudo. */
+  async cerrarLote(ctx: AuthContext, items: { servicio: ServicioOP; id: string }[], cerrarCanastillas = false, motivo?: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_EDITAR_OP);
+    const cerradas: { servicio: ServicioOP; id: string; numero: number }[] = [];
+    const errores: { servicio: ServicioOP; id: string; numero: number | null; error: string }[] = [];
+    for (const it of items) {
+      try {
+        const r = await this.editar(ctx, it.servicio, it.id, { status: 'facturado', cerrarCanastillas, motivo });
+        cerradas.push({ servicio: it.servicio, id: it.id, numero: r.numero });
+      } catch (e) {
+        const m = (e as { response?: { message?: unknown } }).response?.message ?? (e as { message?: unknown }).message;
+        errores.push({ servicio: it.servicio, id: it.id, numero: null, error: Array.isArray(m) ? m.join(' ') : String(m ?? e) });
+      }
+    }
+    return { cerradas, errores };
   }
 
   private async odDisponible(ctx: AuthContext, odId: string) {

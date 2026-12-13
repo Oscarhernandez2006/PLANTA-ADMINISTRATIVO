@@ -215,8 +215,29 @@ export function useContextoOP(clienteId: string | null, servicio: ServicioOP) {
 }
 /* 04.5 Editar información. */
 
+export interface CanastillaAbierta {
+  id: string;
+  numero: number;
+  codigo: string;
+  producto: string;
+  piezas: number;
+}
+
 export interface OrdenParaEditar extends FichaOrdenProduccion {
-  movimientos: { etiquetas: number; canastillas: number; itemsOT: number; tiendas: number; total: number };
+  movimientos: { etiquetas: number; canastillas: number; itemsOT: number; tiendas: number; total: number; abiertas: CanastillaAbierta[]; despachadas: number; trasladadas: number };
+  /** Canastillas con producto sin cerrar (la estación exige cerrarlas antes de cerrar la orden). */
+  canastillasAbiertas: CanastillaAbierta[];
+  /** Acondicionamiento: proceso de la OT (puede diferir del de la OC). */
+  trasladoProceso?: ProcesoAcond | null;
+  coherencia: { otProcesoDistinto: boolean; otCompartida: boolean; otInactiva: boolean; puedeOtPropia: boolean };
+  diasAbierta: number;
+  /** Fecha de sacrificio calculada de las canales / postas (la que usaría la estación). */
+  fechaSacrificioCalculada: string | null;
+  fechasSacrificioCalculadas: string[];
+  fechaProcesoMin: string;
+  fechaProcesoMax: string;
+  puedeAnular: boolean;
+  permisos: { cerrar: boolean; reabrir: boolean; anular: boolean; editar: boolean };
   /** Sin movimientos: se puede cambiar servicio, OD (desposte) o cliente (acondicionamiento). */
   puedeCambiarOrigen: boolean;
   otItems: number;
@@ -237,11 +258,56 @@ export interface EditarOrdenInput {
   servicio?: ServicioOP;
   trasladoId?: string;
   clienteId?: string;
-  status?: 'activo' | 'inactivo';
+  /** activo = abierta; facturado = cerrada (como la estación). */
+  status?: 'activo' | 'facturado' | 'inactivo';
   proceso?: 'inyectado' | 'porcionado';
   otStatus?: EstadoTraslado;
   fechaSacrificio?: string | null;
+  /** Fecha de proceso (±1 día de la de registro). */
+  processDate?: string;
+  /** Acondicionamiento: poner la OT en el tipo de la OC. */
+  alinearOT?: boolean;
+  /** Acondicionamiento: abrir una OT propia si la actual es compartida. */
+  otPropia?: boolean;
+  /** Al cerrar: cerrar también las canastillas con producto abiertas. */
+  cerrarCanastillas?: boolean;
+  confirmado?: boolean;
   motivo?: string;
+}
+
+export interface OrdenAnulada {
+  ok: true;
+  servicio: ServicioOP;
+  numero: number;
+  traslado: number;
+  trasladoAnulado: boolean;
+}
+
+export function useAnularOP(servicio: string | undefined, id: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (motivo: string) => (await api.post<OrdenAnulada>(`/ordenes-produccion/editar/${servicio}/${id}/anular`, { motivo })).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['ordenes-produccion'] });
+      void qc.invalidateQueries({ queryKey: ['informes'] });
+    },
+  });
+}
+
+export interface CierreLoteResultado {
+  cerradas: { servicio: ServicioOP; id: string; numero: number }[];
+  errores: { servicio: ServicioOP; id: string; numero: number | null; error: string }[];
+}
+
+export function useCerrarLoteOP() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { items: { servicio: ServicioOP; id: string }[]; cerrarCanastillas?: boolean; motivo?: string }) => (await api.post<CierreLoteResultado>('/ordenes-produccion/editar/cerrar-lote', input)).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['ordenes-produccion'] });
+      void qc.invalidateQueries({ queryKey: ['informes'] });
+    },
+  });
 }
 
 export function useEditarOP(servicio: string | undefined, id: string | undefined) {

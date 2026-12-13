@@ -44,6 +44,7 @@ interface FilaCruda {
   ot_number: number;
   ot_id: string;
   ot_status: string;
+  cerrada_at: Date | null;
   ot_proceso: string;
   ot_closed_at: Date | null;
   cliente: string;
@@ -75,7 +76,7 @@ export class InformeAcondicionamientoService {
     const desde = where.desde ? plantDateOnly(where.desde) : null;
     const hasta = where.hasta ? plantDateOnly(where.hasta) : null;
     return this.prisma.$queryRaw<FilaCruda[]>`
-      select oc.id, oc.oc_number, oc.process_date, oc.registration_date, oc.status::text status, oc.proceso::text proceso, oc.created_at, oc.created_by,
+      select oc.id, oc.oc_number, oc.process_date, oc.registration_date, oc.status::text status, oc.proceso::text proceso, oc.created_at, oc.created_by, oc.cerrada_at,
              ot.ot_number, ot.id ot_id, ot.status::text ot_status, ot.proceso::text ot_proceso, ot.closed_at ot_closed_at, c.concepto cliente, c.id cliente_id,
              (select coalesce(sum(i.unds), 0) from transfer_order_item i where i.transfer_order_id = ot.id)::int piezas,
              (select coalesce(sum(i.neto_kg), 0) from transfer_order_item i where i.transfer_order_id = ot.id)::float kg_entrada,
@@ -110,7 +111,7 @@ export class InformeAcondicionamientoService {
     const kgEntrada = num(f.kg_entrada);
     const kgEtiquetado = num(f.kg_etiquetado);
     const rendimiento = kgEntrada > 0 && kgEtiquetado > 0 ? r2((kgEtiquetado / kgEntrada) * 100) : null;
-    const cerrada = f.status !== 'activo';
+    const cerrada = !!f.cerrada_at || f.status !== 'activo';
     const horasSinActividad = f.ultima ? (ahora - f.ultima.getTime()) / 3_600_000 : null;
     const estadoReal: EstadoRealOP = cerrada ? 'cerrada' : f.etiquetas === 0 ? 'programada' : horasSinActividad != null && horasSinActividad > RANGOS.horasSinActividad ? 'etiquetada' : 'en_proceso';
     const R = RANGOS_ACOND[f.proceso] ?? RANGOS_ACOND.porcionado;
@@ -146,11 +147,12 @@ export class InformeAcondicionamientoService {
       fecha: iso(f.process_date)!,
       fechaRegistro: iso(f.registration_date)!,
       cerrada,
-      cerradaAt: null as string | null,
+      cerradaAt: isoT(f.cerrada_at),
       estado: f.status,
       estadoReal,
       trasladoEstado: f.ot_status,
       trasladoAbierto: f.ot_status === 'activo',
+      trasladoProceso: f.ot_proceso,
       conMovimientos: f.etiquetas + f.eliminadas + f.canast_cerradas + f.canast_abiertas + f.piezas > 0,
       canales: f.piezas,
       kgEntrada: r2(kgEntrada),
@@ -214,7 +216,7 @@ export class InformeAcondicionamientoService {
     const [fila] = await this.filas(ctx.plantId, { id });
     if (!fila) throw new NotFoundException('La orden de acondicionamiento no existe.');
     const base = this.resumir(fila, hoy);
-    const oc = await this.prisma.conditioningOrder.findFirstOrThrow({ where: { id }, select: { id: true, ocNumber: true, proceso: true, createdById: true, createdAt: true, fechaSacrificio: true, cliente: { select: { concepto: true, nit: true } }, transferOrder: { select: { id: true, otNumber: true, processDate: true, createdAt: true, createdById: true, closedAt: true, closedById: true, status: true, proceso: true, arrumes: { select: { numero: true, pesoBrutoKg: true, taraCanastillaKg: true, taraEstibaKg: true, terminadoAt: true }, orderBy: { numero: 'asc' } } } } } });
+    const oc = await this.prisma.conditioningOrder.findFirstOrThrow({ where: { id }, select: { id: true, ocNumber: true, proceso: true, createdById: true, createdAt: true, cerradaAt: true, cerradaById: true, fechaSacrificio: true, cliente: { select: { concepto: true, nit: true } }, transferOrder: { select: { id: true, otNumber: true, processDate: true, createdAt: true, createdById: true, closedAt: true, closedById: true, status: true, proceso: true, arrumes: { select: { numero: true, pesoBrutoKg: true, taraCanastillaKg: true, taraEstibaKg: true, terminadoAt: true }, orderBy: { numero: 'asc' } } } } } });
     const otId = oc.transferOrder.id;
     const plantId = ctx.plantId;
     const [entrada, salida, fechas, personal, porHora, salidaTrazas, bodegas, eliminadas, inventarios, vecinos, historico, pluFaltantes, otrasOC, origenEntrada] = await Promise.all([
@@ -312,6 +314,7 @@ export class InformeAcondicionamientoService {
 
     const propia = await bitacoraOP(this.prisma, 'acondicionamiento', oc.id);
     const idsUsuarios = new Set<string>([oc.createdById, oc.transferOrder.createdById]);
+    if (oc.cerradaById) idsUsuarios.add(oc.cerradaById);
     propia.forEach((b) => idsUsuarios.add(b.userId));
     if (oc.transferOrder.closedById) idsUsuarios.add(oc.transferOrder.closedById);
     personal.forEach((p) => idsUsuarios.add(String(p.created_by)));
@@ -400,6 +403,8 @@ export class InformeAcondicionamientoService {
     for (const i of inventarios) anotar(i.created_at as Date, String(i.created_by), 'inventario', `Orden de inventario OI${num(i.oi_number)} (${num(i.canastillas)} canastillas)${i.closed_at ? ' · cerrada' : ''}`);
     for (const s of salidaTrazas) anotar(s.fecha as Date, null, String(s.tipo) === 'ot' ? 'traslado_proceso' : 'despacho', `${String(s.tipo) === 'ot' ? `Reproceso por OT${num(s.numero)}` : `Despacho DC${num(s.numero)}${s.destino ? ` → ${String(s.destino)}` : ''}`}: ${num(s.canastillas)} canastillas · ${kgTxt(num(s.kg))}`);
     if (fila.ultima) anotar(fila.ultima, null, 'etiquetado', 'Última etiqueta impresa');
+    // Cierre: si lo hizo Editar ya hay fila propia 'cerrada'; si lo hizo la estación, se sintetiza.
+    if (!propia.some((b) => b.accion === 'cerrada')) anotar(oc.cerradaAt, oc.cerradaById, 'cerrada', 'Orden cerrada');
     bitacora.sort((a, b) => b.fecha.localeCompare(a.fecha));
 
     const avisos = [...base.avisos];
@@ -417,7 +422,7 @@ export class InformeAcondicionamientoService {
       fechasSacrificio: oc.fechaSacrificio ? [iso(oc.fechaSacrificio)!] : fechas.map((f) => iso(f.fecha)!),
       fechaIngreso: base.fecha,
       creadaPor: nombre.get(oc.createdById) ?? '—',
-      cerradaPor: null,
+      cerradaPor: oc.cerradaById ? (nombre.get(oc.cerradaById) ?? '—') : null,
       anterior: vecinos.find((v) => v.ocNumber === oc.ocNumber - 1) ? { id: vecinos.find((v) => v.ocNumber === oc.ocNumber - 1)!.id, opNumber: oc.ocNumber - 1 } : null,
       siguiente: vecinos.find((v) => v.ocNumber === oc.ocNumber + 1) ? { id: vecinos.find((v) => v.ocNumber === oc.ocNumber + 1)!.id, opNumber: oc.ocNumber + 1 } : null,
       traslado,

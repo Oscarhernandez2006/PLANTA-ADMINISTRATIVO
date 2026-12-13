@@ -412,7 +412,7 @@ export class InformeDesposteService {
     for (const i of inventarios) anotar(i.createdAt, i.createdById, 'inventario', `Orden de inventario OI${i.oiNumber} (${i._count.items} canastillas)${i.closedAt ? ' · cerrada' : ''}`);
     for (const s of salidaTrazas) anotar(s.fecha as Date, null, String(s.tipo) === 'ot' ? 'traslado_proceso' : 'despacho', `${String(s.tipo) === 'ot' ? `Traslado a proceso OT${num(s.numero)}` : `Despacho DC${num(s.numero)}${s.destino ? ` → ${String(s.destino)}` : ''}`}: ${num(s.canastillas)} canastillas · ${kgTxt(num(s.kg))}`);
     if (fila.ultima) anotar(fila.ultima, null, 'etiquetado', 'Última etiqueta impresa');
-    anotar(op.cerradaAt, op.cerradaById, 'cerrada', 'Orden cerrada por el supervisor');
+    if (!propia.some((b) => b.accion === 'cerrada')) anotar(op.cerradaAt, op.cerradaById, 'cerrada', 'Orden cerrada por el supervisor');
     bitacora.sort((a, b) => b.fecha.localeCompare(a.fecha));
 
     const avisos = [...base.avisos];

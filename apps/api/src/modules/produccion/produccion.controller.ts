@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseIntPipe, ParseUUIDPipe, Patc
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { AsignarTiendaDto, CrearLoteOrdenesDto, CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
+import { AnularOrdenProduccionDto, AsignarTiendaDto, CerrarLoteOrdenesDto, CrearLoteOrdenesDto, CrearOrdenProduccionDto, EditarOrdenProduccionDto } from './dto/produccion.dto';
 import { PreparacionService } from './preparacion.service';
 import { MODULO_EDITAR_OP, OrdenesProduccionService } from './ordenes-produccion.service';
 
@@ -57,6 +57,18 @@ export class ProduccionController {
   @Patch('editar/:servicio/:id')
   editar(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditarOrdenProduccionDto) {
     return this.ordenes.editar(user, servicio, id, dto);
+  }
+
+  /** Editar 2.0: anular una orden sin etiquetas (motivo obligatorio). */
+  @Post('editar/:servicio/:id/anular')
+  anular(@CurrentUser() user: AuthContext, @Param('servicio') servicio: string, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AnularOrdenProduccionDto) {
+    return this.ordenes.anular(user, servicio, id, dto.motivo);
+  }
+
+  /** Editar 2.0: cierre en lote desde la lista. */
+  @Post('editar/cerrar-lote')
+  cerrarLote(@CurrentUser() user: AuthContext, @Body() dto: CerrarLoteOrdenesDto) {
+    return this.ordenes.cerrarLote(user, dto.items, dto.cerrarCanastillas ?? false, dto.motivo);
   }
 
   /** Ficha de una orden: servicio = desposte | acondicionamiento. */

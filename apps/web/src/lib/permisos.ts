@@ -43,6 +43,12 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
   '/recibo-materia-prima/editar': [{ accion: 'reabrir', label: 'Reabrir en Box órdenes ya procesadas' }],
   '/recibo-materia-prima/editar-canal-caliente': [{ accion: 'editar', label: 'Corregir el peso en frío de piezas ya despachadas' }],
   '/orden-produccion/registrar': [{ accion: 'cerrar', label: 'Registrar órdenes ya cerradas (sin pasar por la estación)' }],
+  '/orden-produccion/editar': [
+    { accion: 'cerrar', label: 'Cerrar órdenes de producción (como el supervisor en la estación)' },
+    { accion: 'reabrir', label: 'Reabrir órdenes de producción cerradas' },
+    { accion: 'anular', label: 'Anular órdenes sin etiquetas' },
+    { accion: 'editar', label: 'Cambiar la fecha de proceso de órdenes con etiquetas' },
+  ],
 };
 
 export const accionDenegada = (modulo: string, accion: Accion) => `-${modulo}:${accion}`;
