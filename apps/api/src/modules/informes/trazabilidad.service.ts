@@ -120,8 +120,10 @@ export class TrazabilidadService {
       add(p.despachoCanal?.createdById);
       p.transfers.forEach((t) => add(t.bodegaTransfer.createdById));
     });
-    const usuarios = ids.size ? await this.prisma.appUser.findMany({ where: { id: { in: [...ids] } }, select: { id: true, fullName: true } }) : [];
+    const usuarios = ids.size ? await this.prisma.appUser.findMany({ where: { id: { in: [...ids] } }, select: { id: true, fullName: true, role: true } }) : [];
     const nombre = new Map(usuarios.map((u) => [u.id, u.fullName]));
+    // Las correcciones hechas por el desarrollador son mantenimiento del sistema: quedan en el historial pero no generan avisos.
+    const esMantenimiento = (id?: string | null) => !!id && usuarios.find((u) => u.id === id)?.role === 'desarrollador';
     const quien = (id?: string | null) => (id ? (nombre.get(id) ?? null) : null);
     const iso = (d: Date | null | undefined) => d?.toISOString() ?? null;
     const fecha = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
@@ -345,8 +347,9 @@ export class TrazabilidadService {
     if (resumen.tiempos.boxACanalMin != null && resumen.tiempos.boxACanalMin < 0) avisos.push({ texto: 'La canal aparece pesada antes de la hora del box: revisar relojes o digitación.', grave: true });
     for (const s of pendientes.filter((x) => x.estado === 'sin_registro')) avisos.push({ texto: `Sin registro: ${s.etapa}.`, grave: true });
     if (pie?.tipoPesaje === 'promediado') avisos.push({ texto: 'Peso en pie promediado (la guía se pesó por lote): el rendimiento individual es estimado.', grave: false });
-    if ((evento?.pielEdiciones.length ?? 0) > 0) avisos.push({ texto: `El peso de la piel fue corregido ${evento!.pielEdiciones.length} ${evento!.pielEdiciones.length === 1 ? 'vez' : 'veces'}.`, grave: false });
-    const correccionesCanal = piezasOrd.reduce((s, p) => s + p.ediciones.length, 0);
+    const correccionesPiel = (evento?.pielEdiciones ?? []).filter((e) => !esMantenimiento(e.editedById)).length;
+    if (correccionesPiel > 0) avisos.push({ texto: `El peso de la piel fue corregido ${correccionesPiel} ${correccionesPiel === 1 ? 'vez' : 'veces'}.`, grave: false });
+    const correccionesCanal = piezasOrd.reduce((s, p) => s + p.ediciones.filter((e) => !esMantenimiento(e.editedById)).length, 0);
     if (correccionesCanal > 0) avisos.push({ texto: `La canal tiene ${correccionesCanal} ${correccionesCanal === 1 ? 'corrección' : 'correcciones'} registradas.`, grave: false });
     if (a && a.rendimiento != null && (a.rendimiento < 45 || a.rendimiento > 62)) avisos.push({ texto: `Rendimiento ${a.rendimiento.toFixed(1)} % fuera de 45–62 %.`, grave: a.rendimiento < 40 || a.rendimiento > 70 });
     if (a && a.pielKg != null && a.pepKg && (a.pielKg / a.pepKg < 0.05 || a.pielKg / a.pepKg > 0.11)) avisos.push({ texto: `Piel ${((a.pielKg / a.pepKg) * 100).toFixed(1)} % del peso en pie (lo normal es 5–11 %).`, grave: false });
