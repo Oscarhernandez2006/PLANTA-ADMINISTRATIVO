@@ -5,6 +5,7 @@ import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { jornadaDe, plantDateOnly, plantToday } from '../../common/plant-date';
 import { CrearOrdenBeneficioDto, EditarOrdenBeneficioDto } from './dto/orden-beneficio.dto';
+import { anotar } from './bitacora';
 import { MODULO_MOVER_ANIMALES } from './mover-animales.service';
 import { MODULO_EDITAR_CANAL_CALIENTE } from '../edicion/canal-caliente-edicion.service';
 
@@ -23,15 +24,46 @@ export interface GuiaCandidata {
   asignados: number;
   disponibles: number;
   pcReference: number | null;
+  /** Datos de la guía para la bandeja (Registrar OB 2.0). */
+  proveedor: string | null;
+  procedencia: string | null;
+  placa: string | null;
+  fechaCamion: string | null;
+  /** Primer y último pesaje en pie de los animales libres (ISO). */
+  pesadoDesde: string | null;
+  pesadoHasta: string | null;
+  kgLibres: number;
+  pesoPromedioKg: number | null;
+  /** 'promediado' si los animales libres se pesaron por lote. */
+  tipoPesaje: 'individual' | 'promediado' | 'mixto';
+  tipos: { tipo: string; cantidad: number }[];
+  sinCorral: number;
+  /** Rendimiento histórico del proveedor (últimos 120 días del histórico) y sus reses. */
+  rendimientoProveedor: number | null;
+  resesProveedor: number;
 }
 
 export interface ClienteCandidato {
   cliente: string;
   guias: GuiaCandidata[];
   totalDisponibles: number;
+  /** Tarifa de sacrificio del firmador (hoja TARIFAS); null si no tiene. */
+  tarifa: number | null;
 }
 
 const esFecha = (v?: string): v is string => /^\d{4}-\d{2}-\d{2}$/.test(v ?? '');
+
+/** Mismo normalizado que el sync del histórico: la tarifa de "AGROPECUARIA SANTACRUZ SAS" sirve para "AGROPECUARIA SANTACRUZ". */
+export function nombreTarifa(s: string) {
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/\bS\s*A\s*S\b|\bSAS\b/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
 
 @Injectable()
 export class OrdenesBeneficioService {
@@ -62,52 +94,104 @@ export class OrdenesBeneficioService {
     const guiasLibres = sinOrden.map((p) => p.guia!).filter((g) => g.trim());
     if (!guiasLibres.length) return [];
 
-    const [camiones, pesosEnPie] = await Promise.all([
+    const [camiones, pesosEnPie, tarifas] = await Promise.all([
       this.prisma.pesoCamion.findMany({
         // La guía se cierra en Peso en Pie; solo las cerradas allí son candidatas.
         where: { plantId: ctx.plantId, guia: { in: guiasLibres }, deletedAt: null, pieStatus: PesoCamionStatus.cerrada },
-        select: { cliente: true, guia: true, reference: true },
+        select: { cliente: true, guia: true, reference: true, proveedor: true, procedencia: true, placa: true, date: true },
         orderBy: { date: 'desc' },
       }),
       this.prisma.pesoEnPie.findMany({
         where: { plantId: ctx.plantId, guia: { in: guiasLibres }, deletedAt: null },
-        select: { guia: true, animalCount: true, corral: true, ordenBeneficioId: true },
+        select: { guia: true, animalCount: true, corral: true, ordenBeneficioId: true, tipoAnimal: true, tipoPesaje: true, pesoTotalKg: true, createdAt: true },
       }),
+      this.prisma.historicoTarifa.findMany({ where: { plantId: ctx.plantId }, select: { cliente: true, valorBase: true } }),
     ]);
 
-    const porGuia = new Map<string, { enPie: number; asignados: number; corrales: Set<string> }>();
+    type Acc = { enPie: number; asignados: number; corrales: Set<string>; kgLibres: number; libres: number; desde: Date | null; hasta: Date | null; promediado: number; individual: number; tipos: Map<string, number>; sinCorral: number };
+    const porGuia = new Map<string, Acc>();
     for (const p of pesosEnPie) {
       const g = p.guia?.trim();
       if (!g) continue;
-      const acc = porGuia.get(g) ?? { enPie: 0, asignados: 0, corrales: new Set<string>() };
+      const acc = porGuia.get(g) ?? { enPie: 0, asignados: 0, corrales: new Set<string>(), kgLibres: 0, libres: 0, desde: null, hasta: null, promediado: 0, individual: 0, tipos: new Map(), sinCorral: 0 };
       acc.enPie += p.animalCount;
-      if (!libreDe(p.ordenBeneficioId)) acc.asignados += p.animalCount;
       if (p.corral?.trim()) acc.corrales.add(p.corral.trim());
+      if (!libreDe(p.ordenBeneficioId)) acc.asignados += p.animalCount;
+      else {
+        acc.libres += p.animalCount;
+        acc.kgLibres += Number(p.pesoTotalKg ?? 0);
+        if (!acc.desde || p.createdAt < acc.desde) acc.desde = p.createdAt;
+        if (!acc.hasta || p.createdAt > acc.hasta) acc.hasta = p.createdAt;
+        if (p.tipoPesaje === 'promediado') acc.promediado += p.animalCount;
+        else acc.individual += p.animalCount;
+        const tipo = p.tipoAnimal?.trim().toUpperCase() || 'SIN TIPO';
+        acc.tipos.set(tipo, (acc.tipos.get(tipo) ?? 0) + p.animalCount);
+        if (!p.corral?.trim()) acc.sinCorral += p.animalCount;
+      }
       porGuia.set(g, acc);
     }
 
-    const porCliente = new Map<string, Map<string, number>>();
+    type Camion = { reference: number; proveedor: string | null; procedencia: string | null; placa: string | null; date: Date };
+    const porCliente = new Map<string, Map<string, Camion>>();
     for (const c of camiones) {
       const cliente = c.cliente?.trim();
       const g = c.guia?.trim();
       if (!cliente || !g) continue;
-      const guias = porCliente.get(cliente) ?? new Map<string, number>();
-      if (!guias.has(g)) guias.set(g, c.reference);
+      const guias = porCliente.get(cliente) ?? new Map<string, Camion>();
+      if (!guias.has(g)) guias.set(g, { reference: c.reference, proveedor: c.proveedor?.trim() || null, procedencia: c.procedencia?.trim() || null, placa: c.placa?.trim() || null, date: c.date });
       porCliente.set(cliente, guias);
     }
+
+    // Rendimiento histórico por proveedor (últimos 120 días) para el aviso de rendimiento esperado.
+    const proveedores = [...new Set([...porCliente.values()].flatMap((m) => [...m.values()].map((c) => c.proveedor)).filter((x): x is string => !!x))];
+    const historico = proveedores.length
+      ? await this.prisma.$queryRaw<{ proveedor: string; rnd: number; reses: number }[]>`
+          select h.proveedor, (sum(h.peso_caliente_kg) / nullif(sum(h.peso_pie_kg), 0) * 100)::float rnd, sum(h.novillo + h.novilla + h.vaca + h.toro + h.bufalo)::int reses
+          from historico_beneficio h
+          where h.plant_id = ${ctx.plantId}::uuid and h.deleted_at is null and h.proveedor in (${Prisma.join(proveedores)})
+            and h.fecha >= current_date - 120 and h.peso_pie_kg > 0 and h.peso_caliente_kg > 0
+          group by 1`
+      : [];
+    const rndProveedor = new Map(historico.map((h) => [h.proveedor, { rnd: Math.round(h.rnd * 10) / 10, reses: h.reses }]));
+    const tarifaDe = (cliente: string) => {
+      const n = nombreTarifa(cliente);
+      const t = tarifas.find((x) => nombreTarifa(x.cliente) === n);
+      return t ? Number(t.valorBase) : null;
+    };
 
     const lista: ClienteCandidato[] = [];
     for (const [cliente, guias] of porCliente) {
       const detalle: GuiaCandidata[] = [...guias.entries()]
         .filter(([g]) => porGuia.has(g))
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([guia, pcReference]) => {
+        .map(([guia, c]) => {
           const d = porGuia.get(guia)!;
-          return { guia, corrales: [...d.corrales].sort(), animalesEnPie: d.enPie, asignados: d.asignados, disponibles: Math.max(0, d.enPie - d.asignados), pcReference };
+          const h = c.proveedor ? rndProveedor.get(c.proveedor) : undefined;
+          return {
+            guia,
+            corrales: [...d.corrales].sort(),
+            animalesEnPie: d.enPie,
+            asignados: d.asignados,
+            disponibles: Math.max(0, d.enPie - d.asignados),
+            pcReference: c.reference,
+            proveedor: c.proveedor,
+            procedencia: c.procedencia,
+            placa: c.placa,
+            fechaCamion: c.date.toISOString().slice(0, 10),
+            pesadoDesde: d.desde?.toISOString() ?? null,
+            pesadoHasta: d.hasta?.toISOString() ?? null,
+            kgLibres: Math.round(d.kgLibres * 100) / 100,
+            pesoPromedioKg: d.libres ? Math.round((d.kgLibres / d.libres) * 10) / 10 : null,
+            tipoPesaje: d.promediado && d.individual ? ('mixto' as const) : d.promediado ? ('promediado' as const) : ('individual' as const),
+            tipos: [...d.tipos].map(([tipo, cantidad]) => ({ tipo, cantidad })).sort((a, b) => b.cantidad - a.cantidad),
+            sinCorral: d.sinCorral,
+            rendimientoProveedor: h?.rnd ?? null,
+            resesProveedor: h?.reses ?? 0,
+          };
         })
         .filter((g) => g.disponibles > 0);
       if (!detalle.length) continue;
-      lista.push({ cliente, guias: detalle, totalDisponibles: detalle.reduce((s, g) => s + g.disponibles, 0) });
+      lista.push({ cliente, guias: detalle, totalDisponibles: detalle.reduce((s, g) => s + g.disponibles, 0), tarifa: tarifaDe(cliente) });
     }
     return lista.sort((a, b) => a.cliente.localeCompare(b.cliente));
   }
@@ -153,6 +237,7 @@ export class OrdenesBeneficioService {
         },
       });
       await this.amarrar(tx, orden.id, elegidos);
+      await anotar(tx, orden.id, ctx.userId, 'creada', `Abierta para ${cliente} con ${elegidos.length} animales de la guía ${guia}${libres.length > elegidos.length ? ` (quedan ${libres.length - elegidos.length} en la guía)` : ''}`);
       return { id: orden.id, reference: orden.reference, date: fecha, cliente, guias: [guia], animalCount: elegidos.length, status: orden.status, disponiblesRestantes: libres.length - elegidos.length };
     });
   }
@@ -239,6 +324,8 @@ export class OrdenesBeneficioService {
         Object.assign(data, { cliente, guias: [guia], animalCount, pcReference: camion.reference, bpReference: animalesPie[0]?.bpReference ?? null });
       }
       const act = await tx.ordenBeneficio.update({ where: { id: o.id }, data, select: { id: true, reference: true, date: true, cliente: true, guias: true, animalCount: true, status: true } });
+      const cambios = [cambiaGuia && cliente !== o.cliente ? `cliente ${o.cliente} → ${cliente}` : null, cambiaGuia ? `guía ${o.guias[0] ?? '—'} → ${guia} (${animalCount} animales)` : null, status !== o.status ? `estado ${o.status} → ${status}` : null].filter(Boolean);
+      if (cambios.length) await anotar(tx, o.id, ctx.userId, 'editada', cambios.join(' · '));
       return { id: act.id, reference: act.reference, date: act.date.toISOString().slice(0, 10), cliente: act.cliente, guia: act.guias[0] ?? null, animalCount: act.animalCount, status: act.status, guiaCambiada: cambiaGuia };
     });
   }

@@ -10,12 +10,27 @@ export interface GuiaCandidata {
   asignados: number;
   disponibles: number;
   pcReference: number | null;
+  proveedor: string | null;
+  procedencia: string | null;
+  placa: string | null;
+  fechaCamion: string | null;
+  /** Primer y último pesaje en pie de los animales libres (ISO). */
+  pesadoDesde: string | null;
+  pesadoHasta: string | null;
+  kgLibres: number;
+  pesoPromedioKg: number | null;
+  tipoPesaje: 'individual' | 'promediado' | 'mixto';
+  tipos: { tipo: string; cantidad: number }[];
+  sinCorral: number;
+  rendimientoProveedor: number | null;
+  resesProveedor: number;
 }
 
 export interface ClienteCandidato {
   cliente: string;
   guias: GuiaCandidata[];
   totalDisponibles: number;
+  tarifa: number | null;
 }
 
 export interface OrdenBeneficioCreada {
@@ -155,5 +170,106 @@ export function useMoverAnimales(id: string | undefined) {
       void qc.invalidateQueries({ queryKey: ['ordenes-beneficio'] });
       void qc.invalidateQueries({ queryKey: ['informes'] });
     },
+  });
+}
+
+/* Registrar OB 2.0: órdenes del día, tanda, eliminar, planear y bitácora. */
+
+export interface OrdenDia {
+  id: string;
+  reference: number;
+  date: string;
+  deOtroDia: boolean;
+  cliente: string;
+  guias: string[];
+  animalCount: number;
+  status: OrdenBeneficioStatus;
+  ordenDia: number | null;
+  corralSalida: string | null;
+  creadaAt: string;
+  creadaPor: string;
+  proveedor: string | null;
+  procedencia: string | null;
+  corrales: string[];
+  tipos: { tipo: string; cantidad: number }[];
+  kgPie: number;
+  box: { n: number; primera: string | null; ultima: string | null };
+  pieles: { n: number; cerradaAt: string | null };
+  canal: { n: number; kg: number; cerradaAt: string | null };
+  rendimiento: number | null;
+  bitacora: number;
+  eliminable: boolean;
+}
+
+export interface ResumenDia {
+  ordenes: number;
+  programadas: number;
+  sacrificadas: number;
+  pieles: number;
+  canales: number;
+  kgPie: number;
+  kgCanal: number;
+  cerradas: number;
+}
+
+export function useOrdenesDia(fecha?: string) {
+  return useQuery({
+    queryKey: ['ordenes-beneficio', 'dia', fecha ?? 'hoy'],
+    queryFn: async () => (await api.get<{ jornada: string; ordenes: OrdenDia[]; resumen: ResumenDia }>('/ordenes-beneficio/dia', { params: { fecha } })).data,
+    refetchInterval: 30_000,
+  });
+}
+
+export interface ItemLote {
+  cliente: string;
+  guia: string;
+  animalCount?: number;
+  status?: OrdenBeneficioStatus;
+}
+
+export function useCrearLoteOB() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (ordenes: ItemLote[]) => (await api.post<{ creadas: OrdenBeneficioCreada[]; errores: { guia: string; mensaje: string }[] }>('/ordenes-beneficio/lote', { ordenes })).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['ordenes-beneficio'] });
+      void qc.invalidateQueries({ queryKey: ['informes'] });
+    },
+  });
+}
+
+export function useEliminarOB() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, motivo }: { id: string; motivo: string }) => (await api.delete<{ reference: number; liberados: number }>(`/ordenes-beneficio/${id}`, { data: { motivo } })).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['ordenes-beneficio'] });
+      void qc.invalidateQueries({ queryKey: ['informes'] });
+    },
+  });
+}
+
+export function usePlanearOB() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (ordenes: { id: string; ordenDia?: number | null; corralSalida?: string | null }[]) => (await api.patch<{ cambiadas: number }>('/ordenes-beneficio/planear', { ordenes })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['ordenes-beneficio', 'dia'] }),
+  });
+}
+
+export interface EntradaBitacora {
+  id: string;
+  accion: string;
+  detalle: string;
+  motivo: string | null;
+  usuario: string;
+  fecha: string;
+}
+
+export function useBitacoraOB(id: string | null) {
+  return useQuery({
+    queryKey: ['ordenes-beneficio', 'bitacora', id],
+    queryFn: async () => (await api.get<EntradaBitacora[]>(`/ordenes-beneficio/${id}/bitacora`)).data,
+    enabled: !!id,
   });
 }

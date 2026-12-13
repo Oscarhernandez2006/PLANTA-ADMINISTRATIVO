@@ -5,6 +5,7 @@ import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { codigoAnimal, consecutivoBasesSemana } from '../../common/turno-semanal';
 import { MoverAnimalesDto } from './dto/orden-beneficio.dto';
+import { anotar } from './bitacora';
 
 export const MODULO_MOVER_ANIMALES = '/recibo-materia-prima/mover-animales';
 const DIA_MS = 86_400_000;
@@ -90,6 +91,8 @@ export class MoverAnimalesService {
       const guiasOrigen = origen.guias.filter((g) => restantes.some((p) => p.guia?.trim() === g) || !guiasMovidas.includes(g));
       await tx.ordenBeneficio.update({ where: { id: origen.id }, data: { animalCount: restantes.length, guias: guiasOrigen } });
       await tx.ordenBeneficio.update({ where: { id: destino.id }, data: { animalCount: destino.animalCount + elegidos.length, guias: [...new Set([...destino.guias, ...guiasMovidas])] } });
+      await anotar(tx, origen.id, ctx.userId, 'movidos', `${elegidos.length} animales movidos a la OB${destino.reference} (quedan ${restantes.length})`);
+      await anotar(tx, destino.id, ctx.userId, 'recibidos', `${elegidos.length} animales recibidos de la OB${origen.reference} (ahora ${destino.animalCount + elegidos.length})`);
 
       return {
         movidos: elegidos.length,

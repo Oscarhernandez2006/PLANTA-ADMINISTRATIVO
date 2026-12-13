@@ -1898,15 +1898,36 @@ model OrdenBeneficio {
   pcReference Int? @map("pc_reference")
   bpReference Int? @map("bp_reference")
 
+  // Planeación del día (Registrar OB 2.0): posición prevista de sacrificio y corral de salida.
+  ordenDia     Int?    @map("orden_dia")
+  corralSalida String? @map("corral_salida")
+
   eventos     OrdenBeneficioEvento[]
   animales    PesoEnPie[]
   costoGanado CostoGanado?
+  bitacora    OrdenBeneficioBitacora[]
 
   @@unique([plantId, reference])
   @@index([plantId, status])
   @@map("orden_beneficio")
 }
 
+// Bitácora de la orden de beneficio (Registrar OB 2.0): creada, editada, planeada,
+// eliminada… con el detalle legible, el motivo, quién y cuándo.
+model OrdenBeneficioBitacora {
+  id               String   @id @default(uuid()) @db.Uuid
+  ordenBeneficioId String   @map("orden_beneficio_id") @db.Uuid
+  accion           String
+  detalle          String
+  motivo           String?
+  userId           String   @map("user_id") @db.Uuid
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  ordenBeneficio OrdenBeneficio @relation(fields: [ordenBeneficioId], references: [id], onDelete: Cascade)
+
+  @@index([ordenBeneficioId, createdAt])
+  @@map("orden_beneficio_bitacora")
+}
 model OrdenBeneficioEvento {
   id               String   @id @default(uuid()) @db.Uuid
   ordenBeneficioId String   @map("orden_beneficio_id") @db.Uuid

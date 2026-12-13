@@ -39,6 +39,7 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
   '/inventario/general-productos': [{ accion: 'editar', label: 'Trasladar canastillas entre bodegas' }],
   '/inventario/general-canales': [{ accion: 'editar', label: 'Trasladar canales entre bodegas' }],
   '/recibo-materia-prima/consolidado-historico': [{ accion: 'editar', label: 'Corregir lotes del histórico (con historial)' }],
+  '/recibo-materia-prima/registrar': [{ accion: 'eliminar', label: 'Eliminar órdenes sin animales sacrificados' }],
 };
 
 export const accionDenegada = (modulo: string, accion: Accion) => `-${modulo}:${accion}`;
