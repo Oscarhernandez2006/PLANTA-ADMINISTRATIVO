@@ -15,6 +15,7 @@ export function ConfirmarPinDialog({
   descripcion,
   accion = 'Confirmar',
   destructiva = false,
+  motivo: conMotivo,
   onCerrar,
   onConfirmar,
 }: {
@@ -23,10 +24,16 @@ export function ConfirmarPinDialog({
   descripcion: ReactNode;
   accion?: string;
   destructiva?: boolean;
+  /** Pide además un motivo obligatorio (mínimo 5 letras) que se entrega con el PIN. */
+  motivo?: { etiqueta?: string; placeholder?: string } | boolean;
   onCerrar: () => void;
-  onConfirmar: (pin: string) => Promise<string | null>;
+  onConfirmar: (pin: string, motivo: string) => Promise<string | null>;
 }) {
   const [pin, setPin] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const pideMotivo = !!conMotivo;
+  const opcionesMotivo = typeof conMotivo === 'object' ? conMotivo : {};
+  const motivoOk = !pideMotivo || motivo.trim().length >= 5;
   const [error, setError] = useState<string | null>(null);
   const [enviando, setEnviando] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -38,6 +45,7 @@ export function ConfirmarPinDialog({
   useEffect(() => {
     if (!abierto) return;
     setPin('');
+    setMotivo('');
     setError(null);
     setEnviando(false);
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCerrarRef.current();
@@ -54,10 +62,10 @@ export function ConfirmarPinDialog({
 
   const confirmar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pin.length < 4 || enviando) return;
+    if (pin.length < 4 || !motivoOk || enviando) return;
     setEnviando(true);
     setError(null);
-    const msg = await onConfirmar(pin);
+    const msg = await onConfirmar(pin, motivo.trim());
     setEnviando(false);
     if (msg) {
       setError(msg);
@@ -80,6 +88,12 @@ export function ConfirmarPinDialog({
             <div className="mt-1 text-sm text-muted-foreground">{descripcion}</div>
           </div>
         </div>
+        {pideMotivo && (
+          <label className="mt-4 flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+            {opcionesMotivo.etiqueta ?? 'Motivo (obligatorio)'}
+            <Input value={motivo} maxLength={300} onChange={(e) => setMotivo(e.target.value)} placeholder={opcionesMotivo.placeholder ?? 'Ej.: empaque roto, producto en mal estado'} autoComplete="off" />
+          </label>
+        )}
         <label className="mt-4 flex flex-col gap-1 text-xs font-medium text-muted-foreground">
           PIN del supervisor o autorizador
           <Input ref={inputRef} type="password" inputMode="numeric" autoComplete="off" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))} className="h-11 font-mono text-lg tracking-[0.4em]" aria-invalid={!!error} />
@@ -93,7 +107,7 @@ export function ConfirmarPinDialog({
           <Button type="button" variant="outline" onClick={onCerrar} disabled={enviando}>
             Cancelar
           </Button>
-          <Button type="submit" disabled={pin.length < 4 || enviando} className={cn(destructiva && 'bg-red-600 text-white hover:bg-red-700')}>
+          <Button type="submit" disabled={pin.length < 4 || !motivoOk || enviando} className={cn(destructiva && 'bg-red-600 text-white hover:bg-red-700')}>
             {enviando && <LoaderCircle className="animate-spin" />}
             {accion}
           </Button>

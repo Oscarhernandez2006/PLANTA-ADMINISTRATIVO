@@ -29,7 +29,7 @@ export interface BusquedaEtiqueta {
   piezas: PiezaEncontrada[];
 }
 
-export type EstadoEtiqueta = 'disponible' | 'en_proceso' | 'transformada' | 'en_despacho' | 'despachada' | 'eliminada';
+export type EstadoEtiqueta = 'disponible' | 'pendiente' | 'retoma' | 'vencida' | 'en_proceso' | 'transformada' | 'en_despacho' | 'despachada' | 'eliminada';
 
 export interface PasoHistorial {
   id: string;
@@ -107,9 +107,48 @@ export interface DespachoEtiqueta {
   guia: GuiaDespacho | null;
 }
 
+export interface SituacionEtiqueta {
+  pendiente: boolean;
+  retoma: boolean;
+  vencida: boolean;
+  diasVence: number | null;
+  enPreordenEnCurso: { ocNumero: string | null; tienda: string | null } | null;
+  inventarios: { oi: number; estado: string; punteada: boolean; punteadaAt: string | null; bodega: string | null; cerradaAt: string | null }[];
+  reimpresiones: number;
+  noImpresa: boolean;
+  reprocesada: boolean;
+}
+
+export interface PiezaHermana {
+  id: string;
+  codigo: string | null;
+  pieza: number;
+  netoKg: number;
+  eliminada: boolean;
+  impresa: boolean;
+  canastilla: number | null;
+  canastillaCerrada: boolean;
+  canal: number | null;
+  actual: boolean;
+  createdAt: string;
+}
+
+export interface ImpactoEliminacion {
+  piezaKg: number;
+  canastilla: { numero: number; cerrada: boolean; piezas: number; kg: number; piezasDespues: number; kgDespues: number } | null;
+  orden: { kgEtiquetado: number; kgEntrada: number; rendimiento: number | null; rendimientoDespues: number | null };
+}
+
 export interface TrazabilidadEtiqueta {
   tipo: 'desposte' | 'acondicionamiento';
   estado: { clave: EstadoEtiqueta; texto: string };
+  /* ---- 2.0 ---- */
+  situacion: SituacionEtiqueta;
+  hermanas: { total: number; eliminadas: number; promedioKg: number; piezas: PiezaHermana[] };
+  anomalias: { texto: string; grave: boolean }[];
+  impacto: ImpactoEliminacion | null;
+  eliminacion: { motivo: string; solicito: string; autorizo: string | null; impacto: string | null; at: string } | null;
+  restaurable: boolean;
   historial: PasoHistorial[];
   origenes: { etiquetaId: string; etiquetaCodigo: string | null; piezaId: string; eventoId: string; posicion: number; piezaEnCanal: number; piezasPorCanal: number; totalCanales: number }[];
   origenesSinCanal: number;
@@ -139,7 +178,7 @@ export interface TrazabilidadEtiqueta {
     anuladaAt: string | null;
     anuladaPor: string | null;
     /** piezas = paquetes que siguen en inventario dentro de la canastilla. */
-    canastilla: { id: string; numero: number; codigo: string | null; netoKg: number | null; piezas: number } | null;
+    canastilla: { id: string; numero: number; codigo: string | null; netoKg: number | null; taraKg: number | null; brutoKg: number | null; unds: number | null; piezas: number; cerrada: boolean; cerradaAt: string | null; cerradaPor: string | null; tienda: string; enDespacho: boolean; enOT: boolean } | null;
     operario: string;
     createdAt: string;
   };
@@ -176,11 +215,46 @@ export function useTrazabilidadEtiqueta(id: string | null) {
   });
 }
 
-/** Elimina la etiqueta del inventario con PIN de supervisor; queda marcada y su hoja de vida se conserva. */
+/* ---- Búsqueda 2.0 sin código ---- */
+export interface FiltroBusquedaEtiquetas {
+  orden?: string;
+  producto?: string;
+  tienda?: string;
+  fecha?: string;
+  canastilla?: string;
+  precinto?: string;
+  tipo?: '' | 'desposte' | 'acondicionamiento';
+}
+export interface FilaBusquedaEtiqueta {
+  id: string;
+  tipo: 'desposte' | 'acondicionamiento';
+  codigo: string | null;
+  pieza: number;
+  netoKg: number;
+  productoCodigo: string;
+  productoNombre: string;
+  tienda: string;
+  orden: string;
+  canastilla: number | null;
+  fechaEmpaque: string;
+  createdAt: string;
+  estado: EstadoEtiqueta;
+}
+export function useBuscarEtiquetasAvanzado(f: FiltroBusquedaEtiquetas | null) {
+  return useQuery({
+    queryKey: ['embalaje', 'etiquetas', 'buscar-avanzado', f],
+    queryFn: async () => (await api.get<{ filas: FilaBusquedaEtiqueta[]; total: number; truncado: boolean }>('/embalaje/etiquetas/buscar-avanzado', { params: { ...f, tipo: f?.tipo || undefined } })).data,
+    enabled: !!f && Object.values(f).some((v) => v && String(v).trim()),
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Elimina la etiqueta del inventario con PIN de supervisor y motivo; queda marcada y su hoja de vida se conserva. */
 export function useEliminarEtiqueta(id: string) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (pin: string) => (await api.delete<{ ok: true }>(`/embalaje/etiquetas/${id}`, { data: { pin } })).data,
+    mutationFn: async ({ pin, motivo }: { pin: string; motivo: string }) => (await api.delete<{ ok: true }>(`/embalaje/etiquetas/${id}`, { data: { pin, motivo } })).data,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
   });
 }
@@ -189,7 +263,25 @@ export function useEliminarEtiqueta(id: string) {
 export function useEliminarCanastilla(canastillaId: string | null) {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (pin: string) => (await api.delete<{ ok: true; eliminadas: number }>(`/embalaje/etiquetas/canastillas/${canastillaId}`, { data: { pin } })).data,
+    mutationFn: async ({ pin, motivo }: { pin: string; motivo: string }) => (await api.delete<{ ok: true; eliminadas: number }>(`/embalaje/etiquetas/canastillas/${canastillaId}`, { data: { pin, motivo } })).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
+  });
+}
+
+/** 2.0: elimina varias piezas elegidas (de la canastilla) con un PIN y motivo. */
+export function useEliminarPiezas() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { ids: string[]; pin: string; motivo: string }) => (await api.post<{ ok: true; eliminadas: number }>('/embalaje/etiquetas/eliminar-piezas', input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
+  });
+}
+
+/** 2.0: deshace la eliminación (permiso deshacer). */
+export function useRestaurarEtiqueta(id: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (motivo: string) => (await api.post<{ ok: true }>(`/embalaje/etiquetas/${id}/restaurar`, { motivo })).data,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['embalaje', 'etiquetas'] }),
   });
 }

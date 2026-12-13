@@ -2431,3 +2431,46 @@ model PesoCamionAdjunto {
   @@index([pesoCamionId])
   @@map("peso_camion_adjunto")
 }
+
+// Consultar etiqueta 2.0: reimpresiones de acondicionamiento (pieza o canastilla), como RotuladoReimpresion.
+model AcondicionamientoReimpresion {
+  id                  String   @id @default(uuid()) @db.Uuid
+  plantId             String   @map("plant_id") @db.Uuid
+  conditioningOrderId String   @map("conditioning_order_id") @db.Uuid
+  tipo                String
+  codigo              String
+  etiquetaId          String?  @map("etiqueta_id") @db.Uuid
+  canastillaId        String?  @map("canastilla_id") @db.Uuid
+  estacion            String?
+  userId              String   @map("user_id") @db.Uuid
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([conditioningOrderId])
+  @@index([etiquetaId])
+  @@index([canastillaId])
+  @@map("acondicionamiento_reimpresion")
+}
+
+// Consultar etiqueta 2.0: eliminaciones del inventario con motivo, quién pidió y qué supervisor
+// autorizó (PIN), impacto, y restauración. 	ipo + etiquetaId → rotulado_etiqueta o
+// acondicionamiento_etiqueta (sin FK).
+model EtiquetaEliminacion {
+  id              String    @id @default(uuid()) @db.Uuid
+  plantId         String    @map("plant_id") @db.Uuid
+  tipo            String
+  etiquetaId      String    @map("etiqueta_id") @db.Uuid
+  canastillaId    String?   @map("canastilla_id") @db.Uuid
+  codigo          String?
+  motivo          String
+  impacto         String?
+  solicitoId      String    @map("solicito_id") @db.Uuid
+  autorizoId      String?   @map("autorizo_id") @db.Uuid
+  restauradaAt    DateTime? @map("restaurada_at") @db.Timestamptz(6)
+  restauradaById  String?   @map("restaurada_by") @db.Uuid
+  restauradaMotivo String?  @map("restaurada_motivo")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([etiquetaId])
+  @@index([canastillaId])
+  @@map("etiqueta_eliminacion")
+}

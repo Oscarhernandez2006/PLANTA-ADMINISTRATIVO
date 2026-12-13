@@ -33,7 +33,10 @@ export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 
  * aquí sus acciones con las mismas claves.
  */
 export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]> = {
-  '/embalaje/consultar-etiqueta': [{ accion: 'eliminar', label: 'Eliminar etiquetas del inventario' }],
+  '/embalaje/consultar-etiqueta': [
+    { accion: 'eliminar', label: 'Eliminar etiquetas del inventario' },
+    { accion: 'deshacer', label: 'Restaurar etiquetas eliminadas (deshacer)' },
+  ],
   '/despacho/guias-transporte': [{ accion: 'eliminar', label: 'Eliminar guías de transporte' }],
   '/despacho/editar': [{ accion: 'reabrir', label: 'Reabrir órdenes de despacho alistadas' }],
   '/inventario/general-productos': [{ accion: 'editar', label: 'Trasladar canastillas entre bodegas' }],

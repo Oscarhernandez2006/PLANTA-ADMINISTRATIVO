@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Barcode, ChevronLeft, ChevronRight, LoaderCircle, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Barcode, Camera, ChevronLeft, ChevronRight, Clock, FileText, Link2, LoaderCircle, MessageCircle, RotateCcw, Search, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
+import { Input, Select } from '@/components/ui/input';
+import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
+import { EscanerCamara, soportaEscaner } from '@/components/ui/escaner-camara';
+import { useAuth } from '@/features/auth/auth-context';
 import { cn } from '@/lib/utils';
 import { usePuede } from '@/lib/permisos';
 import { ConfirmarPinDialog } from '@/components/ui/confirmar-pin-dialog';
@@ -13,7 +16,8 @@ import { PrecintoPreview, type DatosPrecinto } from '@/components/PrecintoPrevie
 import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { fmtFecha } from '@/features/ordenes-beneficio/campos';
 import { useTrazabilidadAnimal, type TrazabilidadAnimal } from '@/features/informes/api';
-import { ES_CODIGO_ETIQUETA, useBuscarEtiqueta, useEliminarCanastilla, useEliminarEtiqueta, useTrazabilidadEtiqueta, type BusquedaEtiqueta, type CanalOrigen, type EstadoEtiqueta, type TrazabilidadEtiqueta } from './api';
+import { ES_CODIGO_ETIQUETA, useBuscarEtiqueta, useBuscarEtiquetasAvanzado, useEliminarCanastilla, useEliminarEtiqueta, useEliminarPiezas, useRestaurarEtiqueta, useTrazabilidadEtiqueta, type BusquedaEtiqueta, type CanalOrigen, type EstadoEtiqueta, type FiltroBusquedaEtiquetas, type TrazabilidadEtiqueta } from './api';
+import { generarHojaVidaEtiquetaPdf, textoWhatsAppEtiqueta } from './etiqueta-hoja-vida-pdf';
 
 /* 07 Embalaje → 07.2 Consultar etiqueta. Se pistolea o digita el código de barras/QR de una
  * etiqueta (o de una canastilla, que lista sus piezas) y se muestra la etiqueta tal como se
@@ -27,6 +31,9 @@ const fmtDia = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit
 const fmtFechaHora = (iso: string) => `${fmtDia(iso)} · ${fmtHora(iso)}`;
 const ESTADO_CLASE: Record<EstadoEtiqueta, string> = {
   disponible: 'bg-emerald-600 text-white',
+  pendiente: 'bg-orange-500 text-white',
+  retoma: 'bg-amber-600 text-white',
+  vencida: 'bg-red-100 text-red-800 ring-1 ring-red-400',
   en_proceso: 'bg-amber-400 text-amber-950',
   transformada: 'bg-violet-600 text-white',
   en_despacho: 'bg-sky-100 text-sky-900 ring-1 ring-sky-400',
@@ -38,6 +45,21 @@ const TIPO_DC: Record<string, string> = { caliente: 'Canal caliente', frio: 'Can
 const ESTADO_PICKING: Record<string, string> = { en_curso: 'En curso', terminado: 'Terminada' };
 const NOMBRE_PIEZA: Record<CanalOrigen['pieza'], string> = { canal: 'Canal completa', cizq: 'Media izq.', cder: 'Media der.' };
 
+const CLAVE_RECIENTES = 'sigpro.consultar-etiqueta.recientes';
+interface Reciente {
+  codigo: string;
+  texto: string;
+  at: string;
+}
+const leerRecientes = (): Reciente[] => {
+  try {
+    return JSON.parse(localStorage.getItem(CLAVE_RECIENTES) ?? '[]') as Reciente[];
+  } catch {
+    return [];
+  }
+};
+const ESTADO_TEXTO: Record<EstadoEtiqueta, string> = { disponible: 'Disponible', pendiente: 'Pendiente', retoma: 'Retoma', vencida: 'Vencida', en_proceso: 'En proceso', transformada: 'Transformada', en_despacho: 'En despacho', despachada: 'Despachada', eliminada: 'Eliminada' };
+
 export function ConsultarEtiquetaPage() {
   const [params, setParams] = useSearchParams();
   const codigo = params.get('codigo') ?? '';
@@ -45,6 +67,14 @@ export function ConsultarEtiquetaPage() {
   const [texto, setTexto] = useState(codigo);
   const busqueda = useBuscarEtiqueta(codigo);
   const valido = ES_CODIGO_ETIQUETA.test(texto.replace(/\s/g, ''));
+  // 2.0: búsqueda sin código, recientes y cámara.
+  const [modo, setModo] = useState<'codigo' | 'avanzado'>(codigo || id ? 'codigo' : 'codigo');
+  const [filtro, setFiltro] = useState<FiltroBusquedaEtiquetas>({ orden: '', producto: '', tienda: '', fecha: '', canastilla: '', precinto: '', tipo: '' });
+  const [filtroActivo, setFiltroActivo] = useState<FiltroBusquedaEtiquetas | null>(null);
+  const avanzada = useBuscarEtiquetasAvanzado(filtroActivo);
+  const [recientes, setRecientes] = useState<Reciente[]>(() => leerRecientes());
+  const [camara, setCamara] = useState(false);
+  const puedeCamara = useMemo(() => soportaEscaner(), []);
 
   useEffect(() => setTexto(codigo), [codigo]);
   // Etiqueta suelta: se abre de una vez. Paquete en canastilla: se muestra la canastilla con ese
@@ -58,42 +88,204 @@ export function ConsultarEtiquetaPage() {
     if (abrir) setParams({ codigo, id: abrir }, { replace: true });
   }, [busqueda.data, codigo, id, setParams]);
 
+  const recordar = useCallback((r: Reciente) => {
+    setRecientes((xs) => {
+      const nuevo = [r, ...xs.filter((x) => x.codigo !== r.codigo)].slice(0, 10);
+      localStorage.setItem(CLAVE_RECIENTES, JSON.stringify(nuevo));
+      return nuevo;
+    });
+  }, []);
+
+  const abrirCodigo = (c: string) => {
+    const limpio = c.replace(/\s/g, '').toUpperCase();
+    // Un precinto leído con la cámara (21-292I) abre la búsqueda por precinto.
+    if (/^\d{1,7}-\d{1,5}[123][ID]?$/.test(limpio)) {
+      setModo('avanzado');
+      const f = { orden: '', producto: '', tienda: '', fecha: '', canastilla: '', precinto: limpio, tipo: '' as const };
+      setFiltro(f);
+      setFiltroActivo(f);
+      return;
+    }
+    if (ES_CODIGO_ETIQUETA.test(limpio)) setParams({ codigo: limpio });
+  };
   const buscar = (e: React.FormEvent) => {
     e.preventDefault();
-    const c = texto.replace(/\s/g, '').toUpperCase();
-    if (ES_CODIGO_ETIQUETA.test(c)) setParams({ codigo: c });
+    abrirCodigo(texto);
+  };
+  const buscarAvanzado = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFiltroActivo({ ...filtro });
   };
   const esCanastilla = busqueda.data?.tipo === 'canastilla' && busqueda.data.codigo === codigo;
+  const hayFiltro = Object.values(filtro).some((v) => v && String(v).trim());
 
   return (
     <div className="flex flex-col gap-5">
+      <EscanerCamara
+        abierto={camara}
+        onCerrar={() => setCamara(false)}
+        onCodigo={(c) => {
+          setCamara(false);
+          abrirCodigo(c);
+        }}
+      />
       <header className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <Search className="size-6" />
         </span>
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="text-sm text-muted-foreground">Embalaje</p>
           <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Consultar etiqueta</h1>
         </div>
+        <button type="button" onClick={() => setModo(modo === 'codigo' ? 'avanzado' : 'codigo')} aria-pressed={modo === 'avanzado'} title={modo === 'codigo' ? 'Buscar sin código (orden, producto, tienda, fecha, canastilla, precinto)' : 'Volver a buscar por código'} className={cn('flex size-9 items-center justify-center rounded-md text-foreground/70 hover:bg-accent hover:text-foreground', modo === 'avanzado' && 'bg-primary/10 text-primary')}>
+          <SlidersHorizontal className="size-5" />
+        </button>
+        {puedeCamara && (
+          <button type="button" onClick={() => setCamara(true)} title="Leer el código con la cámara" className="flex size-9 items-center justify-center rounded-md text-foreground/70 hover:bg-accent hover:text-foreground">
+            <Camera className="size-5" />
+          </button>
+        )}
       </header>
 
-      <Card className="p-3 sm:p-4">
-        <form onSubmit={buscar} className="flex flex-wrap items-end gap-3">
-          <label className="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-xs font-medium text-muted-foreground sm:flex-none">
-            <span className="inline-flex items-center gap-1">
-              <Barcode className="size-3.5" /> Código de barras / QR
-            </span>
-            <Input value={texto} onChange={(e) => setTexto(e.target.value.toUpperCase().replace(/[^0-9A-Z\s]/g, '').slice(0, 16))} autoFocus placeholder="Ej. OP110001" aria-describedby="ayuda-etiqueta" className="w-full font-mono text-base tracking-wider sm:w-60" onFocus={(e) => e.target.select()} />
-          </label>
-          <Button type="submit" disabled={!valido || busqueda.isFetching} className="h-9">
-            {busqueda.isFetching ? <LoaderCircle className="animate-spin" /> : <Search />}
-            Buscar
-          </Button>
-          <p id="ayuda-etiqueta" className="basis-full text-xs text-muted-foreground">
-            Pistolea la etiqueta de una pieza (desposte o acondicionamiento) o la de una canastilla; de la canastilla se elige la pieza que se quiere ver.
-          </p>
-        </form>
-      </Card>
+      {modo === 'codigo' ? (
+        <Card className="p-3 sm:p-4">
+          <form onSubmit={buscar} className="flex flex-wrap items-end gap-3">
+            <label className="flex min-w-0 flex-1 basis-56 flex-col gap-1 text-xs font-medium text-muted-foreground sm:flex-none">
+              <span className="inline-flex items-center gap-1">
+                <Barcode className="size-3.5" /> Código de barras / QR
+              </span>
+              <Input value={texto} onChange={(e) => setTexto(e.target.value.toUpperCase().replace(/[^0-9A-Z\s-]/g, '').slice(0, 16))} autoFocus placeholder="Ej. OP110001 · 21-292I" aria-describedby="ayuda-etiqueta" className="w-full font-mono text-base tracking-wider sm:w-60" onFocus={(e) => e.target.select()} />
+            </label>
+            <Button type="submit" disabled={(!valido && !/^\d{1,7}-\d{1,5}[123][ID]?$/.test(texto.replace(/\s/g, ''))) || busqueda.isFetching} className="h-9">
+              {busqueda.isFetching ? <LoaderCircle className="animate-spin" /> : <Search />}
+              Buscar
+            </Button>
+            {puedeCamara && (
+              <Button type="button" variant="outline" className="h-9" onClick={() => setCamara(true)}>
+                <Camera /> Cámara
+              </Button>
+            )}
+            <p id="ayuda-etiqueta" className="basis-full text-xs text-muted-foreground">
+              Pistolea la etiqueta de una pieza (desposte o acondicionamiento), la de una canastilla o un precinto (21-292I: todas las piezas de ese animal). Sin el código, usa <button type="button" className="font-semibold text-primary underline-offset-2 hover:underline" onClick={() => setModo('avanzado')}>buscar sin código</button>.
+            </p>
+            {recientes.length > 0 && (
+              <div className="flex basis-full flex-wrap items-center gap-1.5 text-xs">
+                <Clock className="size-3.5 text-muted-foreground" />
+                {recientes.map((r) => (
+                  <button key={r.codigo} type="button" onClick={() => setParams({ codigo: r.codigo })} title={`${r.texto} · ${fmtFechaHora(r.at)}`} className="rounded-full bg-muted px-2 py-0.5 font-mono hover:bg-accent">
+                    {r.codigo}
+                  </button>
+                ))}
+                <button type="button" onClick={() => { localStorage.removeItem(CLAVE_RECIENTES); setRecientes([]); }} className="text-muted-foreground hover:underline">
+                  limpiar
+                </button>
+              </div>
+            )}
+          </form>
+        </Card>
+      ) : (
+        <Card className="p-3 sm:p-4">
+          <form onSubmit={buscarAvanzado} className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Orden
+              <Input value={filtro.orden} onChange={(e) => setFiltro({ ...filtro, orden: e.target.value.toUpperCase() })} placeholder="OP11 · OC16" className="font-mono" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground sm:col-span-2">
+              Producto (código o nombre)
+              <Input value={filtro.producto} onChange={(e) => setFiltro({ ...filtro, producto: e.target.value })} placeholder="12082 · lomo fino" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Tienda
+              <Input value={filtro.tienda} onChange={(e) => setFiltro({ ...filtro, tienda: e.target.value })} placeholder="23 · Éxito Norte" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Fecha de empaque
+              <Input type="date" value={filtro.fecha} onChange={(e) => setFiltro({ ...filtro, fecha: e.target.value })} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Canastilla N.º
+              <Input value={filtro.canastilla} inputMode="numeric" onChange={(e) => setFiltro({ ...filtro, canastilla: e.target.value.replace(/\D/g, '') })} placeholder="12" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Precinto del animal
+              <Input value={filtro.precinto} onChange={(e) => setFiltro({ ...filtro, precinto: e.target.value.toUpperCase() })} placeholder="21-292I" className="font-mono" />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-medium text-muted-foreground">
+              Tipo
+              <Select value={filtro.tipo ?? ''} onChange={(e) => setFiltro({ ...filtro, tipo: e.target.value as FiltroBusquedaEtiquetas['tipo'] })}>
+                <option value="">Todas</option>
+                <option value="desposte">Desposte</option>
+                <option value="acondicionamiento">Acondicionamiento</option>
+              </Select>
+            </label>
+            <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4">
+              <Button type="submit" disabled={!hayFiltro || avanzada.isFetching} className="h-9">
+                {avanzada.isFetching ? <LoaderCircle className="animate-spin" /> : <Search />}
+                Buscar
+              </Button>
+              <Button type="button" variant="outline" className="h-9" onClick={() => { setFiltro({ orden: '', producto: '', tienda: '', fecha: '', canastilla: '', precinto: '', tipo: '' }); setFiltroActivo(null); }}>
+                Limpiar
+              </Button>
+              <p className="text-xs text-muted-foreground">Combina los datos que tengas; con el precinto salen todas las piezas que salieron de esa canal.</p>
+            </div>
+          </form>
+          {avanzada.isError && (
+            <p role="alert" className="mt-3 text-sm text-destructive">
+              {mensajeError(avanzada.error, 'No se pudo buscar.')}
+            </p>
+          )}
+          {avanzada.data && (
+            <div className="mt-3 overflow-hidden rounded-md border">
+              <div className="flex items-center justify-between bg-muted/50 px-3 py-1.5 text-xs text-muted-foreground">
+                <span>
+                  {avanzada.data.total} {avanzada.data.total === 1 ? 'pieza' : 'piezas'}
+                  {avanzada.data.truncado ? ' (se muestran 300: afina la búsqueda)' : ''}
+                </span>
+              </div>
+              {avanzada.data.filas.length === 0 ? (
+                <p className="px-3 py-6 text-center text-sm text-muted-foreground">Ninguna etiqueta coincide.</p>
+              ) : (
+                <div className="scrollbar-app max-h-96 overflow-auto">
+                  <table className="w-full text-sm">
+                    <thead className="sticky top-0 bg-muted/60 text-left text-xs text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-1.5 font-medium">Código</th>
+                        <th className="px-3 py-1.5 font-medium">Orden</th>
+                        <th className="px-3 py-1.5 font-medium">Producto</th>
+                        <th className="px-3 py-1.5 font-medium">Tienda</th>
+                        <th className="px-3 py-1.5 text-right font-medium">Neto</th>
+                        <th className="px-3 py-1.5 font-medium">Canast.</th>
+                        <th className="px-3 py-1.5 font-medium">Empaque</th>
+                        <th className="px-3 py-1.5 font-medium">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {avanzada.data.filas.map((f) => (
+                        <tr key={f.id} onClick={() => { setModo('codigo'); setParams(f.codigo ? { codigo: f.codigo, id: f.id } : { id: f.id }); }} className={cn('cursor-pointer border-t hover:bg-muted/40', f.estado === 'eliminada' && 'text-muted-foreground')}>
+                          <td className="px-3 py-1.5 font-mono">{f.codigo ?? '—'}</td>
+                          <td className="px-3 py-1.5">{f.orden}</td>
+                          <td className="max-w-56 truncate px-3 py-1.5" title={`${f.productoCodigo} - ${f.productoNombre}`}>
+                            {f.productoCodigo} - {f.productoNombre}
+                          </td>
+                          <td className="max-w-40 truncate px-3 py-1.5" title={f.tienda}>
+                            {f.tienda}
+                          </td>
+                          <td className="px-3 py-1.5 text-right tabular-nums">{kg(f.netoKg)}</td>
+                          <td className="px-3 py-1.5">{f.canastilla ?? '—'}</td>
+                          <td className="px-3 py-1.5">{fmtFecha(f.fechaEmpaque)}</td>
+                          <td className="px-3 py-1.5">
+                            <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold', ESTADO_CLASE[f.estado])}>{ESTADO_TEXTO[f.estado]}</span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
 
       {busqueda.isError && (
         <Card className="px-5 py-6 text-sm text-destructive" role="alert">
@@ -103,7 +295,7 @@ export function ConsultarEtiquetaPage() {
 
       {esCanastilla && busqueda.data && <PiezasCanastilla b={busqueda.data} seleccionada={id} onElegir={(pid) => setParams({ codigo, id: pid })} />}
 
-      {id && <HojaDeVida id={id} />}
+      {id && <HojaDeVida id={id} onCargada={(t) => t.etiqueta.codigo && recordar({ codigo: t.etiqueta.codigo, texto: `${t.etiqueta.productoCodigo} ${t.etiqueta.productoNombre}`, at: new Date().toISOString() })} />}
     </div>
   );
 }
@@ -112,18 +304,49 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
   const c = b.canastilla!;
   const puede = usePuede('/embalaje/consultar-etiqueta');
   const [eliminando, setEliminando] = useState(false);
+  const [eliminandoPiezas, setEliminandoPiezas] = useState(false);
+  const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
+  const eliminarPiezas = useEliminarPiezas();
   const vivas = b.piezas.filter((p) => !p.eliminada);
   const activas = vivas.length;
   const elegida = b.piezas.find((p) => p.id === seleccionada) ?? null;
   // Con una pieza elegida la lista se pliega para dejar la hoja de vida arriba.
   const [abierta, setAbierta] = useState(!elegida);
   useEffect(() => setAbierta(!elegida), [elegida]);
+  useEffect(() => setMarcadas(new Set()), [b.codigo]);
+  const marcar = (id: string, v: boolean) => setMarcadas((s) => { const n = new Set(s); if (v) n.add(id); else n.delete(id); return n; });
+  const kgMarcadas = b.piezas.filter((p) => marcadas.has(p.id)).reduce((s, p) => s + p.netoKg, 0);
   return (
     <Card className="overflow-hidden">
       <EliminarCanastilla
         abierto={eliminando}
         onCerrar={() => setEliminando(false)}
         canastilla={{ id: c.id, numero: c.numero, codigo: c.codigo, piezas: activas, netoKg: vivas.reduce((s, p) => s + p.netoKg, 0), productoCodigo: c.productoCodigo, productoNombre: c.productoNombre }}
+      />
+      <ConfirmarPinDialog
+        abierto={eliminandoPiezas}
+        destructiva
+        motivo={{ placeholder: 'Ej.: empaques rotos en la canastilla' }}
+        titulo={`Eliminar ${marcadas.size} ${marcadas.size === 1 ? 'pieza' : 'piezas'} de la canastilla ${c.numero}`}
+        accion={`Eliminar ${marcadas.size}`}
+        descripcion={
+          <>
+            <p>
+              <b className="text-foreground">{c.productoCodigo} - {c.productoNombre}</b> · {marcadas.size} de {activas} piezas · {kg(kgMarcadas)}.
+            </p>
+            <p className="mt-1">La canastilla queda con {activas - marcadas.size} {activas - marcadas.size === 1 ? 'pieza' : 'piezas'} y se le recalculan unds, neto y bruto. Cada pieza queda marcada con quién pidió, qué supervisor autorizó y el motivo.</p>
+          </>
+        }
+        onCerrar={() => setEliminandoPiezas(false)}
+        onConfirmar={async (pin, motivo) => {
+          try {
+            await eliminarPiezas.mutateAsync({ ids: [...marcadas], pin, motivo });
+            setMarcadas(new Set());
+            return null;
+          } catch (err) {
+            return mensajeError(err, 'No se pudieron eliminar las piezas.');
+          }
+        }}
       />
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-border px-4 py-3">
         <h2 className="text-sm font-semibold">
@@ -140,7 +363,12 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
               {abierta ? 'Ocultar piezas' : 'Elegir otra pieza'}
             </button>
           )}
-          {activas > 0 && puede('eliminar') && (
+          {marcadas.size > 0 && puede('eliminar') && (
+            <Button type="button" variant="outline" size="sm" onClick={() => setEliminandoPiezas(true)} className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800">
+              <Trash2 /> Eliminar {marcadas.size} {marcadas.size === 1 ? 'pieza' : 'piezas'}
+            </Button>
+          )}
+          {activas > 0 && puede('eliminar') && marcadas.size === 0 && (
             <Button type="button" variant="outline" size="sm" onClick={() => setEliminando(true)} className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800">
               <Trash2 /> Eliminar canastilla del inventario
             </Button>
@@ -151,6 +379,11 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
       <table className="w-full text-sm">
         <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
           <tr>
+            {puede('eliminar') && (
+              <th className="w-8 px-3 py-2">
+                <input type="checkbox" aria-label="Marcar todas las piezas en inventario" checked={activas > 0 && vivas.every((p) => marcadas.has(p.id))} onChange={(e) => setMarcadas(e.target.checked ? new Set(vivas.map((p) => p.id)) : new Set())} />
+              </th>
+            )}
             <th className="px-4 py-2 font-medium">Pieza</th>
             <th className="px-4 py-2 font-medium">Código</th>
             <th className="px-4 py-2 text-right font-medium">Neto</th>
@@ -159,7 +392,12 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
         </thead>
         <tbody>
           {b.piezas.map((p) => (
-            <tr key={p.id} onClick={() => onElegir(p.id)} className={cn('cursor-pointer border-t border-border hover:bg-muted/40', seleccionada === p.id && 'bg-primary/5', p.eliminada && 'text-muted-foreground')} aria-selected={seleccionada === p.id}>
+            <tr key={p.id} onClick={() => onElegir(p.id)} className={cn('cursor-pointer border-t border-border hover:bg-muted/40', seleccionada === p.id && 'bg-primary/5', p.eliminada && 'text-muted-foreground', marcadas.has(p.id) && 'bg-red-50/60')} aria-selected={seleccionada === p.id}>
+              {puede('eliminar') && (
+                <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                  {!p.eliminada && <input type="checkbox" aria-label={`Marcar la pieza ${formatPieza(p.pieza)}`} checked={marcadas.has(p.id)} onChange={(e) => marcar(p.id, e.target.checked)} />}
+                </td>
+              )}
               <td className="px-4 py-2 font-semibold">{formatPieza(p.pieza)}</td>
               <td className="px-4 py-2 font-mono">{p.codigo ?? '—'}</td>
               <td className="px-4 py-2 text-right tabular-nums">{kg(p.netoKg)}</td>
@@ -218,13 +456,28 @@ function Chip({ children }: { children: ReactNode }) {
   return <li className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium">{children}</li>;
 }
 
+/** Qué pasa si se elimina: cómo queda la canastilla y el rendimiento de la orden (2.0). */
+function Impacto({ t, canastillaCompleta }: { t: TrazabilidadEtiqueta; canastillaCompleta?: boolean }) {
+  const i = t.impacto;
+  if (!i) return null;
+  const lote = t.acondicionamiento ? `OC${t.acondicionamiento.ocNumber}` : `OP${t.ordenesProduccion[0]?.opNumber ?? ''}`;
+  return (
+    <p className="mt-2 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <b>Impacto:</b>{' '}
+      {i.canastilla ? (canastillaCompleta ? `la canastilla ${i.canastilla.numero} queda vacía (${i.canastilla.piezas} piezas · ${kg(i.canastilla.kg)} salen del inventario)` : `la canastilla ${i.canastilla.numero} pasa de ${i.canastilla.piezas} a ${i.canastilla.piezasDespues} piezas (${kg(i.canastilla.kg)} → ${kg(i.canastilla.kgDespues)})`) : 'la pieza no está en canastilla'}
+      {i.orden.rendimiento != null && !canastillaCompleta && `; el rendimiento de la ${lote} pasa de ${i.orden.rendimiento} % a ${i.orden.rendimientoDespues} %`}.
+    </p>
+  );
+}
+
 /** Modal de eliminación de la canastilla completa con PIN de supervisor: salen del inventario todos sus paquetes. */
-function EliminarCanastilla({ canastilla: c, abierto, onCerrar, bloqueo }: { canastilla: { id: string; numero: number; codigo: string | null; piezas: number; netoKg: number | null; productoCodigo: string; productoNombre: string }; abierto: boolean; onCerrar: () => void; bloqueo?: string | null }) {
+function EliminarCanastilla({ canastilla: c, abierto, onCerrar, bloqueo, impacto }: { canastilla: { id: string; numero: number; codigo: string | null; piezas: number; netoKg: number | null; productoCodigo: string; productoNombre: string }; abierto: boolean; onCerrar: () => void; bloqueo?: string | null; impacto?: ReactNode }) {
   const eliminar = useEliminarCanastilla(c.id);
   return (
     <ConfirmarPinDialog
       abierto={abierto}
       destructiva
+      motivo={{ placeholder: 'Ej.: producto devuelto en mal estado' }}
       titulo={`Eliminar la canastilla ${c.numero}${c.codigo ? ` (${c.codigo})` : ''} del inventario`}
       accion={`Eliminar ${c.piezas} ${c.piezas === 1 ? 'paquete' : 'paquetes'}`}
       descripcion={
@@ -233,15 +486,16 @@ function EliminarCanastilla({ canastilla: c, abierto, onCerrar, bloqueo }: { can
             <p>
               <b className="text-foreground">{c.productoCodigo} - {c.productoNombre}</b> · {c.piezas} {c.piezas === 1 ? 'paquete' : 'paquetes'} · {kg(c.netoKg)}.
             </p>
-            <p className="mt-1">El inventario se maneja por canastilla: salen todos sus paquetes a la vez. No se borran: cada uno seguirá con su hoja de vida, marcado como eliminado y con quién lo eliminó.</p>
+            <p className="mt-1">El inventario se maneja por canastilla: salen todos sus paquetes a la vez. No se borran: cada uno seguirá con su hoja de vida, marcado con quién lo pidió, qué supervisor autorizó y el motivo.</p>
+            {impacto}
           </>
         )
       }
       onCerrar={onCerrar}
-      onConfirmar={async (pin) => {
+      onConfirmar={async (pin, motivo) => {
         if (bloqueo) return bloqueo;
         try {
-          await eliminar.mutateAsync(pin);
+          await eliminar.mutateAsync({ pin, motivo });
           return null;
         } catch (err) {
           return mensajeError(err, 'No se pudo eliminar la canastilla.');
@@ -262,12 +516,13 @@ function EliminarEtiqueta({ t, abierto, onCerrar }: { t: TrazabilidadEtiqueta; a
       : null;
   // Paquete en canastilla: se elimina la canastilla completa, no paquete por paquete.
   if (e.canastilla) {
-    return <EliminarCanastilla abierto={abierto} onCerrar={onCerrar} bloqueo={bloqueo} canastilla={{ ...e.canastilla, productoCodigo: e.productoCodigo, productoNombre: e.productoNombre }} />;
+    return <EliminarCanastilla abierto={abierto} onCerrar={onCerrar} bloqueo={bloqueo} canastilla={{ ...e.canastilla, productoCodigo: e.productoCodigo, productoNombre: e.productoNombre }} impacto={<Impacto t={t} canastillaCompleta />} />;
   }
   return (
     <ConfirmarPinDialog
       abierto={abierto}
       destructiva
+      motivo={{ placeholder: 'Ej.: empaque roto' }}
       titulo={`Eliminar la etiqueta ${e.codigo ?? '—'} del inventario`}
       accion="Eliminar"
       descripcion={
@@ -276,15 +531,16 @@ function EliminarEtiqueta({ t, abierto, onCerrar }: { t: TrazabilidadEtiqueta; a
             <p>
               <b className="text-foreground">{e.productoCodigo} - {e.productoNombre}</b> · {kg(e.netoKg)}.
             </p>
-            <p className="mt-1">Deja de contar en el inventario, pero no se borra: al consultarla seguirá con toda su hoja de vida, marcada como eliminada y con quién la eliminó.</p>
+            <p className="mt-1">Deja de contar en el inventario, pero no se borra: al consultarla seguirá con toda su hoja de vida, marcada con quién la pidió, qué supervisor autorizó y el motivo.</p>
+            <Impacto t={t} />
           </>
         )
       }
       onCerrar={onCerrar}
-      onConfirmar={async (pin) => {
+      onConfirmar={async (pin, motivo) => {
         if (bloqueo) return bloqueo;
         try {
-          await eliminar.mutateAsync(pin);
+          await eliminar.mutateAsync({ pin, motivo });
           return null;
         } catch (err) {
           return mensajeError(err, 'No se pudo eliminar la etiqueta.');
@@ -294,30 +550,120 @@ function EliminarEtiqueta({ t, abierto, onCerrar }: { t: TrazabilidadEtiqueta; a
   );
 }
 
-function Identidad({ t }: { t: TrazabilidadEtiqueta }) {
+function Identidad({ t, onNavegar }: { t: TrazabilidadEtiqueta; onNavegar: (id: string) => void }) {
   const e = t.etiqueta;
   const puede = usePuede('/embalaje/consultar-etiqueta');
+  const { user } = useAuth();
   const [eliminando, setEliminando] = useState(false);
-  useEffect(() => setEliminando(false), [e.id]);
+  const [restaurando, setRestaurando] = useState(false);
+  const [motivoRestaurar, setMotivoRestaurar] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState<'wa' | 'link' | null>(null);
+  const restaurar = useRestaurarEtiqueta(e.id);
+  useEffect(() => {
+    setEliminando(false);
+    setRestaurando(false);
+    setError(null);
+  }, [e.id]);
+  const [pdf, setPdf] = useState<(DocumentoPdf & { titulo: string }) | null>(null);
+  const [generando, setGenerando] = useState(false);
+  const cerrarPdf = useCallback(() => {
+    setPdf((p) => {
+      if (p) URL.revokeObjectURL(p.url);
+      return null;
+    });
+    setGenerando(false);
+  }, []);
+  useEffect(() => () => cerrarPdf(), [cerrarPdf]);
+  const verPdf = async () => {
+    setGenerando(true);
+    try {
+      const { doc, nombre } = await generarHojaVidaEtiquetaPdf(t, user?.fullName ?? '');
+      setPdf({ url: URL.createObjectURL(doc.output('blob')), nombre, titulo: `Hoja de vida · ${e.codigo ?? ''}` });
+    } finally {
+      setGenerando(false);
+    }
+  };
+  const enlace = `${window.location.origin}/embalaje/consultar-etiqueta?${e.codigo ? `codigo=${encodeURIComponent(e.codigo)}&` : ''}id=${e.id}`;
+  const copiar = async (que: 'wa' | 'link') => {
+    const texto = que === 'wa' ? textoWhatsAppEtiqueta(t, enlace) : enlace;
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiado(que);
+      setTimeout(() => setCopiado(null), 2000);
+    } catch {
+      window.prompt('Copia el texto:', texto);
+    }
+  };
   const dias = diasVence(e.fechaVencimiento);
   const { animales, canales } = loteDe(t);
   const unica = t.origenes.length === 1 && !t.origenesSinCanal ? t.origenes[0] : null;
   const lote = t.acondicionamiento ? `OC${t.acondicionamiento.ocNumber} ← OT${t.acondicionamiento.otNumber}` : t.ordenesProduccion.map((o) => `OP${o.opNumber}`).join(', ');
+  const s = t.situacion;
+  // Navegación entre piezas hermanas (mismo producto en la orden).
+  const hermanas = t.hermanas.piezas;
+  const idx = hermanas.findIndex((h) => h.id === e.id);
+  const anterior = idx > 0 ? hermanas[idx - 1] : null;
+  const siguiente = idx >= 0 && idx < hermanas.length - 1 ? hermanas[idx + 1] : null;
   const kpis: { label: string; valor: string; detalle?: string; alerta?: boolean }[] = [
-    { label: 'Peso neto', valor: kg(e.netoKg), detalle: `Bruto ${kg(e.brutoKg)} · tara ${kg(e.taraKg)}` },
+    { label: 'Peso neto', valor: kg(e.netoKg), detalle: `Bruto ${kg(e.brutoKg)} · tara ${kg(e.taraKg)}${t.hermanas.promedioKg ? ` · promedio del producto ${kg(t.hermanas.promedioKg)}` : ''}` },
     { label: 'Vencimiento', valor: e.fechaVencimiento ? fmtFecha(e.fechaVencimiento) : '—', detalle: dias == null ? undefined : dias < 0 ? `Vencida hace ${-dias} día(s)` : dias === 0 ? 'Vence hoy' : `Faltan ${dias} día(s)`, alerta: dias != null && dias <= 3 },
     { label: 'Lote', valor: lote, detalle: `Sacrificio ${fmtFecha(e.fechaSacrificio)} · empaque ${fmtFecha(e.fechaEmpaque)}` },
     { label: 'Canales de origen', valor: `${animales.length} animal(es)`, detalle: unica ? `Canal ${unica.posicion} de ${unica.totalCanales}${t.tipo === 'desposte' ? ` · pieza ${unica.piezaEnCanal} de ${unica.piezasPorCanal}` : ''}` : `${canales.length} pieza(s) · ${[...new Set(t.ordenesProduccion.map((o) => `OD${o.odNumber}`))].join(', ')}` },
   ];
   return (
     <Card className="flex flex-col gap-4 p-4 sm:p-5">
+      <VisorPdf documento={pdf} cargando={generando} titulo={pdf?.titulo ?? 'Generando PDF…'} onCerrar={cerrarPdf} />
       {!e.anulada && <EliminarEtiqueta t={t} abierto={eliminando} onCerrar={() => setEliminando(false)} />}
       {e.anulada && (
-        <div className="flex items-start gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
-          <Trash2 className="mt-0.5 size-5 shrink-0" />
-          <p>
-            <span className="font-semibold">Etiqueta eliminada del inventario</span> {e.anuladaAt ? `el ${fmtFechaHora(e.anuladaAt)}` : ''} por {e.anuladaPor ?? '—'}. Ya no cuenta en el inventario; abajo se conserva toda su trazabilidad.
-          </p>
+        <div className="flex flex-col gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-800" role="alert">
+          <div className="flex items-start gap-3">
+            <Trash2 className="mt-0.5 size-5 shrink-0" />
+            <p className="min-w-0 flex-1">
+              <span className="font-semibold">Etiqueta eliminada del inventario</span> {e.anuladaAt ? `el ${fmtFechaHora(e.anuladaAt)}` : ''}
+              {t.eliminacion ? (
+                <>
+                  {' '}· la pidió <b>{t.eliminacion.solicito}</b>
+                  {t.eliminacion.autorizo ? <> · autorizó <b>{t.eliminacion.autorizo}</b></> : null} · motivo: <i>{t.eliminacion.motivo}</i>
+                  {t.eliminacion.impacto ? <span className="text-red-700/80"> · {t.eliminacion.impacto}</span> : null}
+                </>
+              ) : (
+                <> por {e.anuladaPor ?? '—'} (sin motivo registrado: eliminación anterior a la 2.0)</>
+              )}
+              . Ya no cuenta en el inventario; abajo se conserva toda su trazabilidad.
+            </p>
+            {t.restaurable && puede('deshacer') && !restaurando && (
+              <Button type="button" variant="outline" size="sm" onClick={() => setRestaurando(true)} className="shrink-0 border-red-300 bg-white text-red-800 hover:bg-red-100">
+                <RotateCcw /> Restaurar
+              </Button>
+            )}
+          </div>
+          {restaurando && (
+            <form
+              className="flex flex-wrap items-center gap-2 rounded-md bg-white/70 p-2"
+              onSubmit={async (ev) => {
+                ev.preventDefault();
+                if (motivoRestaurar.trim().length < 5) return;
+                setError(null);
+                try {
+                  await restaurar.mutateAsync(motivoRestaurar.trim());
+                  setRestaurando(false);
+                  setMotivoRestaurar('');
+                } catch (err) {
+                  setError(mensajeError(err, 'No se pudo restaurar la etiqueta.'));
+                }
+              }}
+            >
+              <Input value={motivoRestaurar} onChange={(ev) => setMotivoRestaurar(ev.target.value)} maxLength={300} placeholder="Motivo de la restauración (obligatorio)" className="h-8 min-w-0 flex-1 bg-white text-xs" autoFocus />
+              <Button type="submit" size="sm" disabled={motivoRestaurar.trim().length < 5 || restaurar.isPending}>
+                {restaurar.isPending ? <LoaderCircle className="size-4 animate-spin" /> : <RotateCcw className="size-4" />} Volver al inventario
+              </Button>
+              <Button type="button" size="sm" variant="outline" onClick={() => setRestaurando(false)}>
+                Cancelar
+              </Button>
+              {error && <p className="basis-full text-xs font-medium text-destructive">{error}</p>}
+            </form>
+          )}
         </div>
       )}
       <div className="grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_14rem]">
@@ -325,12 +671,64 @@ function Identidad({ t }: { t: TrazabilidadEtiqueta }) {
           <div className="flex flex-wrap items-center gap-3">
             <p className="font-mono text-3xl font-semibold tracking-wider sm:text-4xl">{e.codigo ?? '—'}</p>
             <span className={cn('rounded-full px-3 py-1 text-xs font-semibold', ESTADO_CLASE[t.estado.clave])}>{t.estado.texto}</span>
-            {!e.anulada && puede('eliminar') && (
-              <Button type="button" variant="outline" size="sm" onClick={() => setEliminando(true)} className="ml-auto border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800">
-                <Trash2 /> {e.canastilla ? `Eliminar canastilla ${e.canastilla.numero} del inventario` : 'Eliminar del inventario'}
-              </Button>
+            {hermanas.length > 1 && (
+              <span className="inline-flex items-center gap-0.5 text-xs text-muted-foreground">
+                <button type="button" disabled={!anterior} onClick={() => anterior && onNavegar(anterior.id)} title={anterior ? `Pieza anterior ${anterior.codigo ?? ''}` : 'Es la primera'} className="flex size-7 items-center justify-center rounded-md hover:bg-accent disabled:opacity-30">
+                  <ChevronLeft className="size-4" />
+                </button>
+                {idx + 1} / {hermanas.length}
+                <button type="button" disabled={!siguiente} onClick={() => siguiente && onNavegar(siguiente.id)} title={siguiente ? `Pieza siguiente ${siguiente.codigo ?? ''}` : 'Es la última'} className="flex size-7 items-center justify-center rounded-md hover:bg-accent disabled:opacity-30">
+                  <ChevronRight className="size-4" />
+                </button>
+              </span>
             )}
+            <span className="ml-auto flex items-center gap-1">
+              <button type="button" onClick={() => void verPdf()} title="PDF: hoja de vida de la etiqueta" className="flex size-8 items-center justify-center rounded-md text-foreground/70 hover:bg-accent hover:text-foreground">
+                <FileText className="size-4 text-red-700" />
+              </button>
+              <button type="button" onClick={() => void copiar('wa')} title="Copiar texto para WhatsApp" className="flex size-8 items-center justify-center rounded-md text-foreground/70 hover:bg-accent hover:text-foreground">
+                <MessageCircle className={cn('size-4', copiado === 'wa' ? 'text-emerald-600' : 'text-emerald-700')} />
+              </button>
+              <button type="button" onClick={() => void copiar('link')} title="Copiar enlace a esta etiqueta" className="flex size-8 items-center justify-center rounded-md text-foreground/70 hover:bg-accent hover:text-foreground">
+                <Link2 className={cn('size-4', copiado === 'link' && 'text-emerald-600')} />
+              </button>
+              {!e.anulada && puede('eliminar') && (
+                <Button type="button" variant="outline" size="sm" onClick={() => setEliminando(true)} className="ml-1 border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800">
+                  <Trash2 /> {e.canastilla ? `Eliminar canastilla ${e.canastilla.numero}` : 'Eliminar del inventario'}
+                </Button>
+              )}
+            </span>
           </div>
+          {/* 2.0: lo que "disponible" escondía. */}
+          {(s.pendiente || s.retoma || s.vencida || (s.diasVence != null && s.diasVence >= 0 && s.diasVence <= 3) || s.enPreordenEnCurso || s.inventarios.length > 0 || s.reimpresiones > 0 || s.noImpresa || s.reprocesada || e.bodega) && (
+            <ul className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
+              {s.pendiente && !e.anulada && <li className="rounded-full bg-orange-100 px-2 py-0.5 text-orange-800">Pendiente: {e.canastilla ? `canastilla ${e.canastilla.numero} sin cerrar` : 'sin canastilla'} · no cuenta en inventario</li>}
+              {s.retoma && <li className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800">Retoma (bodega 17)</li>}
+              {s.vencida && <li className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">Vencida</li>}
+              {!s.vencida && s.diasVence != null && s.diasVence <= 3 && <li className="rounded-full bg-red-50 px-2 py-0.5 text-red-700">Vence {s.diasVence === 0 ? 'hoy' : `en ${s.diasVence} día(s)`}</li>}
+              {e.bodega && <li className="rounded-full bg-sky-100 px-2 py-0.5 text-sky-800">Bodega {e.bodega}</li>}
+              {s.enPreordenEnCurso && <li className="rounded-full bg-sky-100 px-2 py-0.5 text-sky-800">En pre-orden en curso{s.enPreordenEnCurso.ocNumero ? ` · OC ${s.enPreordenEnCurso.ocNumero}` : ''}{s.enPreordenEnCurso.tienda ? ` · ${s.enPreordenEnCurso.tienda}` : ''}</li>}
+              {s.inventarios.map((i) => (
+                <li key={i.oi} className={cn('rounded-full px-2 py-0.5', i.punteada ? 'bg-emerald-100 text-emerald-800' : 'bg-muted text-muted-foreground')} title={i.punteadaAt ? `Punteada ${fmtFechaHora(i.punteadaAt)}` : 'Incluida en el inventario pero no punteada'}>
+                  OI{i.oi} {i.punteada ? 'punteada' : 'sin puntear'}
+                  {i.bodega ? ` · ${i.bodega}` : ''}
+                </li>
+              ))}
+              {s.reimpresiones > 0 && <li className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">Reimpresa {s.reimpresiones === 1 ? '1 vez' : `${s.reimpresiones} veces`}</li>}
+              {s.noImpresa && <li className="rounded-full bg-red-100 px-2 py-0.5 text-red-800">No impresa</li>}
+              {s.reprocesada && <li className="rounded-full bg-violet-100 px-2 py-0.5 text-violet-800">Reprocesada</li>}
+            </ul>
+          )}
+          {t.anomalias.length > 0 && (
+            <ul className="mt-2 flex flex-col gap-1">
+              {t.anomalias.map((a, i) => (
+                <li key={i} className={cn('flex items-start gap-2 rounded-md px-2 py-1 text-xs', a.grave ? 'bg-red-50 text-red-800' : 'bg-amber-50 text-amber-900')}>
+                  <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{a.texto}</span>
+                </li>
+              ))}
+            </ul>
+          )}
           <p className="mt-1 text-base font-semibold">
             {e.productoCodigo} - {e.productoNombre}
           </p>
@@ -348,7 +746,11 @@ function Identidad({ t }: { t: TrazabilidadEtiqueta }) {
               {e.conservacion} · {e.temperatura}
             </Chip>
             {e.bodega && <Chip>Bodega {e.bodega}</Chip>}
-            {e.canastilla && <Chip>Canastilla {e.canastilla.numero}{e.canastilla.codigo ? ` · ${e.canastilla.codigo}` : ''}</Chip>}
+            {e.canastilla && (
+              <Chip>
+                Canastilla {e.canastilla.numero}{e.canastilla.codigo ? ` · ${e.canastilla.codigo}` : ''} · {e.canastilla.piezas} piezas · {kg(e.canastilla.netoKg)}{e.canastilla.cerrada ? '' : ' · abierta'}
+              </Chip>
+            )}
             {e.ref && <Chip>Ref. {e.ref}</Chip>}
             {e.sobrante && <Chip>Sobrante</Chip>}
           </ul>
@@ -383,13 +785,21 @@ const FASES: { fase: Fase; titulo: string; descripcion: string }[] = [
   { fase: 'final', titulo: 'Situación actual', descripcion: '' },
 ];
 
-function HojaDeVida({ id }: { id: string }) {
+function HojaDeVida({ id, onCargada }: { id: string; onCargada?: (t: TrazabilidadEtiqueta) => void }) {
+  const [params, setParams] = useSearchParams();
   const { data: t, isLoading, isError, error } = useTrazabilidadEtiqueta(id);
   const lote = useMemo(() => (t ? loteDe(t) : { canales: [], animales: [] }), [t]);
   const origenEventos = useMemo(() => new Set(t?.origenes.map((o) => o.eventoId) ?? []), [t]);
   const inicial = Math.max(0, lote.animales.findIndex((a) => origenEventos.has(a.eventoId)));
   const [sel, setSel] = useState(0);
   useEffect(() => setSel(inicial), [inicial, id]);
+  useEffect(() => {
+    if (t && onCargada) onCargada(t);
+    // Solo al cambiar de etiqueta.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t?.etiqueta.id]);
+  // Navegar a una pieza hermana conserva el código de búsqueda en la URL (vuelve a la canastilla si aplica).
+  const navegar = (pid: string, codigo?: string | null) => setParams(codigo ? { codigo, id: pid } : { ...(params.get('codigo') ? { codigo: params.get('codigo')! } : {}), id: pid });
   if (isLoading)
     return (
       <div className="flex h-40 items-center justify-center text-muted-foreground">
@@ -405,10 +815,95 @@ function HojaDeVida({ id }: { id: string }) {
   const i = Math.min(sel, Math.max(0, lote.animales.length - 1));
   return (
     <>
-      <Identidad t={t} />
+      <Identidad t={t} onNavegar={(pid) => navegar(pid, t.hermanas.piezas.find((h) => h.id === pid)?.codigo)} />
+      <Canastilla t={t} />
       <Hoja t={t} animales={lote.animales} i={i} onI={setSel} origenEventos={origenEventos} />
       <Origen t={t} canales={lote.canales} animales={lote.animales} i={i} onI={setSel} origenEventos={origenEventos} />
+      <Hermanas t={t} onNavegar={(pid) => navegar(pid, t.hermanas.piezas.find((h) => h.id === pid)?.codigo)} />
     </>
+  );
+}
+
+/** 2.0: la canastilla de la pieza con sus totales, estado y quién la cerró. */
+function Canastilla({ t }: { t: TrazabilidadEtiqueta }) {
+  const c = t.etiqueta.canastilla;
+  if (!c) return null;
+  const datos: [string, ReactNode][] = [
+    ['Piezas en inventario', `${c.piezas}${c.unds != null && c.unds !== c.piezas ? ` (cerrada con ${c.unds})` : ''}`],
+    ['Neto / tara / bruto', `${kg(c.netoKg)} · ${kg(c.taraKg)} · ${kg(c.brutoKg)}`],
+    ['Tienda', c.tienda],
+    ['Estado', c.cerrada ? `Cerrada ${c.cerradaAt ? fmtFechaHora(c.cerradaAt) : ''}${c.cerradaPor ? ` por ${c.cerradaPor}` : ''}` : 'Abierta (sus piezas no cuentan en inventario)'],
+    ['Salida', c.enDespacho ? 'En despacho' : c.enOT ? 'Trasladada a proceso' : 'En planta'],
+  ];
+  return (
+    <Card className="flex flex-col gap-2 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold">
+          Canastilla {c.numero}
+          {c.codigo ? <span className="ml-2 font-mono text-xs font-normal text-muted-foreground">{c.codigo}</span> : null}
+        </h2>
+        {c.codigo && (
+          <Link to={`/embalaje/consultar-etiqueta?codigo=${encodeURIComponent(c.codigo)}`} className="text-xs font-semibold text-primary underline-offset-2 hover:underline">
+            Ver todas sus piezas
+          </Link>
+        )}
+      </div>
+      <Datos filas={datos} />
+    </Card>
+  );
+}
+
+/** 2.0: piezas del mismo producto en la misma orden, para comparar y navegar. */
+function Hermanas({ t, onNavegar }: { t: TrazabilidadEtiqueta; onNavegar: (id: string) => void }) {
+  const h = t.hermanas;
+  const [abierto, setAbierto] = useState(false);
+  if (h.total <= 1) return null;
+  const e = t.etiqueta;
+  return (
+    <Card className="overflow-hidden">
+      <button type="button" onClick={() => setAbierto((v) => !v)} className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-muted/40">
+        <h2 className="text-sm font-semibold">
+          Piezas hermanas · {e.productoCodigo} {e.productoNombre} en {t.acondicionamiento ? `OC${t.acondicionamiento.ocNumber}` : `OP${t.ordenesProduccion[0]?.opNumber ?? ''}`}
+        </h2>
+        <p className="text-xs text-muted-foreground">
+          {h.total} piezas{h.eliminadas ? ` · ${h.eliminadas} eliminadas` : ''} · promedio {kg(h.promedioKg)}
+        </p>
+        <span className="ml-auto text-xs font-medium text-primary">{abierto ? 'Ocultar' : 'Ver'}</span>
+      </button>
+      {abierto && (
+        <div className="scrollbar-app max-h-80 overflow-auto border-t">
+          <table className="w-full text-sm">
+            <thead className="sticky top-0 bg-muted/60 text-left text-xs text-muted-foreground">
+              <tr>
+                <th className="px-4 py-1.5 font-medium">Pieza</th>
+                <th className="px-4 py-1.5 font-medium">Código</th>
+                <th className="px-4 py-1.5 text-right font-medium">Neto</th>
+                <th className="px-4 py-1.5 text-right font-medium">vs prom.</th>
+                <th className="px-4 py-1.5 font-medium">Canastilla</th>
+                {t.tipo === 'desposte' && <th className="px-4 py-1.5 font-medium">Canal</th>}
+                <th className="px-4 py-1.5 font-medium">Estado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {h.piezas.map((p) => {
+                const dif = h.promedioKg ? ((p.netoKg - h.promedioKg) / h.promedioKg) * 100 : 0;
+                return (
+                  <tr key={p.id} onClick={() => !p.actual && onNavegar(p.id)} className={cn('border-t tabular-nums', p.actual ? 'bg-primary/5 font-semibold' : 'cursor-pointer hover:bg-muted/40', p.eliminada && 'text-muted-foreground')}>
+                    <td className="px-4 py-1.5">{formatPieza(p.pieza)}</td>
+                    <td className="px-4 py-1.5 font-mono">{p.codigo ?? '—'}</td>
+                    <td className="px-4 py-1.5 text-right">{kg(p.netoKg)}</td>
+                    <td className={cn('px-4 py-1.5 text-right text-xs', Math.abs(dif) > 40 ? 'font-semibold text-red-700' : 'text-muted-foreground')}>{h.promedioKg ? `${dif > 0 ? '+' : ''}${dif.toFixed(0)} %` : '—'}</td>
+                    <td className="px-4 py-1.5">{p.canastilla != null ? `${p.canastilla}${p.canastillaCerrada ? '' : ' (abierta)'}` : '—'}</td>
+                    {t.tipo === 'desposte' && <td className="px-4 py-1.5">{p.canal ?? '—'}</td>}
+                    <td className="px-4 py-1.5 text-xs">{p.eliminada ? <span className="text-destructive">Eliminada</span> : !p.impresa ? <span className="text-red-700">No impresa</span> : p.actual ? 'Esta' : ''}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }
 
