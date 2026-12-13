@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayNotEmpty, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayNotEmpty, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, Min, ValidateIf, ValidateNested } from 'class-validator';
 
 /** Editar guía: la guía no cambia; sí el cliente, la procedencia, el proveedor, el estado y la nota. */
 export class EditarGuiaDto {
@@ -97,6 +97,9 @@ export class AdjuntoGuiaDto {
   descripcion?: string;
 }
 
+const PIEZAS = ['canal', 'cizq', 'cder'] as const;
+const CANAL_TIPOS = ['canal_completa', 'media_canal', 'media_canal_con_cola', 'media_canal_sin_cola'] as const;
+
 export class PiezaCanalEdicionDto {
   @IsUUID('4')
   id!: string;
@@ -104,23 +107,31 @@ export class PiezaCanalEdicionDto {
   @IsOptional()
   @IsNumber()
   @Min(0.01)
+  @Max(9999)
   pesoKg?: number;
 
-  /** Peso en frío (kg de despacho); solo si la pieza ya salió en una OD/DC. */
+  /** Peso en frío (kg de despacho); solo si la pieza ya salió en una OD/DC (exige la acción `editar`). */
   @IsOptional()
   @IsNumber()
   @Min(0.01)
+  @Max(9999)
   pecfKg?: number;
+
+  /** CIZQ ↔ CDER (si la otra mitad ya está pesada, se intercambian). */
+  @IsOptional()
+  @IsIn(PIEZAS)
+  pieza?: (typeof PIEZAS)[number];
 
   @IsOptional()
   @IsString()
   @Length(0, 120)
   destino?: string;
 
+  /** Bodega destino del catálogo; '' = quitar bodega. */
   @IsOptional()
   @IsString()
-  @Length(0, 120)
-  bodega?: string;
+  @Length(0, 40)
+  bodegaId?: string;
 
   @IsOptional()
   @IsString()
@@ -133,6 +144,17 @@ export class PiezaCanalEdicionDto {
   observaciones?: string;
 }
 
+/** Pieza que faltó pesar en planta (p. ej. la CDER de una media canal) y se digita aquí. */
+export class PiezaNuevaDto {
+  @IsIn(PIEZAS)
+  pieza!: (typeof PIEZAS)[number];
+
+  @IsNumber()
+  @Min(0.01)
+  @Max(9999)
+  pesoKg!: number;
+}
+
 export class AnimalCanalEdicionDto {
   @IsUUID('4')
   eventoId!: string;
@@ -141,11 +163,13 @@ export class AnimalCanalEdicionDto {
   @IsOptional()
   @IsNumber()
   @Min(0.01)
+  @Max(9999)
   pepKg?: number;
 
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(999)
   pielKg?: number;
 
   @IsOptional()
@@ -153,10 +177,29 @@ export class AnimalCanalEdicionDto {
   canalAnimalTipo?: 'vaca' | 'novilla' | 'toro' | 'novillo' | 'bufalo' | 'bufala';
 
   @IsOptional()
+  @IsIn(CANAL_TIPOS)
+  canalTipo?: (typeof CANAL_TIPOS)[number];
+
+  @IsOptional()
+  @IsBoolean()
+  conCola?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 120)
+  expendio?: string;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => PiezaCanalEdicionDto)
   piezas?: PiezaCanalEdicionDto[];
+
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => PiezaNuevaDto)
+  piezasNuevas?: PiezaNuevaDto[];
 }
 
 /** Editar información canal caliente: cambios por animal (solo se envía lo que cambió). */
@@ -166,4 +209,15 @@ export class EditarCanalCalienteDto {
   @ValidateNested({ each: true })
   @Type(() => AnimalCanalEdicionDto)
   animales!: AnimalCanalEdicionDto[];
+
+  /** Motivo general del guardado (queda en la bitácora y en cada rastro). */
+  @IsOptional()
+  @IsString()
+  @Length(0, 300)
+  motivo?: string;
+
+  /** El usuario ya confirmó los cambios grandes (> 10 %) y los de una OB cerrada. */
+  @IsOptional()
+  @IsBoolean()
+  confirmado?: boolean;
 }

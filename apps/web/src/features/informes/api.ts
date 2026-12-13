@@ -61,7 +61,7 @@ export interface FiltroSacrificio {
 }
 
 export type CanalAnimalTipo = 'vaca' | 'novilla' | 'toro' | 'novillo' | 'bufalo' | 'bufala';
-export type CanalTipo = 'canal_completa' | 'media_canal';
+export type CanalTipo = 'canal_completa' | 'media_canal' | 'media_canal_con_cola' | 'media_canal_sin_cola';
 export type CanalPiezaTipo = 'canal' | 'cizq' | 'cder';
 
 export interface SacrificioAnimal {

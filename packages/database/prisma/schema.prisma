@@ -1813,6 +1813,7 @@ model PesoEnPie {
   ordenBeneficio    OrdenBeneficio?     @relation(fields: [ordenBeneficioId], references: [id], onDelete: SetNull)
   insensibilizacion Insensibilizacion?
   repesajes         PesoEnPieRepesaje[]
+  ediciones         PesoEnPieEdicion[]
 
   @@unique([plantId, bpReference, reference])
   @@unique([ordenBeneficioId, ordenSequence])
@@ -1844,6 +1845,21 @@ model PesoEnPieRepesaje {
   @@map("peso_en_pie_repesaje")
 }
 
+// Corrección del peso en pie desde Editar canal caliente: antes/después, motivo, quién y cuándo.
+model PesoEnPieEdicion {
+  id             String   @id @default(uuid()) @db.Uuid
+  pesoEnPieId    String   @map("peso_en_pie_id") @db.Uuid
+  pesoAnteriorKg Decimal? @map("peso_anterior_kg") @db.Decimal(12, 2)
+  pesoNuevoKg    Decimal  @map("peso_nuevo_kg") @db.Decimal(12, 2)
+  motivo         String?
+  editedById     String   @map("edited_by") @db.Uuid
+  editedAt       DateTime @default(now()) @map("edited_at") @db.Timestamptz(6)
+
+  pesoEnPie PesoEnPie @relation(fields: [pesoEnPieId], references: [id], onDelete: Cascade)
+
+  @@index([pesoEnPieId])
+  @@map("peso_en_pie_edicion")
+}
 model Insensibilizacion {
   id          String                  @id @default(uuid()) @db.Uuid
   plantId     String                  @map("plant_id") @db.Uuid

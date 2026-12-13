@@ -41,6 +41,7 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
   '/recibo-materia-prima/consolidado-historico': [{ accion: 'editar', label: 'Corregir lotes del histórico (con historial)' }],
   '/recibo-materia-prima/registrar': [{ accion: 'eliminar', label: 'Eliminar órdenes sin animales sacrificados' }],
   '/recibo-materia-prima/editar': [{ accion: 'reabrir', label: 'Reabrir en Box órdenes ya procesadas' }],
+  '/recibo-materia-prima/editar-canal-caliente': [{ accion: 'editar', label: 'Corregir el peso en frío de piezas ya despachadas' }],
 };
 
 export const accionDenegada = (modulo: string, accion: Accion) => `-${modulo}:${accion}`;
