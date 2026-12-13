@@ -12,9 +12,11 @@ código, dice la verdad sobre su situación, registra reimpresiones y eliminacio
 **número de canastilla** y **precinto del animal** (21-301 → todas las piezas que salieron de esa
 canal, por posición de desposte); se combinan y devuelve hasta 300 piezas con su estado. El campo
 de código también acepta un precinto. **Recientes** (últimas 10 consultadas, `localStorage`).
-**Cámara** (`components/ui/escaner-camara.tsx`): lee códigos de barras / QR con la cámara del
-celular o portátil usando `BarcodeDetector` nativo (Chrome / Edge / Android); si el navegador no lo
-trae, lo dice y queda el lector físico.
+**Cámara** (`components/ui/escaner-camara.tsx`): lee el QR o el código de barras de la etiqueta
+(los dos llevan el mismo código) con la cámara del celular o portátil, en cualquier navegador:
+`BarcodeDetector` nativo donde existe (Chrome / Edge / Android) y **ZXing** (`@zxing/browser`,
+cargado solo al abrir la cámara) en iPhone / Safari / Firefox. Cambio de cámara si hay varias.
+Requiere https (o localhost): si no, el diálogo lo dice.
 
 **2 · Estado real completo** (`estado` + `situacion` en la trazabilidad): además de disponible /
 en proceso / transformada / en despacho / despachada / eliminada, ahora **pendiente** (sin
@@ -68,4 +70,3 @@ avisos, animal(es) de origen con precintos, órdenes, despacho/guía, historial;
 ## Pendientes / ideas
 
 - Enlace a la etiqueta desde los informes de embalaje de la OP/OC (hoy solo desde Pendientes).
-- Soporte de cámara en Safari/iOS (no trae `BarcodeDetector`): habría que sumar una librería.

@@ -74,7 +74,9 @@ export function ConsultarEtiquetaPage() {
   const avanzada = useBuscarEtiquetasAvanzado(filtroActivo);
   const [recientes, setRecientes] = useState<Reciente[]>(() => leerRecientes());
   const [camara, setCamara] = useState(false);
-  const puedeCamara = useMemo(() => soportaEscaner(), []);
+  // El botón siempre está: si el navegador no puede (sin https, sin permiso), el diálogo lo explica.
+  const puedeCamara = true;
+  void soportaEscaner;
 
   useEffect(() => setTexto(codigo), [codigo]);
   // Etiqueta suelta: se abre de una vez. Paquete en canastilla: se muestra la canastilla con ese
