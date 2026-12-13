@@ -11,6 +11,6 @@ import { InformesService } from '../informes/informes.service';
 @Module({
   controllers: [OrdenesDespachoController, GuiasTransporteController, DespachoController, DespachoProductosController],
   providers: [OrdenesDespachoService, GuiasTransporteService, InformesCanalesService, InformesProductosService, InformesService],
-  exports: [InformesCanalesService],
+  exports: [InformesCanalesService, InformesProductosService],
 })
 export class DespachoModule {}

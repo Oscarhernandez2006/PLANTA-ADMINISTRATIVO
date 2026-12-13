@@ -50,8 +50,8 @@ export class DespachoProductosController {
 
   /** Consolidado de todas las órdenes del filtro con su detalle (Excel por remisión / total). */
   @Get('consolidado')
-  consolidado(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string) {
-    return this.service.consolidado(user, desde, hasta, cliente);
+  consolidado(@CurrentUser() user: AuthContext, @Query('desde') desde?: string, @Query('hasta') hasta?: string, @Query('cliente') cliente?: string, @Query('detalle') detalle?: string) {
+    return this.service.consolidado(user, desde, hasta, cliente, detalle === '1');
   }
 
   @Get(':id')

@@ -253,12 +253,58 @@ export interface FilaDCPosta {
   clienteNit: string | null;
   destino: string | null;
   referencias: string[];
+  tiendas: string[];
+  /** OP / OC / RC de donde salieron los empaques. */
+  origenes: string[];
+  ocs: { id: string; numero: number }[];
   estado: 'activo' | 'inactivo' | 'facturado';
   cerradaAt: string | null;
+  creadaAt: string;
   guia: string | null;
+  guiaId: string | null;
   empaques: number;
   unds: number;
   kg: number;
+  productos: number;
+  operarios: number;
+  arrumes: number;
+  arrumesFuera: number;
+  arrumesDifKg: number;
+  /* 2.0 */
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  tiempos: TiemposPosta;
+  vencimiento: VencimientoPosta;
+}
+
+export interface TiemposPosta extends TiemposDC {
+  /** Minutos entre registrar la orden y el primer empaque. */
+  esperaMin: number | null;
+  empaquesHora: number | null;
+}
+export interface VencimientoPosta {
+  vencidos: number;
+  justos: number;
+  sinFecha: number;
+  /** Días de vida del empaque más justo al despachar (negativo = vencido). */
+  vidaMin: number | null;
+  diasDesdeEmpaqueProm: number | null;
+}
+export interface ResumenListaPosta {
+  ordenes: number;
+  dc: number;
+  ot: number;
+  empaques: number;
+  unds: number;
+  kg: number;
+  abiertas: number;
+  sinGuia: number;
+  avisos: number;
+  graves: number;
+  vencidos: number;
+  justos: number;
+  arrumes: number;
+  arrumesFuera: number;
 }
 
 export interface ListaDCPosta {
@@ -267,6 +313,9 @@ export interface ListaDCPosta {
   cliente: string | null;
   clientes: string[];
   filas: FilaDCPosta[];
+  resumen: ResumenListaPosta;
+  /** Días de vida al despachar que se consideran "justos". */
+  diasJustos: number;
 }
 
 export interface ItemDCPosta {
@@ -282,10 +331,64 @@ export interface ItemDCPosta {
   kg: number;
   etiquetaKg: number;
   lote: string | null;
+  /** Orden de la que salió el empaque: OP (desposte), OC (acondicionamiento) o RC (recibo de posta). */
+  origen: { clase: 'OP' | 'OC' | 'RC'; numero: number; id: string; clienteId: string | null } | null;
+  fechaEmpaque: string | null;
+  fechaVencimiento: string | null;
+  /** Días de vida que le quedaban al despachar (negativo = vencido). */
+  diasVida: number | null;
+  diasDesdeEmpaque: number | null;
+  estacion: string | null;
+  arrume: number | null;
+  arrumeId: string | null;
   ref: string | null;
   tienda: string | null;
   operario: string;
+  operarioId: string;
   at: string;
+  avisos: AvisoDC[];
+}
+
+/** Control de un arrume (estiba): báscula frente a la suma de netos + taras + tara de la estiba. */
+export interface ArrumeDC {
+  id: string;
+  numero: number | null;
+  empaques: number;
+  unds: number;
+  netoKg: number;
+  tarasKg: number;
+  taraEstibaKg: number;
+  taraCanastillaKg: number;
+  esperadoKg: number;
+  brutoKg: number | null;
+  difKg: number | null;
+  difPct: number | null;
+  fuera: boolean;
+  grave: boolean;
+  terminadoAt: string | null;
+  creadoAt: string;
+}
+export interface GrupoPosta {
+  clave: string;
+  etiqueta: string;
+  empaques: number;
+  unds: number;
+  kg: number;
+  productos: number;
+  vencidos: number;
+  justos: number;
+  vidaMin: number | null;
+  origenId?: string | null;
+  clase?: 'OP' | 'OC' | 'RC' | null;
+}
+export interface PersonalPosta {
+  id: string;
+  nombre: string;
+  empaques: number;
+  unds: number;
+  kg: number;
+  primera: string;
+  ultima: string;
 }
 
 export interface ProductoDCPosta {
@@ -315,14 +418,29 @@ export interface DetalleDCPosta {
   cerradaAt: string | null;
   creadaPor: string;
   creadaAt: string;
+  /** Solo OT: porcionado / inyectado. */
+  proceso?: string;
   cliente: { nombre: string; nit: string | null };
   destino: DetalleDC['destino'];
   guia: DetalleDC['guia'];
+  remisiones: DetalleDC['remisiones'];
   referencias: string[];
   tiendas: string[];
   items: ItemDCPosta[];
   productos: ProductoDCPosta[];
   totales: { empaques: number; unds: number; kg: number; etiquetaKg: number; productos: number };
+  /* 2.0 */
+  arrumes: ArrumeDC[];
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  tiempos: TiemposPosta;
+  vencimiento: VencimientoPosta;
+  diasJustos: number;
+  porTienda: GrupoPosta[];
+  porOrigen: GrupoPosta[];
+  porEstacion: GrupoPosta[];
+  personal: PersonalPosta[];
+  bitacora: BitacoraDC[];
 }
 
 export function useListaDCPosta(f: FiltroDC) {
@@ -331,6 +449,7 @@ export function useListaDCPosta(f: FiltroDC) {
     queryFn: async () => (await api.get<ListaDCPosta>('/despacho/informes/productos', { params: { desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data,
     enabled: /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
     placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
   });
 }
 
@@ -412,13 +531,56 @@ export async function obtenerConsolidadoCanales(tipo: TipoCanalDC, f: FiltroDC) 
   return (await api.get<ConsolidadoCanales>('/despacho/informes/canales/consolidado', { params: { tipo, desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data;
 }
 
+export interface AgregadoPosta {
+  clave: string;
+  ordenes: number;
+  empaques: number;
+  unds: number;
+  kg: number;
+  promedioKg: number | null;
+  productos: number;
+  vencidos: number;
+  justos: number;
+}
+/** Producido vs despachado/trasladado de una OP u OC: lo que queda en inventario. */
+export interface SaldoOrigen {
+  clase: 'OP' | 'OC';
+  id: string;
+  numero: number;
+  cliente: string;
+  fecha: string;
+  producidoKg: number;
+  producidoEmp: number;
+  despachadoKg: number;
+  despachadoEmp: number;
+  trasladadoKg: number;
+  trasladadoEmp: number;
+  saldoKg: number;
+  saldoEmp: number;
+  despachadoPct: number | null;
+}
 export interface ConsolidadoProductos {
   desde: string;
   hasta: string;
   cliente: string | null;
+  /** Solo con `detalle=1` (Excel por remisión / total). */
   ordenes: DetalleDCPosta[];
+  porCliente: AgregadoPosta[];
+  porProducto: AgregadoPosta[];
+  porTienda: AgregadoPosta[];
+  porDia: AgregadoPosta[];
+  saldoOP: SaldoOrigen[];
 }
 
-export async function obtenerConsolidadoProductos(f: FiltroDC) {
-  return (await api.get<ConsolidadoProductos>('/despacho/informes/productos/consolidado', { params: { desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined } })).data;
+export async function obtenerConsolidadoProductos(f: FiltroDC, conDetalle = true) {
+  return (await api.get<ConsolidadoProductos>('/despacho/informes/productos/consolidado', { params: { desde: f.desde, hasta: f.hasta, cliente: f.cliente || undefined, detalle: conDetalle ? '1' : undefined } })).data;
+}
+
+export function useConsolidadoProductos(f: FiltroDC, habilitado: boolean) {
+  return useQuery({
+    queryKey: ['despacho', 'informes', 'productos', 'consolidado', f],
+    queryFn: () => obtenerConsolidadoProductos(f, false),
+    enabled: habilitado && /^\d{4}-\d{2}-\d{2}$/.test(f.desde) && /^\d{4}-\d{2}-\d{2}$/.test(f.hasta) && f.desde <= f.hasta,
+    placeholderData: keepPreviousData,
+  });
 }

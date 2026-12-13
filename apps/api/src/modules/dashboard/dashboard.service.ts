@@ -6,6 +6,7 @@ import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { generarAlertas } from './alertas';
 import { EtiquetasService } from '../embalaje/etiquetas.service';
 import { InformesCanalesService } from '../despacho/informes-canales.service';
+import { InformesProductosService } from '../despacho/informes-productos.service';
 
 const num = (d: unknown) => (d == null ? 0 : Number(d));
 const ymd = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
@@ -54,6 +55,7 @@ export class DashboardService {
     private readonly prisma: PrismaService,
     private readonly etiquetas: EtiquetasService,
     private readonly canales: InformesCanalesService,
+    private readonly productos: InformesProductosService,
   ) {}
 
   async resumen(ctx: AuthContext, fechaParam?: string) {
@@ -712,8 +714,8 @@ export class DashboardService {
       },
     };
     // Vencimientos del inventario de postas (Etiquetas por vencer 2.0): alimenta la alerta del inicio.
-    const [vencimientos, pendientesEtiquetas, canalFria] = await Promise.all([this.etiquetas.resumenVencimientos(ctx.plantId), this.etiquetas.resumenPendientes(ctx.plantId), this.canales.resumenCanalFria(ctx.plantId)]);
-    const completo = { ...resumen, vencimientos, pendientesEtiquetas, canalFria };
+    const [vencimientos, pendientesEtiquetas, canalFria, despachoProductos] = await Promise.all([this.etiquetas.resumenVencimientos(ctx.plantId), this.etiquetas.resumenPendientes(ctx.plantId), this.canales.resumenCanalFria(ctx.plantId), this.productos.resumenProductos(ctx.plantId)]);
+    const completo = { ...resumen, vencimientos, pendientesEtiquetas, canalFria, despachoProductos };
     return { ...completo, alertas: generarAlertas(completo) };
   }
 }

@@ -70,6 +70,7 @@ export interface ResumenParaAlertas {
   vencimientos?: { vencidas: number; kgVencidos: number; tresDias: number; kgTresDias: number };
   pendientesEtiquetas?: { pendientes: number; kg: number; mayorHoras: number; enOrdenesCerradas: number };
   canalFria?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; anomalas: { dc: number; cliente: string; mermaPct: number; esperada: number }[] };
+  despachoProductos?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; arrumes: { dc: number; cliente: string; numero: number | null; difKg: number }[]; vencidos: { dc: number; cliente: string; n: number }[] };
 }
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
@@ -136,6 +137,17 @@ const REGLAS: Regla[] = [
     if (c.vacias.length) out.push({ id: 'dc-fria-vacia', nivel: c.vacias.some((v) => v.horas > 48) ? 'atencion' : 'info', proceso: 'despacho', titulo: `${c.vacias.length} ${c.vacias.length === 1 ? 'DC de canal fría abierta sin piezas' : 'DC de canal fría abiertas sin piezas'}`, detalle: `${c.vacias.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente}, ${v.horas >= 48 ? `${Math.floor(v.horas / 24)} días` : `${v.horas} h`})`).join(', ')}. Pistolear las canales o anularla.`, ruta: '/despacho/informe-canal-fria' });
     if (c.sinGuia.length) out.push({ id: 'dc-fria-sin-guia', nivel: 'atencion', proceso: 'despacho', titulo: `${c.sinGuia.length} ${c.sinGuia.length === 1 ? 'despacho de canal fría cerrado sin guía' : 'despachos de canal fría cerrados sin guía'}`, detalle: `${c.sinGuia.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente})`).join(', ')} en los últimos 7 días. Asignar la guía de transporte.`, ruta: '/despacho/informe-canal-fria' });
     if (c.anomalas.length) out.push({ id: 'dc-fria-merma', nivel: 'atencion', proceso: 'despacho', titulo: `Merma fuera de lo esperado en ${c.anomalas.length} ${c.anomalas.length === 1 ? 'despacho de canal fría' : 'despachos de canal fría'} hoy`, detalle: c.anomalas.slice(0, 3).map((v) => `DC${v.dc} ${v.cliente}: ${pct(v.mermaPct)} frente a ${pct(v.esperada)} esperada`).join(' · '), ruta: '/despacho/informe-canal-fria' });
+    return out.length ? out : null;
+  },
+  (r) => {
+    const c = r.despachoProductos;
+    if (!c) return null;
+    const out: Alerta[] = [];
+    const ruta = '/despacho/informe-productos';
+    if (c.vacias.length) out.push({ id: 'dc-posta-vacia', nivel: c.vacias.some((v) => v.horas > 48) ? 'atencion' : 'info', proceso: 'despacho', titulo: `${c.vacias.length} ${c.vacias.length === 1 ? 'DC de productos abierta sin empaques' : 'DC de productos abiertas sin empaques'}`, detalle: `${c.vacias.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente}, ${v.horas >= 48 ? `${Math.floor(v.horas / 24)} días` : `${v.horas} h`})`).join(', ')}. Pistolear los empaques o anularla.`, ruta });
+    if (c.sinGuia.length) out.push({ id: 'dc-posta-sin-guia', nivel: c.sinGuia.length > 3 ? 'atencion' : 'info', proceso: 'despacho', titulo: `${c.sinGuia.length} ${c.sinGuia.length === 1 ? 'despacho de productos cerrado sin guía' : 'despachos de productos cerrados sin guía'}`, detalle: `${c.sinGuia.slice(0, 4).map((v) => `DC${v.dc} (${v.cliente})`).join(', ')}${c.sinGuia.length > 4 ? '…' : ''} en los últimos 7 días. Asignar la guía de transporte.`, ruta });
+    if (c.arrumes.length) out.push({ id: 'arrume-descuadrado', nivel: c.arrumes.some((a) => Math.abs(a.difKg) > 10) ? 'critica' : 'atencion', proceso: 'despacho', titulo: `${c.arrumes.length} ${c.arrumes.length === 1 ? 'arrume descuadrado' : 'arrumes descuadrados'} hoy`, detalle: `${c.arrumes.slice(0, 3).map((a) => `DC${a.dc} ${a.cliente} arrume ${a.numero ?? '?'}: ${a.difKg > 0 ? '+' : ''}${a.difKg} kg entre báscula y etiquetas`).join(' · ')}. Revisar peso de la estiba o empaques sin leer.`, ruta });
+    if (c.vencidos.length) out.push({ id: 'despacho-vencido', nivel: 'critica', proceso: 'despacho', titulo: `${c.vencidos.reduce((s, v) => s + v.n, 0)} ${c.vencidos.reduce((s, v) => s + v.n, 0) === 1 ? 'empaque vencido despachado' : 'empaques vencidos despachados'} hoy`, detalle: c.vencidos.map((v) => `DC${v.dc} ${v.cliente}: ${v.n}`).join(' · '), ruta });
     return out.length ? out : null;
   },
 
