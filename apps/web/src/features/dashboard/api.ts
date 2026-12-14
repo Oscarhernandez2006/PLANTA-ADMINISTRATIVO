@@ -133,6 +133,8 @@ export interface ResumenJornada {
   pendientes: { tipo: 'OP' | 'OT' | 'DC'; numero: number; detalle?: string; cliente: string; dias: number; ruta: string }[];
   /** Despacho de hoy (Listar DC 2.0): órdenes por tipo, abiertas, alistadas sin guía y registros desfasados. */
   despachoHoy?: { fecha: string; ordenes: number; abiertas: number; alistadas: number; sinGuia: number; desfasadas: number; empaques: number; kg: number; porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> };
+  /** Inventario de productos (General productos 2.0): kg en bodega, vencidos, por vencer y viejos, por cliente. */
+  inventarioProductos?: { kg: number; unidades: number; vencidasKg: number; vencidasUnds: number; porVencerKg: number; viejasKg: number; edadMax: number | null; porCliente: { cliente: string; kg: number; unidades: number; vencidasKg: number; porVencerKg: number; viejasKg: number; edadMax: number | null }[] };
   estaciones: {
     total: number;
     encendidas: number;

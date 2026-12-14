@@ -72,6 +72,7 @@ export interface ResumenParaAlertas {
   canalFria?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; anomalas: { dc: number; cliente: string; mermaPct: number; esperada: number }[] };
   despachoProductos?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; arrumes: { dc: number; cliente: string; numero: number | null; difKg: number }[]; vencidos: { dc: number; cliente: string; n: number }[] };
   despachoHoy?: { fecha: string; ordenes: number; abiertas: number; alistadas: number; sinGuia: number; desfasadas: number; empaques: number; kg: number; porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> };
+  inventarioProductos?: { kg: number; unidades: number; vencidasKg: number; vencidasUnds: number; porVencerKg: number; viejasKg: number; edadMax: number | null; porCliente: { cliente: string; kg: number; unidades: number; vencidasKg: number; porVencerKg: number; viejasKg: number; edadMax: number | null }[] };
 }
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
@@ -155,6 +156,16 @@ const REGLAS: Regla[] = [
     const h = r.despachoHoy;
     if (!h?.desfasadas) return null;
     return { id: 'dc-registro-desfasado', nivel: 'info', proceso: 'despacho', titulo: `${h.desfasadas} ${h.desfasadas === 1 ? 'DC de hoy con fecha de registro de ayer' : 'DC de hoy con fecha de registro de ayer'}`, detalle: 'La estación las creó pasada la medianoche y guardó la fecha de registro del día anterior. No afecta la fecha de proceso; revisar la hora de la estación.', ruta: '/despacho/listar' };
+  },
+  (r) => {
+    const i = r.inventarioProductos;
+    if (!i) return null;
+    const out: Alerta[] = [];
+    const ruta = '/inventario/general-productos';
+    if (i.vencidasKg > 0) out.push({ id: 'inventario-vencido', nivel: 'critica', proceso: 'despacho', titulo: `${kg(i.vencidasKg)} de producto vencido en inventario`, detalle: `${i.vencidasUnds} ${i.vencidasUnds === 1 ? 'pieza' : 'piezas'} · ${i.porCliente.filter((c) => c.vencidasKg > 0).map((c) => `${c.cliente}: ${kg(c.vencidasKg)}`).join(' · ')}. Retirarlas o darles salida.`, ruta });
+    if (i.porVencerKg > 0) out.push({ id: 'inventario-por-vencer', nivel: 'atencion', proceso: 'despacho', titulo: `${kg(i.porVencerKg)} vencen en 3 días o menos`, detalle: `${i.porCliente.filter((c) => c.porVencerKg > 0).map((c) => `${c.cliente}: ${kg(c.porVencerKg)}`).join(' · ')}. Despacharlos primero (FEFO).`, ruta });
+    if (i.viejasKg > 0) out.push({ id: 'inventario-viejo', nivel: 'atencion', proceso: 'despacho', titulo: `${kg(i.viejasKg)} llevan más de 15 días en inventario`, detalle: `La canastilla más vieja tiene ${i.edadMax} días. ${i.porCliente.filter((c) => c.viejasKg > 0).map((c) => `${c.cliente}: ${kg(c.viejasKg)}`).join(' · ')}.`, ruta });
+    return out.length ? out : null;
   },
 
   // ---------- Beneficio ----------

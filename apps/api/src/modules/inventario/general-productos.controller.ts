@@ -1,4 +1,4 @@
-import { Controller, Get, Param, ParseUUIDPipe, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Query, UseGuards } from '@nestjs/common';
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -13,6 +13,22 @@ export class GeneralProductosController {
   @Get()
   clientes(@CurrentUser() user: AuthContext) {
     return this.service.clientes(user);
+  }
+
+  /** 2.0: kardex de movimientos, inventario a una fecha y comparación entre dos fechas (van antes de ':clienteId/:codigo'). */
+  @Get(':clienteId/kardex')
+  kardex(@CurrentUser() user: AuthContext, @Param('clienteId', ParseUUIDPipe) clienteId: string, @Query('codigo') codigo?: string, @Query('dias') dias?: string) {
+    return this.service.kardex(user, clienteId, codigo, dias ? Number(dias) : undefined);
+  }
+
+  @Get(':clienteId/a-fecha')
+  aFecha(@CurrentUser() user: AuthContext, @Param('clienteId', ParseUUIDPipe) clienteId: string, @Query('fecha') fecha: string) {
+    return this.service.aFecha(user, clienteId, fecha ?? '');
+  }
+
+  @Get(':clienteId/comparar')
+  comparar(@CurrentUser() user: AuthContext, @Param('clienteId', ParseUUIDPipe) clienteId: string, @Query('a') a: string, @Query('b') b: string) {
+    return this.service.comparar(user, clienteId, a ?? '', b ?? '');
   }
 
   @Get(':clienteId')
