@@ -24,7 +24,7 @@ export function tieneModulo(user: UsuarioPermisos | null | undefined, modulo: st
   return !!user.accesoTotal || (user.modulos ?? []).includes(modulo);
 }
 
-export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 'reabrir' | 'reimprimir';
+export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 'reabrir' | 'reimprimir' | 'lote' | 'programar';
 
 /**
  * Acciones de cada módulo (Configuración → Permisos). Tener el módulo da todas sus acciones;
@@ -43,6 +43,10 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
     { accion: 'cerrar', label: 'Cerrar canastillas abiertas con piezas (como la estación)' },
   ],
   '/despacho/editar': [{ accion: 'reabrir', label: 'Reabrir órdenes de despacho alistadas' }],
+  '/despacho/registrar': [
+    { accion: 'lote', label: 'Registrar varias órdenes de una vez (una por tienda)' },
+    { accion: 'programar', label: 'Registrar órdenes para mañana' },
+  ],
   '/inventario/general-productos': [{ accion: 'editar', label: 'Trasladar canastillas entre bodegas' }],
   '/inventario/general-canales': [{ accion: 'editar', label: 'Trasladar canales entre bodegas' }],
   '/recibo-materia-prima/consolidado-historico': [{ accion: 'editar', label: 'Corregir lotes del histórico (con historial)' }],

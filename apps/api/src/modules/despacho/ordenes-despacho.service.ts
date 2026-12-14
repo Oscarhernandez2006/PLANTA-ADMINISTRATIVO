@@ -6,7 +6,7 @@ import { asegurarModulo } from '../../common/auth/modulos';
 import { asegurarAccion } from '../../common/auth/acciones';
 import { idsFantasma, nombreVisible, ROL_FANTASMA } from '../../common/fantasma';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
-import type { CrearOrdenDespachoDto, EditarOrdenDespachoDto } from './dto/despacho.dto';
+import type { CrearLoteOrdenesDespachoDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto } from './dto/despacho.dto';
 
 export const MODULO_DESPACHO_LISTAR = '/despacho/listar';
 export const MODULO_DESPACHO_REGISTRAR = '/despacho/registrar';
@@ -513,18 +513,128 @@ export class OrdenesDespachoService {
     };
   }
 
-  /** Para Registrar y Editar: clientes activos con sus tiendas, el próximo DC No. y la fecha de hoy. */
+  /* ───────────────────────── registrar 2.0 ───────────────────────── */
+
+  /** Para Registrar y Editar: clientes activos con sus tiendas (uso reciente), puntos de envío, el próximo DC No., hoy y mañana. */
   async candidatos(ctx: AuthContext, modulo = MODULO_DESPACHO_REGISTRAR) {
     await asegurarModulo(this.prisma, ctx, modulo);
-    const [clientes, agg] = await Promise.all([
+    const hoy = plantToday();
+    const [clientes, agg, usoTiendas, puntos] = await Promise.all([
       this.prisma.cliente.findMany({
         where: { active: true },
         orderBy: { concepto: 'asc' },
         select: { id: true, nit: true, concepto: true, tiendas: { where: { active: true }, orderBy: { codigo: 'asc' }, select: { id: true, codigo: true, nombre: true } } },
       }),
       this.prisma.canalDispatchOrder.aggregate({ _max: { dcNumber: true }, where: { plantId: ctx.plantId } }),
+      this.prisma.$queryRaw<{ tienda_id: string; dcs: number; ultima: Date }[]>`
+        select dc.tienda_id, count(*)::int dcs, max(dc.process_date) ultima from canal_dispatch_order dc
+        where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null and dc.tienda_id is not null group by dc.tienda_id`,
+      this.prisma.puntoEnvio.findMany({ where: { active: true }, orderBy: { razonSocial: 'asc' }, select: { id: true, clienteId: true, razonSocial: true, municipio: true, departamento: true, direccion: true } }),
     ]);
-    return { fecha: plantToday(), siguiente: (agg._max.dcNumber ?? 0) + 1, clientes };
+    const uso = new Map(usoTiendas.map((u) => [u.tienda_id, { dcs: Number(u.dcs), ultima: d(u.ultima) }]));
+    return {
+      fecha: hoy,
+      manana: new Date(Date.parse(hoy) + 86_400_000).toISOString().slice(0, 10),
+      siguiente: (agg._max.dcNumber ?? 0) + 1,
+      clientes: clientes.map((c) => ({
+        ...c,
+        tiendas: c.tiendas.map((t) => ({ ...t, dcs: uso.get(t.id)?.dcs ?? 0, ultima: uso.get(t.id)?.ultima ?? null })),
+        puntosEnvio: puntos.filter((p) => p.clienteId === c.id).map(({ clienteId: _c, ...p }) => p),
+      })),
+    };
+  }
+
+  /**
+   * Contexto para registrar: órdenes abiertas del cliente, la última del tipo, tiendas de la última
+   * jornada, qué hay para despachar (posta: canastillas cerradas sin despachar por tienda; frío:
+   * canales en cava; caliente: OB del día) y alistadas sin guía.
+   */
+  async contexto(ctx: AuthContext, clienteId: string, tipo?: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_REGISTRAR);
+    const hoy = plantToday();
+    const t = tipo && ['caliente', 'frio', 'posta'].includes(tipo) ? tipo : null;
+    const cliente = await this.prisma.cliente.findFirst({ where: { id: clienteId }, select: { id: true, concepto: true } });
+    if (!cliente) throw new NotFoundException('El cliente no existe.');
+    const [abiertas, ultimas, invPosta, invFrio, obHoy, sinGuia] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string; dc: number; tipo: string; fecha: Date; tienda: string | null; punto: string | null; creada_at: Date; creada_por: string; rol: string | null; empaques: number }[]>`
+        select dc.id, dc.dc_number dc, dc.tipo::text tipo, dc.process_date fecha, case when t.id is not null then t.codigo || ' - ' || t.nombre end tienda, pe.razon_social punto, dc.created_at creada_at, u.full_name creada_por, u.role::text rol,
+               ((select count(*) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select count(*) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select count(*) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::int empaques
+        from canal_dispatch_order dc join app_user u on u.id = dc.created_by left join cliente_tienda t on t.id = dc.tienda_id left join punto_envio pe on pe.id = dc.punto_envio_id
+        where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null and dc.cliente_id = ${clienteId}::uuid and dc.status = 'activo'
+        order by dc.dc_number desc`,
+      this.prisma.$queryRaw<{ id: string; dc: number; tipo: string; fecha: Date; tienda: string | null; punto: string | null; status: string; cerrada_at: Date | null; created_at: Date; empaques: number; kg: number; primera: Date | null; ultima: Date | null }[]>`
+        select dc.id, dc.dc_number dc, dc.tipo::text tipo, dc.process_date fecha, case when t.id is not null then t.codigo || ' - ' || t.nombre end tienda, pe.razon_social punto, dc.status::text status, dc.cerrada_at, dc.created_at,
+               ((select count(*) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select count(*) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select count(*) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::int empaques,
+               ((select coalesce(sum(coalesce(i.despacho_kg, i.peso_caliente_kg)), 0) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select coalesce(sum(p.neto_kg), 0) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select coalesce(sum(coalesce(r.despacho_kg, r.peso_kg)), 0) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::float kg,
+               (select min(x.at) from (select created_at at from canal_dispatch_order_item where canal_dispatch_order_id = dc.id union all select created_at from dispatch_product_item where canal_dispatch_order_id = dc.id) x) primera,
+               (select max(x.at) from (select created_at at from canal_dispatch_order_item where canal_dispatch_order_id = dc.id union all select created_at from dispatch_product_item where canal_dispatch_order_id = dc.id) x) ultima
+        from canal_dispatch_order dc left join cliente_tienda t on t.id = dc.tienda_id left join punto_envio pe on pe.id = dc.punto_envio_id
+        where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null and dc.cliente_id = ${clienteId}::uuid and (${t}::text is null or dc.tipo::text = ${t})
+        order by dc.process_date desc, dc.dc_number desc limit 12`,
+      this.prisma.$queryRaw<{ tienda_id: string | null; tienda: string | null; canastillas: number; kg: number; mas_vieja: Date | null }[]>`
+        select rc.tienda_id, t.codigo || ' - ' || t.nombre tienda, count(*)::int canastillas, coalesce(sum(rc.neto_kg), 0)::float kg, min(rc.cerrada_at) mas_vieja
+        from rotulado_canastilla rc join production_order op on op.id = rc.production_order_id left join cliente_tienda t on t.id = rc.tienda_id
+        where rc.plant_id = ${ctx.plantId}::uuid and op.cliente_id = ${clienteId}::uuid and rc.cerrada_at is not null
+          and not exists (select 1 from dispatch_product_item i where i.canastilla_id = rc.id)
+          and not exists (select 1 from transfer_order_item i where i.canastilla_id = rc.id)
+          and not exists (select 1 from etiqueta_eliminacion el where el.canastilla_id = rc.id)
+        group by rc.tienda_id, t.codigo, t.nombre order by 3 desc`,
+      this.prisma.$queryRaw<{ piezas: number; kg: number; dias_max: number | null; lotes: number }[]>`
+        select count(*)::int piezas, coalesce(sum(cp.peso_kg), 0)::float kg, max((${plantDateOnly(hoy)}::date - ob.date) - 1)::int dias_max, count(distinct ob.id)::int lotes
+        from canal_pieza cp join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
+        where ob.plant_id = ${ctx.plantId}::uuid and ob.deleted_at is null and cp.cava is not null and coalesce(cp.cliente, ob.cliente) = ${cliente.concepto}
+          and not exists (select 1 from canal_dispatch_order_item i where i.canal_pieza_id = cp.id)
+          and not exists (select 1 from dispatch_order_item i where i.canal_pieza_id = cp.id)`,
+      this.prisma.$queryRaw<{ lotes: number; animales: number }[]>`
+        select count(*)::int lotes, coalesce(sum(ob.animal_count), 0)::int animales
+        from orden_beneficio ob
+        where ob.plant_id = ${ctx.plantId}::uuid and ob.deleted_at is null and ob.date = ${plantDateOnly(hoy)} and ob.cliente = ${cliente.concepto}`,
+      this.prisma.$queryRaw<{ id: string; dc: number; tipo: string; fecha: Date }[]>`
+        select dc.id, dc.dc_number dc, dc.tipo::text tipo, dc.process_date fecha from canal_dispatch_order dc
+        where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null and dc.cliente_id = ${clienteId}::uuid and dc.status = 'facturado' and dc.guia_transporte_id is null
+          and dc.process_date >= ${plantDateOnly(new Date(Date.parse(hoy) - 7 * 86_400_000).toISOString().slice(0, 10))}
+          and not exists (select 1 from picking k where k.canal_dispatch_order_id = dc.id and k.guia_transporte_id is not null)
+        order by dc.dc_number desc`,
+    ]);
+    const ultima = ultimas[0] ?? null;
+    const ultimaFecha = ultimas.find((u) => u.tipo === 'posta' && u.tienda)?.fecha ?? null;
+    const tiendasUltimaJornada = ultimaFecha ? [...new Set(ultimas.filter((u) => u.tipo === 'posta' && u.tienda && d(u.fecha) === d(ultimaFecha)).map((u) => u.tienda!))] : [];
+    return {
+      hoy,
+      abiertas: abiertas.map((a) => ({ id: a.id, dc: Number(a.dc), tipo: a.tipo as 'caliente' | 'frio' | 'posta', fecha: d(a.fecha), destino: a.punto ?? a.tienda ?? null, creadaAt: a.creada_at.toISOString(), creadaPor: nombreVisible({ fullName: a.creada_por, role: a.rol }), empaques: Number(a.empaques), horas: Math.round((Date.now() - a.creada_at.getTime()) / 3_600_000) })),
+      ultima: ultima
+        ? { id: ultima.id, dc: Number(ultima.dc), tipo: ultima.tipo as 'caliente' | 'frio' | 'posta', fecha: d(ultima.fecha), destino: ultima.punto ?? ultima.tienda ?? null, estado: ultima.status, empaques: Number(ultima.empaques), kg: r2(Number(ultima.kg)), minutosAlistamiento: min(ultima.primera, ultima.ultima), minutosTotal: min(ultima.created_at, ultima.cerrada_at) }
+        : null,
+      recientes: ultimas.slice(0, 8).map((u) => ({ id: u.id, dc: Number(u.dc), tipo: u.tipo as 'caliente' | 'frio' | 'posta', fecha: d(u.fecha), destino: u.punto ?? u.tienda ?? null, estado: u.status, empaques: Number(u.empaques), kg: r2(Number(u.kg)) })),
+      tiendasUltimaJornada: { fecha: ultimaFecha ? d(ultimaFecha) : null, tiendas: tiendasUltimaJornada },
+      inventario: {
+        posta: {
+          canastillas: invPosta.reduce((s, x) => s + Number(x.canastillas), 0),
+          kg: r2(invPosta.reduce((s, x) => s + Number(x.kg), 0)),
+          porTienda: invPosta.map((x) => ({ tiendaId: x.tienda_id, tienda: x.tienda ?? 'Sin tienda', canastillas: Number(x.canastillas), kg: r2(Number(x.kg)), diasMasVieja: x.mas_vieja ? Math.floor((Date.now() - x.mas_vieja.getTime()) / 86_400_000) : null })),
+        },
+        frio: { piezas: Number(invFrio[0]?.piezas ?? 0), kg: r2(Number(invFrio[0]?.kg ?? 0)), diasMax: invFrio[0]?.dias_max == null ? null : Number(invFrio[0].dias_max), lotes: Number(invFrio[0]?.lotes ?? 0) },
+        caliente: { lotes: Number(obHoy[0]?.lotes ?? 0), animales: Number(obHoy[0]?.animales ?? 0) },
+      },
+      sinGuia: sinGuia.map((g) => ({ id: g.id, dc: Number(g.dc), tipo: g.tipo as 'caliente' | 'frio' | 'posta', fecha: d(g.fecha) })),
+    };
+  }
+
+  /** Órdenes iguales (mismo cliente, tipo y tienda) todavía abiertas, de cualquier fecha: para pedir confirmación. */
+  private async duplicadas(plantId: string, clienteId: string, tipo: string, tiendaId: string | null) {
+    const xs = await this.prisma.canalDispatchOrder.findMany({
+      where: { plantId, deletedAt: null, clienteId, tipo: tipo as 'caliente' | 'frio' | 'posta', tiendaId, status: DispatchOrderStatus.activo },
+      select: { id: true, dcNumber: true, processDate: true, createdAt: true, _count: { select: { items: true, productos: true, canalesRecibidas: true } } },
+      orderBy: { dcNumber: 'asc' },
+    });
+    return xs.map((x) => ({ id: x.id, dc: x.dcNumber, fecha: d(x.processDate), creadaAt: x.createdAt.toISOString(), empaques: x._count.items + x._count.productos + x._count.canalesRecibidas }));
+  }
+
+  private async fechaProceso(ctx: AuthContext, cuando: 'hoy' | 'manana' | undefined) {
+    const hoy = plantToday();
+    if (!cuando || cuando === 'hoy') return { hoy, proceso: hoy };
+    await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_REGISTRAR, 'programar');
+    return { hoy, proceso: new Date(Date.parse(hoy) + 86_400_000).toISOString().slice(0, 10) };
   }
 
   /** Abre la orden de despacho con el siguiente DC (misma numeración y mismo candado que la estación). */
@@ -532,17 +642,100 @@ export class OrdenesDespachoService {
     await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_REGISTRAR);
     const cliente = await this.clienteActivo(dto.clienteId);
     const tiendaId = await this.tiendaDe(dto.tipo, dto.clienteId, dto.tiendaId);
-    const hoy = plantDateOnly(plantToday());
+    const puntoEnvioId = await this.puntoDe(dto.tipo, dto.clienteId, dto.puntoEnvioId);
+    const { hoy, proceso } = await this.fechaProceso(ctx, dto.processDate);
     const status = dto.status ?? DispatchOrderStatus.activo;
+    if (!dto.confirmado) {
+      const dup = await this.duplicadas(ctx.plantId, dto.clienteId, dto.tipo, tiendaId);
+      if (dup.length) throw new BadRequestException({ statusCode: 400, codigo: 'DUPLICADA', message: `Ya hay ${dup.length === 1 ? 'una orden igual abierta' : `${dup.length} órdenes iguales abiertas`} para ${cliente.concepto} (${dup.map((x) => `DC${x.dc}`).join(', ')}). Confirma si de verdad necesitas otra.`, duplicadas: dup });
+    }
     const r = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:dc`}))`;
       const agg = await tx.canalDispatchOrder.aggregate({ _max: { dcNumber: true }, where: { plantId: ctx.plantId } });
       return tx.canalDispatchOrder.create({
-        data: { plantId: ctx.plantId, dcNumber: (agg._max.dcNumber ?? 0) + 1, tipo: dto.tipo, registrationDate: hoy, processDate: hoy, clienteId: cliente.id, tiendaId, status, createdById: ctx.userId },
-        select: { id: true, dcNumber: true, tienda: { select: { codigo: true, nombre: true } } },
+        data: { plantId: ctx.plantId, dcNumber: (agg._max.dcNumber ?? 0) + 1, tipo: dto.tipo, registrationDate: plantDateOnly(hoy), processDate: plantDateOnly(proceso), clienteId: cliente.id, tiendaId, puntoEnvioId, status, createdById: ctx.userId },
+        select: { id: true, dcNumber: true, tienda: { select: { codigo: true, nombre: true } }, puntoEnvio: { select: { razonSocial: true } } },
       });
     });
-    return { id: r.id, dc: r.dcNumber, tipo: dto.tipo, cliente: cliente.concepto, tienda: r.tienda ? `${r.tienda.codigo} - ${r.tienda.nombre}` : null, estado: status };
+    return { id: r.id, dc: r.dcNumber, tipo: dto.tipo, cliente: cliente.concepto, tienda: r.tienda ? `${r.tienda.codigo} - ${r.tienda.nombre}` : null, puntoEnvio: r.puntoEnvio?.razonSocial ?? null, fecha: proceso, estado: status };
+  }
+
+  /** Registrar en lote (permiso `lote`): una DC de posta por tienda, consecutivas, en una sola transacción. */
+  async crearLote(ctx: AuthContext, dto: CrearLoteOrdenesDespachoDto) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_REGISTRAR);
+    await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_REGISTRAR, 'lote');
+    const cliente = await this.clienteActivo(dto.clienteId);
+    const ids = [...new Set(dto.tiendaIds)];
+    const tiendas = await this.prisma.clienteTienda.findMany({ where: { id: { in: ids }, clienteId: dto.clienteId, active: true }, select: { id: true, codigo: true, nombre: true }, orderBy: { codigo: 'asc' } });
+    if (tiendas.length !== ids.length) throw new BadRequestException('Alguna tienda no pertenece al cliente o está inactiva.');
+    const { hoy, proceso } = await this.fechaProceso(ctx, dto.processDate);
+    if (!dto.confirmado) {
+      const dups: { tienda: string; dc: number }[] = [];
+      for (const t of tiendas) for (const x of await this.duplicadas(ctx.plantId, dto.clienteId, 'posta', t.id)) dups.push({ tienda: `${t.codigo} - ${t.nombre}`, dc: x.dc });
+      if (dups.length) throw new BadRequestException({ statusCode: 400, codigo: 'DUPLICADA', message: `Ya hay órdenes abiertas para ${dups.length === 1 ? 'esa tienda' : `${dups.length} de esas tiendas`}: ${dups.map((x) => `DC${x.dc} (${x.tienda})`).join(', ')}. Confirma si de verdad necesitas otras.`, duplicadas: dups });
+    }
+    const creadas = await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`${ctx.plantId}:dc`}))`;
+      const agg = await tx.canalDispatchOrder.aggregate({ _max: { dcNumber: true }, where: { plantId: ctx.plantId } });
+      let n = agg._max.dcNumber ?? 0;
+      const out: { id: string; dc: number; tienda: string }[] = [];
+      for (const t of tiendas) {
+        n++;
+        const r = await tx.canalDispatchOrder.create({
+          data: { plantId: ctx.plantId, dcNumber: n, tipo: 'posta', registrationDate: plantDateOnly(hoy), processDate: plantDateOnly(proceso), clienteId: cliente.id, tiendaId: t.id, status: DispatchOrderStatus.activo, createdById: ctx.userId },
+          select: { id: true, dcNumber: true },
+        });
+        out.push({ id: r.id, dc: r.dcNumber, tienda: `${t.codigo} - ${t.nombre}` });
+      }
+      return out;
+    });
+    return { cliente: cliente.concepto, fecha: proceso, tipo: 'posta' as const, ordenes: creadas };
+  }
+
+  /** Lo registrado hoy (o para hoy): estado real en vivo para ver que la estación las tomó. */
+  async registradasHoy(ctx: AuthContext) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_REGISTRAR);
+    const hoy = plantToday();
+    const filas = await this.prisma.$queryRaw<Record<string, unknown>[]>`
+      select dc.id, dc.dc_number, dc.tipo::text tipo, dc.registration_date, dc.process_date, dc.status::text status, dc.cerrada_at, dc.created_at,
+             (dc.created_at at time zone 'America/Bogota')::date creada_dia,
+             c.concepto cliente, case when t.id is not null then t.codigo || ' - ' || t.nombre end tienda, pe.razon_social punto, u.full_name creada_por, u.role::text rol,
+             g.codigo guia_codigo, g.numero guia_numero,
+             ((select count(*) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select count(*) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select count(*) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::int empaques,
+             ((select coalesce(sum(coalesce(i.despacho_kg, i.peso_caliente_kg)), 0) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select coalesce(sum(p.neto_kg), 0) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select coalesce(sum(coalesce(r.despacho_kg, r.peso_kg)), 0) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::float kg,
+             (select min(x.at) from (select created_at at from canal_dispatch_order_item where canal_dispatch_order_id = dc.id union all select created_at from dispatch_product_item where canal_dispatch_order_id = dc.id union all select coalesce(despachado_at, created_at) from canal_receipt_item where canal_dispatch_order_id = dc.id) x) primera,
+             (select max(x.at) from (select created_at at from canal_dispatch_order_item where canal_dispatch_order_id = dc.id union all select created_at from dispatch_product_item where canal_dispatch_order_id = dc.id union all select coalesce(despachado_at, created_at) from canal_receipt_item where canal_dispatch_order_id = dc.id) x) ultima
+      from canal_dispatch_order dc join cliente c on c.id = dc.cliente_id join app_user u on u.id = dc.created_by
+        left join cliente_tienda t on t.id = dc.tienda_id left join punto_envio pe on pe.id = dc.punto_envio_id left join guia_transporte g on g.id = dc.guia_transporte_id and g.deleted_at is null
+      where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null
+        and (dc.process_date >= ${plantDateOnly(hoy)} or (dc.created_at at time zone 'America/Bogota')::date = ${plantDateOnly(hoy)})
+      order by dc.dc_number desc`;
+    return {
+      hoy,
+      filas: filas.map((f) => {
+        const estado = String(f.status) as DispatchOrderStatus;
+        const empaques = num(f.empaques);
+        const cerradaAt = (f.cerrada_at as Date | null) ?? null;
+        const fecha = d(f.process_date as Date);
+        const ev = evaluarDC({ estado, tipo: String(f.tipo), fecha, fechaRegistro: d(f.registration_date as Date), creadaDia: d(f.creada_dia as Date), creadaAt: f.created_at as Date, cerradaAt, primera: (f.primera as Date | null) ?? null, ultima: (f.ultima as Date | null) ?? null, empaques, sinGuia: estado === 'facturado' && f.guia_numero == null ? 1 : 0 }, hoy);
+        return {
+          id: String(f.id),
+          dc: num(f.dc_number),
+          tipo: String(f.tipo) as 'caliente' | 'frio' | 'posta',
+          fecha,
+          cliente: String(f.cliente),
+          destino: (f.punto as string | null) ?? (f.tienda as string | null) ?? null,
+          creadaAt: (f.created_at as Date).toISOString(),
+          creadaPor: nombreVisible({ fullName: String(f.creada_por), role: (f.rol as string | null) ?? null }),
+          estado,
+          cerradaAt: cerradaAt?.toISOString() ?? null,
+          empaques,
+          kg: r2(num(f.kg)),
+          guia: f.guia_numero != null ? codigoGuia({ numero: num(f.guia_numero), codigo: f.guia_codigo ? String(f.guia_codigo) : null }) : null,
+          ...ev,
+        };
+      }),
+    };
   }
 
   /** La orden con lo necesario para editarla: qué se puede cambiar y los clientes/tiendas. */
@@ -614,6 +807,15 @@ export class OrdenesDespachoService {
     const c = await this.prisma.cliente.findFirst({ where: { id, active: true }, select: { id: true, concepto: true } });
     if (!c) throw new BadRequestException('El cliente no existe o está inactivo.');
     return c;
+  }
+
+  /** El punto de envío solo aplica a canales (caliente / frío) y debe ser del cliente. */
+  private async puntoDe(tipo: string, clienteId: string, puntoEnvioId: string | null | undefined) {
+    if (!puntoEnvioId) return null;
+    if (tipo === 'posta') throw new BadRequestException('El despacho posta va al cliente o a una tienda, no a un punto de envío.');
+    const p = await this.prisma.puntoEnvio.findFirst({ where: { id: puntoEnvioId, clienteId, active: true }, select: { id: true } });
+    if (!p) throw new BadRequestException('El punto de envío no pertenece al cliente o está inactivo.');
+    return p.id;
   }
 
   /** La tienda solo aplica al despacho posta y debe ser del cliente. */

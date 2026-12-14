@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { CircleX, FileText, History, LoaderCircle, MessageCircle, Printer, RefreshCw, Scale, SquarePen, Truck } from 'lucide-react';
+import { CircleX, Copy, FileText, History, LoaderCircle, MessageCircle, Printer, RefreshCw, Scale, SquarePen, Truck } from 'lucide-react';
 import { Card } from '@/components/ui/card';
 import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn } from '@/lib/utils';
@@ -117,6 +117,9 @@ export function DetalleDCPage() {
                   <SquarePen className="size-6" />
                 </Link>
               )}
+              <Link to={`/despacho/registrar?como=${data.id}`} title="Registrar otra orden igual (mismo tipo, cliente y tienda)" aria-label="Registrar otra orden igual" className={botonIcono}>
+                <Copy className="size-6" />
+              </Link>
               <button type="button" title="Copiar resumen para WhatsApp" aria-label="Copiar resumen para WhatsApp" onClick={() => void copiarWhatsApp()} className={botonIcono}>
                 <MessageCircle className={cn('size-6', copiado ? 'text-emerald-600' : 'text-emerald-700')} />
               </button>

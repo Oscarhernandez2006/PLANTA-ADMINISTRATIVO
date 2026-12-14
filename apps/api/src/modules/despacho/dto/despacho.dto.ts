@@ -1,12 +1,13 @@
-import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, MinLength, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, Length, MaxLength, MinLength, ValidateIf } from 'class-validator';
 
 /* 08A Despacho → Registrar / Editar información de una orden de despacho (DC) y Guías de transporte. */
 
 export const TIPOS_DC = ['caliente', 'frio', 'posta'] as const;
 export type TipoDC = (typeof TIPOS_DC)[number];
 
-/** Registrar O.D.: tipo de despacho, cliente (y tienda si es posta a una tienda), estado. Las
- * fechas de registro y de proceso siempre son las de hoy. */
+/** Registrar O.D. 2.0: tipo de despacho, cliente (y tienda si es posta a una tienda, o punto de
+ * envío en canales), estado, fecha de proceso hoy o mañana (permiso `programar`) y confirmación
+ * cuando ya hay una orden igual abierta. La fecha de registro siempre es la de hoy. */
 export class CrearOrdenDespachoDto {
   @IsIn(TIPOS_DC, { message: 'Selecciona el tipo de despacho.' })
   tipo!: TipoDC;
@@ -20,8 +21,43 @@ export class CrearOrdenDespachoDto {
   tiendaId?: string | null;
 
   @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsUUID('4', { message: 'El punto de envío no es válido.' })
+  puntoEnvioId?: string | null;
+
+  @IsOptional()
   @IsIn(['activo', 'inactivo'])
   status?: 'activo' | 'inactivo';
+
+  /** 'hoy' (por defecto) o 'manana'. */
+  @IsOptional()
+  @IsIn(['hoy', 'manana'])
+  processDate?: 'hoy' | 'manana';
+
+  /** Ya vio que hay una orden igual abierta y quiere crear otra. */
+  @IsOptional()
+  @IsBoolean()
+  confirmado?: boolean;
+}
+
+/** Registrar en lote (permiso `lote`): una DC de posta por tienda, misma numeración consecutiva. */
+export class CrearLoteOrdenesDespachoDto {
+  @IsUUID('4', { message: 'Selecciona el cliente.' })
+  clienteId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1, { message: 'Marca al menos una tienda.' })
+  @ArrayMaxSize(60)
+  @IsUUID('4', { each: true })
+  tiendaIds!: string[];
+
+  @IsOptional()
+  @IsIn(['hoy', 'manana'])
+  processDate?: 'hoy' | 'manana';
+
+  @IsOptional()
+  @IsBoolean()
+  confirmado?: boolean;
 }
 
 /** Editar información: tipo, cliente y tienda solo mientras no haya nada registrado; estado

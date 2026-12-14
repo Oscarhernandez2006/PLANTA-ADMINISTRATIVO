@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CrearGuiaTransporteDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto, EliminarGuiaTransporteDto } from './dto/despacho.dto';
+import { CrearGuiaTransporteDto, CrearLoteOrdenesDespachoDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto, EliminarGuiaTransporteDto } from './dto/despacho.dto';
 import { GuiasTransporteService } from './guias-transporte.service';
 import { MODULO_DESPACHO_EDITAR, OrdenesDespachoService } from './ordenes-despacho.service';
 
@@ -24,9 +24,26 @@ export class OrdenesDespachoController {
     return this.service.candidatos(user);
   }
 
+  /** Registrar 2.0: contexto del cliente (abiertas, última, inventario, sin guía) y lo registrado hoy. */
+  @Get('contexto')
+  contexto(@CurrentUser() user: AuthContext, @Query('clienteId', ParseUUIDPipe) clienteId: string, @Query('tipo') tipo?: string) {
+    return this.service.contexto(user, clienteId, tipo);
+  }
+
+  @Get('hoy')
+  registradasHoy(@CurrentUser() user: AuthContext) {
+    return this.service.registradasHoy(user);
+  }
+
   @Post()
   crear(@CurrentUser() user: AuthContext, @Body() dto: CrearOrdenDespachoDto) {
     return this.service.crear(user, dto);
+  }
+
+  /** Registrar en lote: una DC de posta por tienda. */
+  @Post('lote')
+  crearLote(@CurrentUser() user: AuthContext, @Body() dto: CrearLoteOrdenesDespachoDto) {
+    return this.service.crearLote(user, dto);
   }
 
   /** Editar información: misma lista con permiso de editar, la DC con sus opciones y el guardado. */

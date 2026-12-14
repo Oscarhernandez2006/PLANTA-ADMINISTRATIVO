@@ -17,7 +17,7 @@ import type { AuthContext } from './auth-context';
  * todas sus acciones; las que se le quitan a un usuario se guardan en
  * `AppUser.modulos` como `-<ruta>:<accion>` (ej. `-/canal-caliente:editar`).
  */
-export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 'reabrir';
+export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 'reabrir' | 'lote' | 'programar';
 
 const VERBO: Record<Accion, string> = {
   editar: 'editar',
@@ -26,6 +26,8 @@ const VERBO: Record<Accion, string> = {
   cerrar: 'cerrar',
   anular: 'anular',
   reabrir: 'reabrir',
+  lote: 'registrar en lote',
+  programar: 'programar para otra fecha',
 };
 
 export const accionDenegada = (modulo: string, accion: string) => `-${modulo}:${accion}`;

@@ -232,17 +232,87 @@ export function useDetalleOrdenDC(id: string | undefined) {
   });
 }
 
+export interface TiendaCandidata {
+  id: string;
+  codigo: string;
+  nombre: string;
+  /** Cuántas DC se le han registrado y la última fecha de proceso (para "recientes"). */
+  dcs: number;
+  ultima: string | null;
+}
+export interface PuntoEnvioCandidato {
+  id: string;
+  razonSocial: string;
+  municipio: string | null;
+  departamento: string | null;
+  direccion: string | null;
+}
 export interface ClienteCandidato {
   id: string;
   nit: string | null;
   concepto: string;
-  tiendas: { id: string; codigo: string; nombre: string }[];
+  tiendas: TiendaCandidata[];
+  puntosEnvio: PuntoEnvioCandidato[];
 }
 
 export interface CandidatosDC {
   fecha: string;
+  manana: string;
   siguiente: number;
   clientes: ClienteCandidato[];
+}
+
+/** Contexto del cliente al registrar: abiertas, última, inventario listo para despachar, sin guía. */
+export interface ContextoDC {
+  hoy: string;
+  abiertas: { id: string; dc: number; tipo: TipoDespacho; fecha: string; destino: string | null; creadaAt: string; creadaPor: string; empaques: number; horas: number }[];
+  ultima: { id: string; dc: number; tipo: TipoDespacho; fecha: string; destino: string | null; estado: EstadoDC; empaques: number; kg: number; minutosAlistamiento: number | null; minutosTotal: number | null } | null;
+  recientes: { id: string; dc: number; tipo: TipoDespacho; fecha: string; destino: string | null; estado: EstadoDC; empaques: number; kg: number }[];
+  tiendasUltimaJornada: { fecha: string | null; tiendas: string[] };
+  inventario: {
+    posta: { canastillas: number; kg: number; porTienda: { tiendaId: string | null; tienda: string; canastillas: number; kg: number; diasMasVieja: number | null }[] };
+    frio: { piezas: number; kg: number; diasMax: number | null; lotes: number };
+    caliente: { lotes: number; animales: number };
+  };
+  sinGuia: { id: string; dc: number; tipo: TipoDespacho; fecha: string }[];
+}
+
+export function useContextoDC(clienteId: string, tipo: TipoDespacho | '') {
+  return useQuery({
+    queryKey: ['despacho', 'ordenes', 'contexto', clienteId, tipo],
+    queryFn: async () => (await api.get<ContextoDC>(`${BASE}/contexto`, { params: { clienteId, tipo: tipo || undefined } })).data,
+    enabled: !!clienteId,
+    staleTime: 15_000,
+  });
+}
+
+/** Registradas hoy (o para hoy) con estado real: para ver que la estación las tomó. */
+export interface RegistradaHoy {
+  id: string;
+  dc: number;
+  tipo: TipoDespacho;
+  fecha: string;
+  cliente: string;
+  destino: string | null;
+  creadaAt: string;
+  creadaPor: string;
+  estado: EstadoDC;
+  cerradaAt: string | null;
+  empaques: number;
+  kg: number;
+  guia: string | null;
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  tiempos: TiemposOrdenDC;
+  registroDesfasado: boolean;
+  programada: boolean;
+}
+export function useRegistradasHoy() {
+  return useQuery({
+    queryKey: ['despacho', 'ordenes', 'hoy'],
+    queryFn: async () => (await api.get<{ hoy: string; filas: RegistradaHoy[] }>(`${BASE}/hoy`)).data,
+    refetchInterval: 15_000,
+  });
 }
 
 export function useCandidatosDC() {
@@ -259,6 +329,8 @@ export interface OrdenDCCreada {
   tipo: TipoDespacho;
   cliente: string;
   tienda: string | null;
+  puntoEnvio: string | null;
+  fecha: string;
   estado: EstadoDC;
 }
 
@@ -266,7 +338,11 @@ export interface CrearOrdenDCInput {
   tipo: TipoDespacho;
   clienteId: string;
   tiendaId?: string | null;
+  puntoEnvioId?: string | null;
   status: 'activo' | 'inactivo';
+  processDate?: 'hoy' | 'manana';
+  /** Ya vio la orden igual abierta y quiere otra. */
+  confirmado?: boolean;
 }
 
 export function useCrearOrdenDC() {
@@ -275,6 +351,32 @@ export function useCrearOrdenDC() {
     mutationFn: async (input: CrearOrdenDCInput) => (await api.post<OrdenDCCreada>(BASE, input)).data,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
   });
+}
+
+export interface CrearLoteDCInput {
+  clienteId: string;
+  tiendaIds: string[];
+  processDate?: 'hoy' | 'manana';
+  confirmado?: boolean;
+}
+export interface LoteDCCreado {
+  cliente: string;
+  fecha: string;
+  tipo: 'posta';
+  ordenes: { id: string; dc: number; tienda: string }[];
+}
+export function useCrearLoteDC() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: CrearLoteDCInput) => (await api.post<LoteDCCreado>(`${BASE}/lote`, input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+
+/** El servidor pide confirmación cuando ya hay una orden igual abierta. */
+export function duplicadasDe(err: unknown): { message: string; duplicadas: { dc: number; tienda?: string; empaques?: number }[] } | null {
+  const data = (err as { response?: { data?: { codigo?: string; message?: string; duplicadas?: { dc: number; tienda?: string; empaques?: number }[] } } })?.response?.data;
+  return data?.codigo === 'DUPLICADA' ? { message: data.message ?? 'Ya hay una orden igual abierta.', duplicadas: data.duplicadas ?? [] } : null;
 }
 
 export interface OrdenDCParaEditar extends DetalleOrdenDC {
