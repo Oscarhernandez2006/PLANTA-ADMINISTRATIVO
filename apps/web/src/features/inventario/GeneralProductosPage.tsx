@@ -253,7 +253,7 @@ export function GeneralProductosPage() {
         ))}
       </nav>
 
-      {resumen && vista === 'tabla' && <Resumen r={resumen} f={f} onFiltro={toggleFiltro} diasPorVencer={diasPorVencer} diasViejo={diasViejo} nivel={nivel} bodegas={bodegasDe(qy.data)} />}
+      {resumen && vista === 'tabla' && <Resumen r={resumen} f={f} onFiltro={toggleFiltro} diasPorVencer={diasPorVencer} diasViejo={diasViejo} nivel={nivel} />}
       {nivel === 3 && ordenes.data && vista === 'tabla' && <RotacionCard d={ordenes.data} f={f} onFiltro={toggleFiltro} />}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -410,47 +410,22 @@ function Tarjeta({ label, valor, sub, activo, onClick, tono }: { label: string; 
   );
 }
 
-function Resumen({ r, f, onFiltro, diasPorVencer, diasViejo, nivel, bodegas }: { r: ResumenInv; f: string; onFiltro: (f: FiltroResumen) => void; diasPorVencer: number; diasViejo: number; nivel: number; bodegas: BodegaKg[] }) {
+function Resumen({ r, f, onFiltro, diasPorVencer, diasViejo, nivel }: { r: ResumenInv; f: string; onFiltro: (f: FiltroResumen) => void; diasPorVencer: number; diasViejo: number; nivel: number }) {
   const tipos = (Object.keys(TIPO_EXISTENCIA) as TipoExistencia[]).filter((t) => r.tipos[t].kg > 0);
+  const edad = r.edadProm != null ? `edad prom. ${r.edadProm} d · máx. ${r.edadMax} d` : '';
   return (
-    <section aria-label="Resumen de la existencia" className="flex flex-col gap-2">
-      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
-        <Tarjeta label="Existencia" valor={kg1(r.kg)} sub={`${fmtEntero(r.unidades)} pzas · ${fmtEntero(r.canastillas)} canast.${nivel <= 2 ? ` · ${r.productos} prod.` : ''}`} />
-        <Tarjeta label="Vencidas" valor={kg1(r.vencidas.kg)} sub={`${fmtEntero(r.vencidas.unidades)} pzas`} tono={r.vencidas.kg ? 'rojo' : 'gris'} activo={f === 'vencidas'} onClick={() => onFiltro('vencidas')} />
-        <Tarjeta label={`Vencen ≤ ${diasPorVencer} d`} valor={kg1(r.porVencer.kg)} sub={`${fmtEntero(r.porVencer.unidades)} pzas · próx. ${soloFecha(r.proximoVencimiento)}`} tono={r.porVencer.kg ? 'ambar' : 'gris'} activo={f === 'porVencer'} onClick={() => onFiltro('porVencer')} />
-        <Tarjeta label="Sin fecha venc." valor={kg1(r.sinFecha.kg)} sub={`${fmtEntero(r.sinFecha.unidades)} pzas`} tono={r.sinFecha.kg ? 'ambar' : 'gris'} activo={f === 'sinFecha'} onClick={() => onFiltro('sinFecha')} />
-        <Tarjeta label="Edad en bodega" valor={r.edadProm != null ? `${r.edadProm} d prom.` : '—'} sub={r.edadMax != null ? `máx. ${r.edadMax} d` : undefined} />
-        <Tarjeta label={`> ${diasViejo} días`} valor={kg1(r.viejas.kg)} sub={`${fmtEntero(r.viejas.unidades)} pzas`} tono={r.viejas.kg ? 'ambar' : 'gris'} activo={f === 'viejas'} onClick={() => onFiltro('viejas')} />
-        {tipos.slice(0, 2).map((t) => (
-          <Tarjeta key={t} label={TIPO_EXISTENCIA[t]} valor={kg1(r.tipos[t].kg)} sub={`${fmtEntero(r.tipos[t].unidades)} pzas`} tono="azul" activo={f === `tipo:${t}`} onClick={() => onFiltro(`tipo:${t}`)} />
-        ))}
-      </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-        {tipos.length > 2 &&
-          tipos.slice(2).map((t) => (
-            <button key={t} type="button" onClick={() => onFiltro(`tipo:${t}`)} className={cn(chip, 'bg-sky-100 text-sky-900', f === `tipo:${t}` && 'ring-2 ring-primary')}>
-              {TIPO_EXISTENCIA[t]} · {kg1(r.tipos[t].kg)}
-            </button>
-          ))}
-        {r.tramosEdad
-          .filter((t) => t.kg > 0)
-          .map((t) => (
-            <button key={t.clave} type="button" onClick={() => onFiltro(`edad:${t.clave}`)} title={`${fmtEntero(t.unidades)} piezas`} className={cn(chip, 'bg-muted text-foreground/80', f === `edad:${t.clave}` && 'ring-2 ring-primary')}>
-              {t.etiqueta}: {kg1(t.kg)}
-            </button>
-          ))}
-        {bodegas.length > 1 && <span className="ml-1 text-muted-foreground">Bodegas:</span>}
-        {bodegas.length > 1 &&
-          bodegas.slice(0, 12).map((b) => (
-            <button key={b.bodegaId} type="button" onClick={() => onFiltro(`bodega:${b.bodegaId}`)} className={cn(chip, 'bg-emerald-50 text-emerald-900', f === `bodega:${b.bodegaId}` && 'ring-2 ring-primary')}>
-              {b.bodega} · {kg1(b.kg)}
-            </button>
-          ))}
-      </div>
+    <section aria-label="Resumen de la existencia" className="grid grid-cols-2 gap-2 sm:grid-cols-4 xl:grid-cols-8">
+      <Tarjeta label="Existencia" valor={kg1(r.kg)} sub={`${fmtEntero(r.unidades)} pzas · ${fmtEntero(r.canastillas)} canast.${nivel <= 2 ? ` · ${r.productos} prod.` : ''}`} />
+      <Tarjeta label="Vencidas" valor={kg1(r.vencidas.kg)} sub={`${fmtEntero(r.vencidas.unidades)} pzas`} tono={r.vencidas.kg ? 'rojo' : 'gris'} activo={f === 'vencidas'} onClick={() => onFiltro('vencidas')} />
+      <Tarjeta label={`Vencen ≤ ${diasPorVencer} d`} valor={kg1(r.porVencer.kg)} sub={`${fmtEntero(r.porVencer.unidades)} pzas · próx. ${soloFecha(r.proximoVencimiento)}`} tono={r.porVencer.kg ? 'ambar' : 'gris'} activo={f === 'porVencer'} onClick={() => onFiltro('porVencer')} />
+      <Tarjeta label="Sin fecha venc." valor={kg1(r.sinFecha.kg)} sub={`${fmtEntero(r.sinFecha.unidades)} pzas`} tono={r.sinFecha.kg ? 'ambar' : 'gris'} activo={f === 'sinFecha'} onClick={() => onFiltro('sinFecha')} />
+      <Tarjeta label={`> ${diasViejo} días en bodega`} valor={kg1(r.viejas.kg)} sub={`${fmtEntero(r.viejas.unidades)} pzas${edad ? ` · ${edad}` : ''}`} tono={r.viejas.kg ? 'ambar' : 'gris'} activo={f === 'viejas'} onClick={() => onFiltro('viejas')} />
+      {tipos.map((t) => (
+        <Tarjeta key={t} label={TIPO_EXISTENCIA[t]} valor={kg1(r.tipos[t].kg)} sub={`${fmtEntero(r.tipos[t].unidades)} pzas`} tono="azul" activo={f === `tipo:${t}`} onClick={() => onFiltro(`tipo:${t}`)} />
+      ))}
     </section>
   );
 }
-
 function RotacionCard({ d, f, onFiltro }: { d: NivelOrdenes; f: string; onFiltro: (f: FiltroResumen) => void }) {
   const r = d.rotacion;
   return (
@@ -515,7 +490,6 @@ function Clientes({ d, filas }: { d: NivelClientes; filas: NivelClientes['client
           <tr>
             <th>No.</th>
             <th>Cliente</th>
-            <th>Bodegas</th>
             <th className="text-right">Productos</th>
             <th className="text-right">Piezas</th>
             <th className="text-right">Cant. (kg)</th>
@@ -534,15 +508,6 @@ function Clientes({ d, filas }: { d: NivelClientes; filas: NivelClientes['client
                 </Link>
                 {c.nit ? `${c.nit} - ` : ''}
                 {c.cliente}
-              </td>
-              <td className="max-w-72 text-xs text-muted-foreground">
-                <span className="flex flex-wrap gap-1">
-                  {c.bodegas.map((b) => (
-                    <Link key={b.bodegaId} to={`${RUTA_GENERAL_BODEGAS}/${b.bodegaId}`} className={cn(chip, 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100')} title="Ver la bodega">
-                      {b.bodega} · {kg1(b.kg)}
-                    </Link>
-                  ))}
-                </span>
               </td>
               <td className="text-right">{fmtEntero(c.productos)}</td>
               <td className="text-right">{fmtEntero(c.unidades)}</td>
@@ -563,7 +528,7 @@ function Clientes({ d, filas }: { d: NivelClientes; filas: NivelClientes['client
         </tbody>
         <tfoot className={tfoot}>
           <tr>
-            <td colSpan={3} className="text-right">
+            <td colSpan={2} className="text-right">
               Totales · {fmtEntero(filas.length)} clientes
             </td>
             <td className="text-right tabular-nums">{fmtEntero(filas.reduce((s, c) => s + c.productos, 0))}</td>
@@ -612,14 +577,14 @@ function Productos({ d, filas, diasViejo }: { d: NivelProductos; filas: NivelPro
                 <span className="font-semibold">{p.codigo}</span> - {p.producto}
                 {p.categoria && <span className="ml-2 text-xs text-muted-foreground">{p.categoria}</span>}
               </td>
-              <td className="max-w-64 text-xs">
-                <span className="flex flex-wrap gap-1">
-                  {p.porBodega.map((b) => (
-                    <Link key={b.bodegaId} to={`${RUTA_GENERAL_BODEGAS}/${b.bodegaId}/${encodeURIComponent(p.codigo)}`} className={cn(chip, 'bg-emerald-50 text-emerald-900 hover:bg-emerald-100')} title="Ver en la bodega">
-                      {b.bodega} · {kg1(b.kg)}
-                    </Link>
-                  ))}
-                </span>
+              <td className="max-w-48 truncate text-xs text-muted-foreground" title={p.porBodega.map((b) => `${b.bodega}: ${kg1(b.kg)}`).join(' · ')}>
+                {p.porBodega.length === 1 ? (
+                  <Link to={`${RUTA_GENERAL_BODEGAS}/${p.porBodega[0].bodegaId}/${encodeURIComponent(p.codigo)}`} className="text-primary underline-offset-2 hover:underline">
+                    {p.porBodega[0].bodega}
+                  </Link>
+                ) : (
+                  `${p.porBodega.length} bodegas · ${p.porBodega.map((b) => b.bodega).join(', ')}`
+                )}
               </td>
               <td className="text-right">{fmtEntero(p.ordenes)}</td>
               <td className="text-right">{fmtEntero(p.unidades)}</td>
