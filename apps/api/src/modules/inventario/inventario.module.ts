@@ -12,6 +12,6 @@ import { GeneralProductosService } from './general-productos.service';
 @Module({
   controllers: [GeneralProductosController, GeneralBodegasController, GeneralCanalesController, BodegasController],
   providers: [GeneralProductosService, GeneralBodegasService, GeneralCanalesService, BodegasService],
-  exports: [GeneralProductosService],
+  exports: [GeneralProductosService, GeneralCanalesService],
 })
 export class InventarioModule {}

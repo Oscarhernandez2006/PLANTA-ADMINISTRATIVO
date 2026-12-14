@@ -135,6 +135,8 @@ export interface ResumenJornada {
   despachoHoy?: { fecha: string; ordenes: number; abiertas: number; alistadas: number; sinGuia: number; desfasadas: number; empaques: number; kg: number; porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> };
   /** Inventario de productos (General productos 2.0): kg en bodega, vencidos, por vencer y viejos, por cliente. */
   inventarioProductos?: { kg: number; unidades: number; vencidasKg: number; vencidasUnds: number; porVencerKg: number; viejasKg: number; edadMax: number | null; porCliente: { cliente: string; kg: number; unidades: number; vencidasKg: number; porVencerKg: number; viejasKg: number; edadMax: number | null }[] };
+  /** Inventario de canales (General canales 2.0): piezas en cava, antiguas, pesadas sin cava, huérfanas. */
+  inventarioCanales?: { piezas: number; kg: number; kgFrio: number; antiguas: { piezas: number; kg: number }; revisar: { piezas: number; kg: number }; edadMax: number | null; sinCava: number; sinCavaKg: number; sinCavaDias: number; huerfanas: number; ambiguas: number; comprometidas: { piezas: number; kg: number }; porCliente: { cliente: string; piezas: number; kg: number; antiguas: number; edadMax: number | null; sinCava: number }[] };
   estaciones: {
     total: number;
     encendidas: number;

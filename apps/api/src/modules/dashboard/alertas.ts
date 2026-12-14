@@ -73,6 +73,8 @@ export interface ResumenParaAlertas {
   despachoProductos?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; arrumes: { dc: number; cliente: string; numero: number | null; difKg: number }[]; vencidos: { dc: number; cliente: string; n: number }[] };
   despachoHoy?: { fecha: string; ordenes: number; abiertas: number; alistadas: number; sinGuia: number; desfasadas: number; empaques: number; kg: number; porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> };
   inventarioProductos?: { kg: number; unidades: number; vencidasKg: number; vencidasUnds: number; porVencerKg: number; viejasKg: number; edadMax: number | null; porCliente: { cliente: string; kg: number; unidades: number; vencidasKg: number; porVencerKg: number; viejasKg: number; edadMax: number | null }[] };
+  /** Inventario de canales (General canales 2.0): piezas en cava, antiguas, pesadas sin cava, huérfanas. */
+  inventarioCanales?: { piezas: number; kg: number; kgFrio: number; antiguas: { piezas: number; kg: number }; revisar: { piezas: number; kg: number }; edadMax: number | null; sinCava: number; sinCavaKg: number; sinCavaDias: number; huerfanas: number; ambiguas: number; comprometidas: { piezas: number; kg: number }; porCliente: { cliente: string; piezas: number; kg: number; antiguas: number; edadMax: number | null; sinCava: number }[] };
 }
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
@@ -165,6 +167,17 @@ const REGLAS: Regla[] = [
     if (i.vencidasKg > 0) out.push({ id: 'inventario-vencido', nivel: 'critica', proceso: 'despacho', titulo: `${kg(i.vencidasKg)} de producto vencido en inventario`, detalle: `${i.vencidasUnds} ${i.vencidasUnds === 1 ? 'pieza' : 'piezas'} · ${i.porCliente.filter((c) => c.vencidasKg > 0).map((c) => `${c.cliente}: ${kg(c.vencidasKg)}`).join(' · ')}. Retirarlas o darles salida.`, ruta });
     if (i.porVencerKg > 0) out.push({ id: 'inventario-por-vencer', nivel: 'atencion', proceso: 'despacho', titulo: `${kg(i.porVencerKg)} vencen en 3 días o menos`, detalle: `${i.porCliente.filter((c) => c.porVencerKg > 0).map((c) => `${c.cliente}: ${kg(c.porVencerKg)}`).join(' · ')}. Despacharlos primero (FEFO).`, ruta });
     if (i.viejasKg > 0) out.push({ id: 'inventario-viejo', nivel: 'atencion', proceso: 'despacho', titulo: `${kg(i.viejasKg)} llevan más de 15 días en inventario`, detalle: `La canastilla más vieja tiene ${i.edadMax} días. ${i.porCliente.filter((c) => c.viejasKg > 0).map((c) => `${c.cliente}: ${kg(c.viejasKg)}`).join(' · ')}.`, ruta });
+    return out.length ? out : null;
+  },
+
+  (r) => {
+    const c = r.inventarioCanales;
+    if (!c) return null;
+    const out: Alerta[] = [];
+    const ruta = '/inventario/general-canales/cliente';
+    if (c.sinCava > 0) out.push({ id: 'canales-sin-cava', nivel: c.sinCavaDias >= 1 ? 'critica' : 'atencion', proceso: 'beneficio', titulo: `${c.sinCava} ${c.sinCava === 1 ? 'canal pesada sin cava' : 'canales pesadas sin cava'} (${kg(c.sinCavaKg)})`, detalle: `No aparecen en ningún inventario desde hace hasta ${c.sinCavaDias} día(s). ${c.porCliente.filter((x) => x.sinCava > 0).map((x) => `${x.cliente}: ${x.sinCava}`).join(' · ')}. Ubicarlas en cava desde la estación o corregirlas en Editar canal caliente.`, ruta });
+    if (c.huerfanas > 0) out.push({ id: 'canales-huerfanas', nivel: 'info', proceso: 'despacho', titulo: `${c.huerfanas} media(s) canal huérfanas en cava`, detalle: 'La otra media del mismo animal ya salió o está en otra bodega. Revisar si quedaron por error.', ruta });
+    if (c.ambiguas > 0) out.push({ id: 'canales-ambiguas', nivel: 'atencion', proceso: 'despacho', titulo: `${c.ambiguas} canal(es) sin bodega resuelta`, detalle: 'Su bodega tiene el mismo nombre en más de un cliente; no se cuentan en el inventario. Revisar los nombres de las bodegas.', ruta: '/inventario/bodegas' });
     return out.length ? out : null;
   },
 
