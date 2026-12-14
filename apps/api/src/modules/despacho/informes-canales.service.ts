@@ -8,6 +8,7 @@ import { plantDateOnly, plantToday } from '../../common/plant-date';
 import { InformesService, MODULO_INFORME_DESPOSTE } from '../informes/informes.service';
 import { precintoDe } from '../informes/trazabilidad.service';
 import { curvaMerma, diasFrioDe, esperadaDe, type Curva } from './curva-merma';
+import { PRODUCTO_PIEZA } from './producto-canal';
 
 /* 08A Despacho → 01.7 Informes → Canal caliente / Canal fría · 2.0: las órdenes de despacho de
  * canales (DC) y, en frío, las OD de traslado a proceso, por rango de fecha y cliente; resumen del
@@ -25,12 +26,6 @@ const d = (x: Date) => x.toISOString().slice(0, 10);
 const r1 = (n: number) => Math.round(n * 10) / 10;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const num = (v: unknown) => (v == null ? 0 : Number(v));
-/** Código y nombre de producto de FrigoAPP para cada tipo de pieza de canal. */
-const PRODUCTO_PIEZA: Record<CanalPiezaTipo, { codigo: string; nombre: string }> = {
-  canal: { codigo: '10001', nombre: 'CANAL COMPLETA DE RES' },
-  cizq: { codigo: '10002', nombre: 'MEDIA CANAL CON COLA DE RES' },
-  cder: { codigo: '10003', nombre: 'MEDIA CANAL SR DE RES' },
-};
 /** Tolerancia (puntos porcentuales) alrededor de la merma esperada antes de avisar; grave al doble. */
 const TOLERANCIA_MERMA = 1.5;
 type Aviso = { texto: string; grave: boolean };

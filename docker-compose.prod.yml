@@ -19,6 +19,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:?Falta DATABASE_URL en .env}
       JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en .env}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      SIGROUTE_API_TOKEN: ${SIGROUTE_API_TOKEN:-}
       CORS_ORIGIN: ${CORS_ORIGIN:-}
     expose:
       - "3002"

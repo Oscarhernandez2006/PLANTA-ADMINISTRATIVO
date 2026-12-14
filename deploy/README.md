@@ -19,6 +19,7 @@ SIGPRO Operativo. La API solo necesita `DATABASE_URL` apuntando a ella.
 | `DATABASE_URL` | api | `postgresql://usuario:clave@HOST:5432/frigorifico?schema=public`. En Dokploy, `HOST` es el nombre del servicio de Postgres en la red de Dokploy. |
 | `JWT_SECRET` | api | El **mismo** de PLANTA/Operativo si se quiere que los tokens sirvan entre sistemas; si no, `openssl rand -hex 48`. |
 | `JWT_EXPIRES_IN` | api | `8h` |
+| `SIGROUTE_API_TOKEN` | api | Token independiente de al menos 32 caracteres aleatorios; sin configurarlo la integración devuelve 503. |
 | `CORS_ORIGIN` | api | Vacío si la web llama a la API por el mismo origen (nginx). Si la API tiene su propio dominio: `https://sigpro.dominio.com`. |
 | `API_PORT` | api | `3002` (ya viene en la imagen). |
 | `API_UPSTREAM` | web | `http://sigpro-web-api:3002` (ya viene en la imagen). Cambiarlo si el servicio de la API se llama distinto. |
@@ -51,6 +52,23 @@ Comprobación tras el deploy:
 ```
 curl -s https://sigpro.dominio.com/api/health
 ```
+
+### Integración de órdenes de despacho
+
+`GET /api/integraciones/v1/despachos` requiere `Authorization: Bearer <SIGROUTE_API_TOKEN>`.
+Usar HTTPS, generar el token con `openssl rand -hex 32`, configurarlo como secreto en la API
+y compartirlo por un canal seguro; no usar el JWT ni incluirlo en URLs o código.
+
+Opcionalmente enviar **ambos** parámetros `desde` y `hasta` como ISO 8601 con zona horaria,
+por ejemplo `desde=2026-12-10T23:00:00-05:00&hasta=2026-12-11T02:00:00-05:00`
+(codificando el `+` si se usa una zona positiva). El filtro es por fecha y hora de creación:
+inicio inclusivo, fin exclusivo; máximo 31 días. Sin parámetros usa el día calendario actual
+de Bogotá. Órdenes anuladas se excluyen y se incluyen estados activos, inactivos y alistados.
+La respuesta devuelve hasta 100 órdenes y `siguienteCursor`; para obtener la siguiente página
+repetir el rango y enviar ese valor en `cursor`. Las listas de preórdenes contienen kilos
+pedidos; los productos y canales despachados reflejan lo registrado, no kilos estimados.
+Las órdenes nuevas pueden no tener aún productos o destino final. La API solo consulta datos;
+la carga y el vínculo de clientes en SIGROUTE se implementarán allí posteriormente.
 
 ## docker compose (servidor sin Dokploy)
 
