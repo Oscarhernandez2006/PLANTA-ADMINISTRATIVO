@@ -13,6 +13,7 @@ import { ProduccionModule } from './modules/produccion/produccion.module';
 import { LogisticaModule } from './modules/logistica/logistica.module';
 import { EmbalajeModule } from './modules/embalaje/embalaje.module';
 import { DespachoModule } from './modules/despacho/despacho.module';
+import { CargueExistenciasModule } from './modules/cargue-existencias/cargue-existencias.module';
 import { InventarioModule } from './modules/inventario/inventario.module';
 import { ClientesModule } from './modules/clientes/clientes.module';
 import { CategoriasModule } from './modules/categorias/categorias.controller';
@@ -44,6 +45,7 @@ import { ClienteProductoModule } from './modules/categorias/cliente-producto.con
     LogisticaModule,
     EmbalajeModule,
     DespachoModule,
+    CargueExistenciasModule,
     InventarioModule,
     ClientesModule,
     CategoriasModule,

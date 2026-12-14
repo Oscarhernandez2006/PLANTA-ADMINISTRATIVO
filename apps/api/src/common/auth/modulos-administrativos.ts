@@ -14,6 +14,7 @@ export const MODULOS_ADMINISTRATIVOS = [
   '/recibo-materia-prima/mover-animales',
   '/recibo-materia-prima/editar-guia',
   '/recibo-materia-prima/editar-canal-caliente',
+  '/recibo-materia-prima/cargue-existencias-canales',
   // 04. Orden de producción
   '/orden-produccion/informe-desposte',
   '/orden-produccion/informe-acondicionamiento',

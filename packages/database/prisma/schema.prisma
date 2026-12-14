@@ -1266,6 +1266,7 @@ model CanalReceiptOrder {
   createdBy  AppUser                 @relation("canalReceiptCreatedBy", fields: [createdById], references: [id])
   items      CanalReceiptItem[]
   documentos CanalReceiptDocumento[]
+  cargueExistencia CargueExistencia?
 
   @@unique([plantId, receiptNumber])
   @@index([plantId, status])
@@ -1288,6 +1289,7 @@ model CanalReceiptDocumento {
 
   receiptOrder CanalReceiptOrder  @relation(fields: [receiptOrderId], references: [id], onDelete: Cascade)
   items        CanalReceiptItem[]
+  cargueExistencia CargueExistencia?
 
   @@index([receiptOrderId])
   @@map("canal_receipt_documento")
@@ -2491,4 +2493,33 @@ model DashboardSnapshot {
 
   @@unique([plantId, fecha])
   @@map("dashboard_snapshot")
+}
+
+// Cargue de existencias de canales (02. Recibo de materia prima): ingreso al inventario de canales
+// que vienen de otro software (reporte "Traslado de canales" de FrigoAPP en Excel). Consecutivo
+// propio CE por planta; crea su recibo de canales (RC) cerrado en la bodega elegida, con el
+// Excel y el PDF como soporte (canal_receipt_documento) para la trazabilidad.
+model CargueExistencia {
+  id             String   @id @default(uuid()) @db.Uuid
+  plantId        String   @map("plant_id") @db.Uuid
+  ceNumber       Int      @map("ce_number")
+  receiptOrderId String   @unique @map("receipt_order_id") @db.Uuid
+  documentoId    String   @unique @map("documento_id") @db.Uuid
+  clienteId      String   @map("cliente_id") @db.Uuid
+  bodegaId       String   @map("bodega_id") @db.Uuid
+  cava           Int
+  numeroReporte  String?  @map("numero_reporte")
+  fechaReporte   DateTime? @map("fecha_reporte") @db.Date
+  canales        Int
+  pesoKg         Decimal  @map("peso_kg") @db.Decimal(12, 2)
+  observaciones  String?
+  createdById    String   @map("created_by") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  receiptOrder CanalReceiptOrder     @relation(fields: [receiptOrderId], references: [id])
+  documento    CanalReceiptDocumento @relation(fields: [documentoId], references: [id])
+
+  @@unique([plantId, ceNumber])
+  @@index([plantId, createdAt])
+  @@map("cargue_existencia")
 }

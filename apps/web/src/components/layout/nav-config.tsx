@@ -10,6 +10,7 @@ import {
   ListOrdered,
   Package,
   PackageOpen,
+  PackagePlus,
   Pencil,
   Recycle,
   ScanBarcode,
@@ -54,6 +55,7 @@ const reciboMateriaPrima: NavItem[] = [
   { codigo: '04.4', to: '/recibo-materia-prima/mover-animales', label: 'Mover animales', icon: ArrowLeftRight, disponible: true },
   { codigo: '04.3D', to: '/recibo-materia-prima/editar-guia', label: 'Editar guía', icon: FileSignature, disponible: true },
   { codigo: '05.2', to: '/recibo-materia-prima/editar-canal-caliente', label: 'Editar información canal caliente', icon: Beef, disponible: true },
+  { codigo: '02.3', to: '/recibo-materia-prima/cargue-existencias-canales', label: 'Cargue de existencias canales', icon: PackagePlus, disponible: true },
 ];
 
 /** 04. Orden de producción: los submódulos de FrigoAPP (desposte y acondicionamiento). */

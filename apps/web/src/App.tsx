@@ -31,6 +31,7 @@ import { DetalleDCPage } from './features/despacho/DetalleDCPage';
 import { RegistrarDCPage } from './features/despacho/RegistrarDCPage';
 import { EditarDCPage } from './features/despacho/EditarDCPage';
 import { GuiasTransportePage } from './features/despacho/GuiasTransportePage';
+import { CargueExistenciasCanalesPage } from './features/cargue-existencias/CargueExistenciasCanalesPage';
 import { GeneralProductosPage } from './features/inventario/GeneralProductosPage';
 import { GeneralBodegasPage } from './features/inventario/GeneralBodegasPage';
 import { GeneralCanalesBodegaPage, GeneralCanalesClientePage } from './features/inventario/GeneralCanalesPage';
@@ -76,6 +77,7 @@ const router = createBrowserRouter([
       { path: 'recibo-materia-prima/editar-guia/:id', element: <EditarGuiaPage /> },
       { path: 'recibo-materia-prima/editar-canal-caliente', element: <CanalCalienteListaPage /> },
       { path: 'recibo-materia-prima/editar-canal-caliente/:id', element: <EditarCanalCalientePage /> },
+      { path: 'recibo-materia-prima/cargue-existencias-canales', element: <CargueExistenciasCanalesPage /> },
       { path: 'orden-produccion/informe-desposte', element: <InformeDespostePage /> },
       { path: 'orden-produccion/informe-desposte/:id', element: <InformeDesposteDetallePage /> },
       { path: 'orden-produccion/informe-desposte/:id/traslado', element: <TrasladoCanalesPage /> },
