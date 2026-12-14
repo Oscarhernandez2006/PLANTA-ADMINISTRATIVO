@@ -4,7 +4,7 @@ import { AppShell } from './components/layout/AppShell';
 import { AuthProvider, useAuth } from './features/auth/auth-context';
 import { LoginPage } from './features/auth/LoginPage';
 import { WelcomeScreen } from './features/auth/WelcomeScreen';
-import { DashboardPage } from './features/dashboard/DashboardPage';
+import { DashboardEnConstruccionPage } from './features/dashboard/DashboardEnConstruccionPage';
 import { InformeSacrificioPage } from './features/informes/InformeSacrificioPage';
 import { InformeConsolidadoHistoricoPage } from './features/informes/InformeConsolidadoHistoricoPage';
 import { InformeSacrificioDetallePage } from './features/informes/InformeSacrificioDetallePage';
@@ -62,7 +62,7 @@ const router = createBrowserRouter([
     path: '/',
     element: <AppShell />,
     children: [
-      { index: true, element: <DashboardPage /> },
+      { index: true, element: <DashboardEnConstruccionPage /> },
       // 02. Recibo de materia prima
       { path: 'recibo-materia-prima/informe-sacrificio', element: <InformeSacrificioPage /> },
       { path: 'recibo-materia-prima/informe-sacrificio/:ob', element: <InformeSacrificioDetallePage /> },
