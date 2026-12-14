@@ -79,6 +79,74 @@ export class EditarOrdenDespachoDto {
   @IsOptional()
   @IsIn(['activo', 'inactivo'])
   status?: 'activo' | 'inactivo';
+
+  /** Fecha de proceso (AAAA-MM-DD): ayer, hoy o mañana (permiso `programar`); solo mientras no esté alistada. */
+  @IsOptional()
+  @IsString()
+  @Length(10, 10)
+  processDate?: string;
+
+  /** Punto de envío (solo canales), null = al cliente. */
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsUUID('4', { message: 'El punto de envío no es válido.' })
+  puntoEnvioId?: string | null;
+
+  /** Obligatorio al reabrir; opcional en los demás cambios. Queda en la bitácora. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
+}
+
+/** Anular (permiso `anular`): PIN de supervisor y motivo. Solo órdenes sin registros. */
+export class AnularOrdenDespachoDto {
+  @IsString()
+  @Length(4, 12)
+  pin!: string;
+
+  @IsString()
+  @Length(3, 300, { message: 'Escribe el motivo (mínimo 3 letras).' })
+  motivo!: string;
+}
+
+/** Cerrar / alistar desde el administrativo (permiso `cerrar`): PIN, motivo, destino y confirmación de piezas sin peso en frío. */
+export class CerrarOrdenDespachoDto {
+  @IsString()
+  @Length(4, 12)
+  pin!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null && v !== '')
+  @IsUUID('4', { message: 'El punto de envío no es válido.' })
+  puntoEnvioId?: string | null;
+
+  @IsOptional()
+  @IsBoolean()
+  confirmarSinPesoFrio?: boolean;
+}
+
+/** Acciones en lote desde la lista de Editar: cerrar o anular varias con un PIN y un motivo. */
+export class LoteOrdenesDespachoDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @IsUUID('4', { each: true })
+  ids!: string[];
+
+  @IsString()
+  @Length(4, 12)
+  pin!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  motivo?: string;
 }
 
 /** Agregar guía de transporte: el vehículo y la orden de despacho (remisión) que lleva. Con

@@ -6,7 +6,9 @@ import { asegurarModulo } from '../../common/auth/modulos';
 import { asegurarAccion } from '../../common/auth/acciones';
 import { idsFantasma, nombreVisible, ROL_FANTASMA } from '../../common/fantasma';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
-import type { CrearLoteOrdenesDespachoDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto } from './dto/despacho.dto';
+import { anotarOP, bitacoraOP } from '../../common/op-bitacora';
+import { verificarPinSupervisor } from '../../common/auth/supervisor-pin';
+import type { AnularOrdenDespachoDto, CerrarOrdenDespachoDto, CrearLoteOrdenesDespachoDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto, LoteOrdenesDespachoDto } from './dto/despacho.dto';
 
 export const MODULO_DESPACHO_LISTAR = '/despacho/listar';
 export const MODULO_DESPACHO_REGISTRAR = '/despacho/registrar';
@@ -353,7 +355,8 @@ export class OrdenesDespachoService {
       ...productos.map((x) => ({ at: x.at, by: x.usuario, kg: x.neto })),
       ...recibidas.map((x) => ({ at: x.at, by: x.usuario, kg: x.frio ?? x.caliente })),
     ].sort((a, b) => a.at.getTime() - b.at.getTime());
-    const usuarios = await this.prisma.appUser.findMany({ where: { id: { in: [...new Set([o.createdById, o.guiaTransporte?.createdById, ...lecturas.map((l) => l.by), ...o.arrumes.map((a) => a.createdById)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true, role: true } });
+    const bit = await bitacoraOP(this.prisma, 'despacho', o.id);
+    const usuarios = await this.prisma.appUser.findMany({ where: { id: { in: [...new Set([o.createdById, o.guiaTransporte?.createdById, ...lecturas.map((l) => l.by), ...o.arrumes.map((a) => a.createdById), ...bit.map((b) => b.userId)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true, role: true } });
     const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
     const ocultos = idsFantasma(usuarios);
     const n = (id: string | null | undefined) => (id ? (nombre.get(id) ?? '—') : '—');
@@ -449,6 +452,8 @@ export class OrdenesDespachoService {
     for (const a of arrumes) anotar(new Date(a.terminadoAt), a.por, 'arrume', `Arrume N.º ${a.numero ?? '?'} terminado · ${a.empaques} empaques${a.brutoKg != null ? ` · báscula ${a.brutoKg} kg (${a.difKg! > 0 ? '+' : ''}${a.difKg} kg)` : ' · sin pesar'}`);
     if (o.cerradaAt) anotar(o.cerradaAt, null, 'cerrada', `DC${o.dcNumber} alistada (cerrada en la estación)${remisiones.length ? ` · remisión ${remisiones.map((r) => r.codigo).join(', ')}` : ''}`);
     if (guiaOk) anotar(guiaOk.createdAt, guiaOk.createdById, 'guia', `Guía de transporte ${codigoGuia(guiaOk)} asignada · ${guiaOk.placa} · ${guiaOk.conductor}`);
+    // Lo hecho desde el administrativo (Editar 2.0): ediciones, reapertura, cierre, anulación, con su motivo.
+    for (const b of bit) anotar(b.createdAt, b.userId, b.accion, `${b.motivo ? ` Motivo: ${b.motivo}` : ''}`);
     linea.sort((a, b) => b.fecha.localeCompare(a.fecha));
 
     return {
@@ -738,69 +743,220 @@ export class OrdenesDespachoService {
     };
   }
 
-  /** La orden con lo necesario para editarla: qué se puede cambiar y los clientes/tiendas. */
+  /* ───────────────────────── editar 2.0 ───────────────────────── */
+
+  /** Lo que impide o condiciona cada acción sobre la orden (misma lógica para la ficha y para las acciones). */
+  private async reglas(ctx: AuthContext, id: string) {
+    const o = await this.prisma.canalDispatchOrder.findFirst({
+      where: { id, plantId: ctx.plantId, deletedAt: null },
+      select: {
+        id: true, dcNumber: true, tipo: true, status: true, clienteId: true, tiendaId: true, puntoEnvioId: true, processDate: true, registrationDate: true, cerradaAt: true,
+        guiaTransporte: { select: { id: true, deletedAt: true, numero: true, codigo: true } },
+        _count: { select: { items: true, productos: true, canalesRecibidas: true, pickings: true } },
+        pickings: { select: { id: true, status: true, tiendaCodigo: true, tiendaNombre: true, ocNumero: true, guiaTransporte: { select: { deletedAt: true } }, _count: { select: { despachoItems: true } } } },
+        arrumes: { where: { terminadoAt: null }, select: { id: true } },
+        items: { where: { despachoKg: null }, select: { id: true } },
+        productos: { select: { pickingId: true } },
+      },
+    });
+    if (!o) throw new NotFoundException('La orden de despacho no existe.');
+    const registros = o._count.items + o._count.productos + o._count.canalesRecibidas;
+    const alistada = o.status === DispatchOrderStatus.facturado;
+    const guiasVivas = (o.guiaTransporte && !o.guiaTransporte.deletedAt ? 1 : 0) + o.pickings.filter((p) => p.guiaTransporte && !p.guiaTransporte.deletedAt).length;
+    const preordenesIncompletas = o.pickings.filter((p) => p.status !== 'terminado' && p._count.despachoItems > 0).length;
+    const hoy = plantToday();
+    const fechasPermitidas = [-1, 0, 1].map((k) => new Date(Date.parse(hoy) + k * 86_400_000).toISOString().slice(0, 10));
+    return {
+      o,
+      registros,
+      alistada,
+      guiasVivas,
+      hoy,
+      fechasPermitidas,
+      puedeCambiarCliente: !alistada && registros === 0 && o._count.pickings === 0,
+      // La tienda se puede fijar aunque haya registros mientras no haya pre-órdenes (en posta al cliente las tiendas van por pre-orden).
+      puedeCambiarTienda: !alistada && o.tipo === 'posta' && o._count.pickings === 0,
+      puedeCambiarFecha: !alistada,
+      puedeCambiarPunto: !alistada && o.tipo !== 'posta',
+      puedeCambiarEstado: !alistada,
+      puedeReabrir: alistada && guiasVivas === 0,
+      puedeAnular: !alistada && registros === 0 && o._count.pickings === 0,
+      puedeCerrar: o.status === DispatchOrderStatus.activo && registros > 0,
+      arrumesAbiertos: o.arrumes.length,
+      preordenesIncompletas,
+      sinPesoFrio: o.tipo === 'frio' ? o.items.length : 0,
+      remisionesConGuia: guiasVivas,
+    };
+  }
+
+  /** La orden con lo necesario para editarla: ficha 2.0, qué se puede cambiar y por qué, clientes/tiendas/puntos y fechas permitidas. */
   async paraEditar(ctx: AuthContext, id: string) {
-    const [det, cand] = await Promise.all([this.detalle(ctx, id, MODULO_DESPACHO_EDITAR), this.candidatos(ctx, MODULO_DESPACHO_EDITAR)]);
-    const sinRegistros = det.registrado.empaques === 0 && det.registrado.preordenes === 0;
-    // Una orden alistada se puede volver a abrir mientras ninguna de sus remisiones tenga guía de transporte.
-    const guias = det.remisiones.filter((r) => r.guia).length;
+    const [det, cand, r] = await Promise.all([this.detalle(ctx, id, MODULO_DESPACHO_EDITAR), this.candidatos(ctx, MODULO_DESPACHO_EDITAR), this.reglas(ctx, id)]);
+    const porque: Record<string, string | null> = {
+      cliente: r.puedeCambiarCliente ? null : r.alistada ? 'La orden ya está alistada.' : `La estación ya registró ${r.registros} ${det.tipo === 'posta' ? 'empaques' : 'canales'}${r.o._count.pickings ? ` y ${r.o._count.pickings} pre-órdenes` : ''}.`,
+      tienda: r.puedeCambiarTienda ? null : r.alistada ? 'La orden ya está alistada.' : det.tipo !== 'posta' ? 'Solo el despacho posta va a una tienda.' : 'La orden alista por pre-órdenes (tiendas).',
+      fecha: r.puedeCambiarFecha ? null : 'La orden ya está alistada.',
+      punto: r.puedeCambiarPunto ? null : det.tipo === 'posta' ? 'El despacho posta va al cliente o a una tienda.' : 'La orden ya está alistada: el punto de envío quedó en la remisión.',
+      estado: r.puedeCambiarEstado ? null : r.puedeReabrir ? null : `${r.guiasVivas === 1 ? 'Su remisión ya tiene' : `${r.guiasVivas} remisiones ya tienen`} guía de transporte: elimínala en Guías de transporte para reabrir.`,
+      anular: r.puedeAnular ? null : r.alistada ? 'Una orden alistada no se anula; se reabre y la estación quita los registros.' : `Tiene ${r.registros} registros${r.o._count.pickings ? ` y ${r.o._count.pickings} pre-órdenes` : ''}: primero la estación debe quitarlos.`,
+      cerrar: r.puedeCerrar ? (r.arrumesAbiertos ? `Hay ${r.arrumesAbiertos} ${r.arrumesAbiertos === 1 ? 'arrume sin terminar' : 'arrumes sin terminar'}: la estación debe terminarlo o cancelarlo.` : r.preordenesIncompletas ? `${r.preordenesIncompletas} ${r.preordenesIncompletas === 1 ? 'pre-orden incompleta' : 'pre-órdenes incompletas'}: se cierra con autorización.` : null) : r.alistada ? 'Ya está alistada.' : det.estado === 'inactivo' ? 'Está inactiva: actívala primero.' : 'No tiene nada registrado.',
+    };
     return {
       ...det,
-      puedeCambiarCliente: !det.alistada && sinRegistros,
-      puedeCambiarEstado: !det.alistada,
-      puedeReabrir: det.alistada && guias === 0,
-      remisionesConGuia: guias,
+      puedeCambiarCliente: r.puedeCambiarCliente,
+      puedeCambiarTienda: r.puedeCambiarTienda,
+      puedeCambiarFecha: r.puedeCambiarFecha,
+      puedeCambiarPunto: r.puedeCambiarPunto,
+      puedeCambiarEstado: r.puedeCambiarEstado,
+      puedeReabrir: r.puedeReabrir,
+      puedeAnular: r.puedeAnular,
+      puedeCerrar: r.puedeCerrar && r.arrumesAbiertos === 0,
+      arrumesAbiertos: r.arrumesAbiertos,
+      preordenesIncompletas: r.preordenesIncompletas,
+      sinPesoFrio: r.sinPesoFrio,
+      remisionesConGuia: r.guiasVivas,
+      puntoEnvioId: r.o.puntoEnvioId,
+      porque,
+      fechasPermitidas: r.fechasPermitidas,
+      hoy: r.hoy,
       clientes: cand.clientes,
     };
   }
 
   /**
-   * Guarda Editar información. Tipo, cliente y tienda solo mientras la orden no tenga nada
-   * registrado (ni canales, ni productos, ni pre-órdenes); estado activo/inactivo mientras no esté
-   * alistada. Una orden alistada se puede **reabrir** (estado activo) si ninguna remisión tiene
-   * guía de transporte: vuelve a la estación para agregar o quitar y se cierra de nuevo. Las fechas
-   * no se tocan y alistada solo la pone la estación al cerrar.
+   * Guarda Editar información 2.0. Tipo y cliente solo sin registros; tienda (posta) mientras no
+   * haya pre-órdenes; fecha de proceso ayer/hoy/mañana y punto de envío (canales) mientras no esté
+   * alistada; estado activo/inactivo mientras no esté alistada. Una alistada se **reabre** (estado
+   * activo, permiso `reabrir`, motivo obligatorio) si ninguna remisión tiene guía. Todo queda en
+   * la bitácora de la orden.
    */
   async editar(ctx: AuthContext, id: string, dto: EditarOrdenDespachoDto) {
     await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_EDITAR);
-    const o = await this.prisma.canalDispatchOrder.findFirst({
-      where: { id, plantId: ctx.plantId, deletedAt: null },
-      select: {
-        id: true, dcNumber: true, tipo: true, status: true, clienteId: true, tiendaId: true, guiaTransporte: { select: { deletedAt: true } },
-        _count: { select: { items: true, productos: true, canalesRecibidas: true, pickings: true } },
-        pickings: { where: { guiaTransporte: { is: { deletedAt: null } } }, select: { id: true } },
-      },
-    });
-    if (!o) throw new NotFoundException('La orden de despacho no existe.');
-    if (o.status === DispatchOrderStatus.facturado) {
-      const soloEstado = dto.tipo == null && dto.clienteId == null && dto.tiendaId === undefined;
+    const r = await this.reglas(ctx, id);
+    const o = r.o;
+    const motivo = dto.motivo?.trim() || null;
+    if (r.alistada) {
+      const soloEstado = dto.tipo == null && dto.clienteId == null && dto.tiendaId === undefined && dto.processDate == null && dto.puntoEnvioId === undefined;
       if (dto.status !== 'activo' || !soloEstado) throw new BadRequestException(`La DC${o.dcNumber} ya está alistada (cerrada desde la estación): solo se puede volver a abrir.`);
-      const conGuia = (o.guiaTransporte && !o.guiaTransporte.deletedAt ? 1 : 0) + o.pickings.length;
-      if (conGuia) throw new BadRequestException(`La DC${o.dcNumber} ya tiene guía de transporte asociada; elimínala en Guías de transporte antes de reabrir la orden.`);
+      if (r.guiasVivas) throw new BadRequestException(`La DC${o.dcNumber} ya tiene guía de transporte asociada; elimínala en Guías de transporte antes de reabrir la orden.`);
       await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'reabrir');
-      await this.prisma.$transaction([
-        this.prisma.canalDispatchOrder.update({ where: { id: o.id }, data: { status: DispatchOrderStatus.activo, cerradaAt: null, puntoEnvioId: null, guiaTransporteId: null } }),
+      if (!motivo || motivo.length < 3) throw new BadRequestException('Escribe el motivo para reabrir la orden (queda en la bitácora).');
+      await this.prisma.$transaction(async (tx) => {
+        await tx.canalDispatchOrder.update({ where: { id: o.id }, data: { status: DispatchOrderStatus.activo, cerradaAt: null, puntoEnvioId: null, guiaTransporteId: null } });
         // Las remisiones se vuelven a numerar cuando la estación la cierre otra vez.
-        this.prisma.picking.updateMany({ where: { canalDispatchOrderId: o.id }, data: { remisionNumero: null } }),
-      ]);
+        await tx.picking.updateMany({ where: { canalDispatchOrderId: o.id }, data: { remisionNumero: null } });
+        await anotarOP(tx, 'despacho', o.id, ctx.userId, 'reabierta', `DC${o.dcNumber} reabierta desde el administrativo: vuelve a la estación${o.cerradaAt ? ` (estaba alistada desde ${o.cerradaAt.toISOString()})` : ''}.`, motivo);
+      });
       return this.paraEditar(ctx, id);
     }
-    const registrados = o._count.items + o._count.productos + o._count.canalesRecibidas + o._count.pickings;
     const tipo = dto.tipo ?? o.tipo;
     const clienteId = dto.clienteId ?? o.clienteId;
     const cambiaTienda = dto.tiendaId !== undefined && (dto.tiendaId || null) !== o.tiendaId;
-    const cambiaIdentidad = tipo !== o.tipo || clienteId !== o.clienteId || cambiaTienda;
+    const cambiaIdentidad = tipo !== o.tipo || clienteId !== o.clienteId;
     const data: Prisma.CanalDispatchOrderUncheckedUpdateInput = {};
+    const cambios: string[] = [];
     if (cambiaIdentidad) {
-      if (registrados) throw new BadRequestException(`La DC${o.dcNumber} ya tiene ${registrados} registro(s) en la estación: el tipo, el cliente y la tienda ya no se cambian; solo el estado.`);
-      await this.clienteActivo(clienteId);
+      if (!r.puedeCambiarCliente) throw new BadRequestException(`La DC${o.dcNumber} ya tiene ${r.registros} registro(s) en la estación: el tipo y el cliente ya no se cambian.`);
+      const cliente = await this.clienteActivo(clienteId);
       data.tipo = tipo;
       data.clienteId = clienteId;
       data.tiendaId = await this.tiendaDe(tipo, clienteId, dto.tiendaId !== undefined ? dto.tiendaId : clienteId === o.clienteId ? o.tiendaId : null);
+      if (tipo !== 'posta') data.puntoEnvioId = clienteId === o.clienteId ? (dto.puntoEnvioId !== undefined ? await this.puntoDe(tipo, clienteId, dto.puntoEnvioId) : o.puntoEnvioId) : null;
+      else data.puntoEnvioId = null;
+      if (tipo !== o.tipo) cambios.push(`tipo ${o.tipo} → ${tipo}`);
+      if (clienteId !== o.clienteId) cambios.push(`cliente → ${cliente.concepto}`);
+    } else if (cambiaTienda) {
+      if (!r.puedeCambiarTienda) throw new BadRequestException(`La tienda de la DC${o.dcNumber} ya no se cambia: ${o.tipo !== 'posta' ? 'solo el despacho posta va a una tienda' : 'la orden alista por pre-órdenes'}.`);
+      data.tiendaId = await this.tiendaDe(tipo, clienteId, dto.tiendaId);
+      cambios.push(dto.tiendaId ? 'tienda cambiada' : 'tienda quitada (al cliente)');
     }
-    if (dto.status && dto.status !== o.status) data.status = dto.status;
-    if (Object.keys(data).length) await this.prisma.canalDispatchOrder.update({ where: { id: o.id }, data });
+    if (!cambiaIdentidad && dto.puntoEnvioId !== undefined && (dto.puntoEnvioId || null) !== o.puntoEnvioId) {
+      if (!r.puedeCambiarPunto) throw new BadRequestException(o.tipo === 'posta' ? 'El despacho posta va al cliente o a una tienda, no a un punto de envío.' : 'La orden ya está alistada.');
+      data.puntoEnvioId = await this.puntoDe(tipo, clienteId, dto.puntoEnvioId);
+      cambios.push(dto.puntoEnvioId ? 'punto de envío cambiado' : 'punto de envío quitado (al cliente)');
+    }
+    if (dto.processDate && dto.processDate !== d(o.processDate)) {
+      if (!esFecha(dto.processDate) || !r.fechasPermitidas.includes(dto.processDate)) throw new BadRequestException('La fecha de proceso solo puede ser ayer, hoy o mañana.');
+      await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'programar');
+      data.processDate = plantDateOnly(dto.processDate);
+      cambios.push(`fecha de proceso ${d(o.processDate)} → ${dto.processDate}`);
+    }
+    if (dto.status && dto.status !== o.status) {
+      data.status = dto.status;
+      cambios.push(dto.status === 'inactivo' ? 'inactivada (no se muestra en la estación)' : 'activada');
+    }
+    if (Object.keys(data).length) {
+      await this.prisma.$transaction(async (tx) => {
+        await tx.canalDispatchOrder.update({ where: { id: o.id }, data });
+        await anotarOP(tx, 'despacho', o.id, ctx.userId, 'editada', `DC${o.dcNumber}: ${cambios.join(' · ')}.`, motivo);
+      });
+    }
     return this.paraEditar(ctx, id);
+  }
+
+  /** Anula (permiso `anular`, PIN + motivo) una orden sin registros ni pre-órdenes: queda eliminada y se ve en "Anuladas" de Listar. */
+  async anular(ctx: AuthContext, id: string, dto: AnularOrdenDespachoDto) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_EDITAR);
+    await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'anular');
+    const r = await this.reglas(ctx, id);
+    if (!r.puedeAnular) throw new BadRequestException(r.alistada ? `La DC${r.o.dcNumber} está alistada: no se anula.` : `La DC${r.o.dcNumber} tiene ${r.registros} registro(s)${r.o._count.pickings ? ` y ${r.o._count.pickings} pre-órdenes` : ''}: primero la estación debe quitarlos.`);
+    const autorizoId = await verificarPinSupervisor(this.prisma, ctx.plantId, dto.pin);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.canalDispatchOrder.update({ where: { id: r.o.id }, data: { deletedAt: new Date() } });
+      await anotarOP(tx, 'despacho', r.o.id, ctx.userId, 'anulada', `DC${r.o.dcNumber} anulada desde el administrativo (autorizó ${autorizoId === ctx.userId ? 'el mismo usuario' : 'supervisor ' + autorizoId}).`, dto.motivo);
+    });
+    return { ok: true, dc: r.o.dcNumber };
+  }
+
+  /**
+   * Cierra (alista) la orden desde el administrativo con las reglas de la estación: registros > 0,
+   * sin arrumes abiertos, pre-órdenes completas (o PIN), piezas sin peso en frío solo con
+   * confirmación; posta al cliente con pre-órdenes → una remisión por tienda. Permiso `cerrar` + PIN.
+   */
+  async cerrar(ctx: AuthContext, id: string, dto: CerrarOrdenDespachoDto) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_EDITAR);
+    await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'cerrar');
+    const r = await this.reglas(ctx, id);
+    const o = r.o;
+    if (o.status !== DispatchOrderStatus.activo) throw new BadRequestException(r.alistada ? `La DC${o.dcNumber} ya está alistada.` : `La DC${o.dcNumber} está inactiva: actívala primero.`);
+    if (!r.registros) throw new BadRequestException(`La DC${o.dcNumber} no tiene nada registrado.`);
+    if (r.arrumesAbiertos) throw new BadRequestException(`La DC${o.dcNumber} tiene ${r.arrumesAbiertos} ${r.arrumesAbiertos === 1 ? 'arrume sin terminar' : 'arrumes sin terminar'}: la estación debe terminarlo o cancelarlo.`);
+    if (r.sinPesoFrio && !dto.confirmarSinPesoFrio) throw new BadRequestException({ statusCode: 400, codigo: 'SIN_PESO_FRIO', message: `${r.sinPesoFrio} ${r.sinPesoFrio === 1 ? 'canal no tiene' : 'canales no tienen'} peso en frío: la remisión saldrá con el peso caliente. Confirma para cerrar así.`, sinPesoFrio: r.sinPesoFrio });
+    const puntoEnvioId = o.tiendaId ? null : dto.puntoEnvioId !== undefined ? await this.puntoDe(o.tipo, o.clienteId, dto.puntoEnvioId) : o.puntoEnvioId;
+    if (o.tiendaId && dto.puntoEnvioId) throw new BadRequestException('La orden se despacha directamente a su tienda; no admite otro destino.');
+    const autorizoId = await verificarPinSupervisor(this.prisma, ctx.plantId, dto.pin);
+    // Posta al cliente con pre-órdenes que tienen empaques → una remisión por tienda.
+    const porTienda = o.tipo === 'posta' && !o.tiendaId ? o.pickings.filter((p) => p._count.despachoItems > 0 && (p.tiendaCodigo || p.tiendaNombre)) : [];
+    const sinPicking = o.tipo === 'posta' && !o.tiendaId && porTienda.length ? o.productos.filter((p) => !p.pickingId).length : 0;
+    if (sinPicking) throw new BadRequestException(`${sinPicking} producto(s) de la orden no tienen tienda: la estación debe quitarlos y pistolearlos de nuevo eligiendo la tienda.`);
+    const remisiones = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.canalDispatchOrder.updateMany({ where: { id: o.id, status: DispatchOrderStatus.activo }, data: { status: DispatchOrderStatus.facturado, puntoEnvioId: porTienda.length ? null : puntoEnvioId, guiaTransporteId: null, cerradaAt: new Date() } });
+      if (!count) throw new BadRequestException('La orden ya fue cerrada.');
+      for (const [k, p] of porTienda.entries()) await tx.picking.update({ where: { id: p.id }, data: { remisionNumero: k + 1, status: 'terminado' } });
+      await anotarOP(tx, 'despacho', o.id, ctx.userId, 'cerrada', `DC${o.dcNumber} alistada desde el administrativo · ${r.registros} registros${porTienda.length ? ` · ${porTienda.length} remisiones por tienda` : ''}${r.preordenesIncompletas ? ` · ${r.preordenesIncompletas} pre-órdenes incompletas autorizadas` : ''}${r.sinPesoFrio ? ` · ${r.sinPesoFrio} sin peso en frío` : ''} (autorizó ${autorizoId === ctx.userId ? 'el mismo usuario' : 'supervisor'}).`, dto.motivo);
+      return porTienda.length || 1;
+    });
+    return { ok: true, dc: o.dcNumber, remisiones };
+  }
+
+  /** Cerrar o anular varias órdenes con un PIN y un motivo; devuelve qué salió bien y qué no, por orden. */
+  async lote(ctx: AuthContext, accion: 'cerrar' | 'anular', dto: LoteOrdenesDespachoDto) {
+    await asegurarModulo(this.prisma, ctx, MODULO_DESPACHO_EDITAR);
+    await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, accion);
+    await verificarPinSupervisor(this.prisma, ctx.plantId, dto.pin);
+    const ok: { id: string; dc: number }[] = [];
+    const errores: { id: string; dc: number | null; error: string }[] = [];
+    for (const id of [...new Set(dto.ids)]) {
+      try {
+        const r = accion === 'cerrar' ? await this.cerrar(ctx, id, { pin: dto.pin, motivo: dto.motivo, confirmarSinPesoFrio: true }) : await this.anular(ctx, id, { pin: dto.pin, motivo: dto.motivo ?? 'Anulación en lote' });
+        ok.push({ id, dc: r.dc });
+      } catch (e) {
+        const dc = await this.prisma.canalDispatchOrder.findFirst({ where: { id }, select: { dcNumber: true } });
+        const msg = e instanceof Error ? ((e as { response?: { message?: string } }).response?.message ?? e.message) : 'Error';
+        errores.push({ id, dc: dc?.dcNumber ?? null, error: msg });
+      }
+    }
+    return { ok, errores };
   }
 
   private async clienteActivo(id: string) {

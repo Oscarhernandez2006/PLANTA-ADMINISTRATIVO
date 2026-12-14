@@ -381,10 +381,26 @@ export function duplicadasDe(err: unknown): { message: string; duplicadas: { dc:
 
 export interface OrdenDCParaEditar extends DetalleOrdenDC {
   puedeCambiarCliente: boolean;
+  puedeCambiarTienda: boolean;
+  puedeCambiarFecha: boolean;
+  puedeCambiarPunto: boolean;
   puedeCambiarEstado: boolean;
   /** Alistada sin guía de transporte: se puede volver a abrir (estado activo). */
   puedeReabrir: boolean;
+  /** Sin registros ni pre-órdenes y no alistada. */
+  puedeAnular: boolean;
+  /** Activa, con registros y sin arrumes abiertos. */
+  puedeCerrar: boolean;
+  arrumesAbiertos: number;
+  preordenesIncompletas: number;
+  sinPesoFrio: number;
   remisionesConGuia: number;
+  puntoEnvioId: string | null;
+  /** Por qué no se puede cambiar cada cosa (null = se puede). */
+  porque: Record<'cliente' | 'tienda' | 'fecha' | 'punto' | 'estado' | 'anular' | 'cerrar', string | null>;
+  /** Ayer, hoy y mañana. */
+  fechasPermitidas: string[];
+  hoy: string;
   clientes: ClienteCandidato[];
 }
 
@@ -401,6 +417,40 @@ export interface EditarOrdenDCInput {
   clienteId?: string;
   tiendaId?: string | null;
   status?: 'activo' | 'inactivo';
+  processDate?: string;
+  puntoEnvioId?: string | null;
+  motivo?: string;
+}
+
+export function useAnularOrdenDC(id: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { pin: string; motivo: string }) => (await api.post<{ ok: true; dc: number }>(`${BASE}/editar/${id}/anular`, input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+export function useCerrarOrdenDC(id: string | undefined) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { pin: string; motivo?: string; puntoEnvioId?: string | null; confirmarSinPesoFrio?: boolean }) => (await api.post<{ ok: true; dc: number; remisiones: number }>(`${BASE}/editar/${id}/cerrar`, input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+export interface ResultadoLoteDC {
+  ok: { id: string; dc: number }[];
+  errores: { id: string; dc: number | null; error: string }[];
+}
+export function useLoteOrdenesDC(accion: 'cerrar' | 'anular') {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { ids: string[]; pin: string; motivo?: string }) => (await api.post<ResultadoLoteDC>(`${BASE}/editar/${accion}-lote`, input)).data,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['despacho'] }),
+  });
+}
+/** El servidor pide confirmación cuando hay canales sin peso en frío. */
+export function sinPesoFrioDe(err: unknown): number | null {
+  const data = (err as { response?: { data?: { codigo?: string; sinPesoFrio?: number } } })?.response?.data;
+  return data?.codigo === 'SIN_PESO_FRIO' ? (data.sinPesoFrio ?? 0) : null;
 }
 
 export function useEditarOrdenDC(id: string | undefined) {

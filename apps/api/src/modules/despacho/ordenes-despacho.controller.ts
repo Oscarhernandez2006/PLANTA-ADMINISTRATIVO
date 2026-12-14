@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CrearGuiaTransporteDto, CrearLoteOrdenesDespachoDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto, EliminarGuiaTransporteDto } from './dto/despacho.dto';
+import { AnularOrdenDespachoDto, CerrarOrdenDespachoDto, CrearGuiaTransporteDto, CrearLoteOrdenesDespachoDto, CrearOrdenDespachoDto, EditarOrdenDespachoDto, EliminarGuiaTransporteDto, LoteOrdenesDespachoDto } from './dto/despacho.dto';
 import { GuiasTransporteService } from './guias-transporte.service';
 import { MODULO_DESPACHO_EDITAR, OrdenesDespachoService } from './ordenes-despacho.service';
 
@@ -57,9 +57,30 @@ export class OrdenesDespachoController {
     return this.service.paraEditar(user, id);
   }
 
+  /** Editar 2.0: cerrar / anular en lote (antes de 'editar/:id' para que no choque con el UUID). */
+  @Post('editar/cerrar-lote')
+  cerrarLote(@CurrentUser() user: AuthContext, @Body() dto: LoteOrdenesDespachoDto) {
+    return this.service.lote(user, 'cerrar', dto);
+  }
+
+  @Post('editar/anular-lote')
+  anularLote(@CurrentUser() user: AuthContext, @Body() dto: LoteOrdenesDespachoDto) {
+    return this.service.lote(user, 'anular', dto);
+  }
+
   @Patch('editar/:id')
   editar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: EditarOrdenDespachoDto) {
     return this.service.editar(user, id, dto);
+  }
+
+  @Post('editar/:id/anular')
+  anular(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: AnularOrdenDespachoDto) {
+    return this.service.anular(user, id, dto);
+  }
+
+  @Post('editar/:id/cerrar')
+  cerrar(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: CerrarOrdenDespachoDto) {
+    return this.service.cerrar(user, id, dto);
   }
 
   @Get(':id/remision-canales')

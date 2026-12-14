@@ -42,7 +42,12 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
     { accion: 'eliminar', label: 'Eliminar etiquetas pendientes y limpiar canastillas vacías' },
     { accion: 'cerrar', label: 'Cerrar canastillas abiertas con piezas (como la estación)' },
   ],
-  '/despacho/editar': [{ accion: 'reabrir', label: 'Reabrir órdenes de despacho alistadas' }],
+  '/despacho/editar': [
+    { accion: 'reabrir', label: 'Reabrir órdenes de despacho alistadas' },
+    { accion: 'cerrar', label: 'Cerrar (alistar) órdenes de despacho sin pasar por la estación' },
+    { accion: 'anular', label: 'Anular órdenes de despacho sin registros' },
+    { accion: 'programar', label: 'Cambiar la fecha de proceso (ayer / hoy / mañana)' },
+  ],
   '/despacho/registrar': [
     { accion: 'lote', label: 'Registrar varias órdenes de una vez (una por tienda)' },
     { accion: 'programar', label: 'Registrar órdenes para mañana' },

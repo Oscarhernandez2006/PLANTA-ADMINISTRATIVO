@@ -249,7 +249,7 @@ export function GuiasTransportePage() {
 const opcionOrden = (o: OrdenSinGuia) => `DC${o.dc} · ${TIPO_DESPACHO[o.tipo].corto} · ${o.cliente}${o.destino ? ` · ${o.destino}` : ''} · ${fmtEntero(o.empaques)} ${o.tipo === 'posta' ? 'empaques' : 'canales'} · alistada ${fmtHora(o.cerradaAt)}`;
 
 /** Agregar guía: vehículo + orden de despacho alistada (y sus tiendas si va por remisiones). */
-function AgregarGuiaDialog({ abierto, ordenInicial, onCerrar, onCreada }: { abierto: boolean; ordenInicial?: string | null; onCerrar: () => void; onCreada: (g: GuiaTransporte) => void }) {
+export function AgregarGuiaDialog({ abierto, ordenInicial, onCerrar, onCreada }: { abierto: boolean; ordenInicial?: string | null; onCerrar: () => void; onCreada: (g: GuiaTransporte) => void }) {
   const candidatos = useCandidatosGuia(abierto);
   const crear = useCrearGuia();
   const [ordenId, setOrdenId] = useState('');

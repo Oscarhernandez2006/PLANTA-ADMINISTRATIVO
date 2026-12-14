@@ -142,7 +142,8 @@ export function DetalleDCPage() {
   );
 }
 
-function Ficha({ o, imprimir, generando }: { o: DetalleOrdenDC; imprimir: () => void; generando: boolean }) {
+/** Ficha 2.0 de la orden; también la usa Editar información encima del formulario. */
+export function Ficha({ o, imprimir, generando, compacta }: { o: DetalleOrdenDC; imprimir: () => void; generando: boolean; compacta?: boolean }) {
   const t = TIPO_DESPACHO[o.tipo];
   const r = o.registrado;
   const c = o.contenido;
@@ -322,7 +323,7 @@ function Ficha({ o, imprimir, generando }: { o: DetalleOrdenDC; imprimir: () => 
         </Card>
       )}
 
-      {(o.personal.length > 0 || o.linea.length > 0) && (
+      {!compacta && (o.personal.length > 0 || o.linea.length > 0) && (
         <div className="grid gap-4 lg:grid-cols-[1fr_2fr]">
           {o.personal.length > 0 && (
             <Card className="overflow-hidden">

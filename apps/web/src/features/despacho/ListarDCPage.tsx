@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Ban, CalendarDays, FileSpreadsheet, FileText, Filter, ListOrdered, LoaderCircle, MessageCircle, RefreshCw, Search, SquarePen, Truck, Users } from 'lucide-react';
+import { Ban, CalendarDays, FileSpreadsheet, FileText, Filter, ListOrdered, LoaderCircle, MessageCircle, PackageCheck, RefreshCw, Search, SquarePen, Truck, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
+import { ConfirmarPinDialog } from '@/components/ui/confirmar-pin-dialog';
 import { Input, Select } from '@/components/ui/input';
 import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn, plantToday } from '@/lib/utils';
+import { usePuede } from '@/lib/permisos';
+import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { useAuth } from '@/features/auth/auth-context';
 import { botonIcono, fmtFecha } from '@/features/ordenes-beneficio/campos';
@@ -15,7 +18,7 @@ import type { HojaSacrificio } from '@/features/informes/sacrificio-excel';
 import { VistaHoja } from '@/features/informes/VistaHoja';
 import { duracionMin } from './informe-canal-fria-export';
 import { ESTADO_REAL_ORDEN, generarListadoOrdenesExcel, generarListadoOrdenesPdf, textoWhatsAppOrdenes } from './listar-dc-export';
-import { filtroValido, TIPO_DESPACHO, useOrdenesDespacho, type EstadoRealDC, type FiltroOrdenes, type ListaOrdenesDC, type TipoDespacho } from './ordenes-api';
+import { filtroValido, TIPO_DESPACHO, useLoteOrdenesDC, useOrdenesDespacho, type EstadoRealDC, type FiltroOrdenes, type ListaOrdenesDC, type ResultadoLoteDC, type TipoDespacho } from './ordenes-api';
 
 /* 08A Despacho → 08.1 Listar / 08.3 Editar información (lista) 2.0: la "Lista de órdenes de
  * despacho" de FrigoAPP (DC No., tipo, cliente, destino, fecha, registrado, guía, estado) con
@@ -29,13 +32,15 @@ const inicioMes = () => `${plantToday().slice(0, 7)}-01`;
 const fechaHoraLocal = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 
 type Pestana = 'ordenes' | 'dias' | 'consolidado' | 'anuladas';
-type FiltroEstado = 'todas' | 'abiertas' | 'sin_guia' | 'avisos' | 'desfasadas';
-const FILTROS_ESTADO: { id: FiltroEstado; texto: string }[] = [
+type FiltroEstado = 'todas' | 'abiertas' | 'sin_guia' | 'avisos' | 'desfasadas' | 'pendientes_cierre' | 'vacias';
+const FILTROS_ESTADO: { id: FiltroEstado; texto: string; soloEditar?: boolean }[] = [
   { id: 'todas', texto: 'Todas' },
   { id: 'abiertas', texto: 'Abiertas' },
   { id: 'sin_guia', texto: 'Sin guía' },
   { id: 'avisos', texto: 'Con aviso' },
   { id: 'desfasadas', texto: 'Registro desfasado' },
+  { id: 'pendientes_cierre', texto: 'Pendientes de cierre', soloEditar: true },
+  { id: 'vacias', texto: 'Vacías > 6 h', soloEditar: true },
 ];
 const TIPO_CHIP: Record<TipoDespacho, string> = { caliente: 'bg-orange-100 text-orange-800', frio: 'bg-sky-100 text-sky-800', posta: 'bg-violet-100 text-violet-800' };
 
@@ -76,6 +81,13 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
   const [dia, setDia] = useState<string | null>(params.get('dia'));
   const [buscar, setBuscar] = useState('');
   const { data, isLoading, isFetching, isError, refetch } = useOrdenesDespacho(filtro, para);
+  const puede = usePuede('/despacho/editar');
+  const [seleccion, setSeleccion] = useState<string[]>([]);
+  const [lote, setLote] = useState<'cerrar' | 'anular' | null>(null);
+  const [resultadoLote, setResultadoLote] = useState<ResultadoLoteDC | null>(null);
+  const cerrarLote = useLoteOrdenesDC('cerrar');
+  const anularLote = useLoteOrdenesDC('anular');
+  const anuladaParam = params.get('anulada');
   useEffect(() => {
     const p = new URLSearchParams();
     p.set('desde', filtro.desde);
@@ -97,10 +109,12 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
       if (estado === 'sin_guia' && f.estadoReal !== 'alistada_sin_guia') return false;
       if (estado === 'avisos' && !f.avisos.length) return false;
       if (estado === 'desfasadas' && !f.registroDesfasado) return false;
+      if (estado === 'pendientes_cierre' && !(f.estadoReal === 'en_alistamiento' && f.fecha < (data?.hoy ?? ''))) return false;
+      if (estado === 'vacias' && !(f.estadoReal === 'abierta_vacia' && Date.now() - Date.parse(f.creadaAt) > 6 * 3_600_000)) return false;
       if (q && !`dc${f.dc} ${f.cliente} ${f.destino ?? ''} ${f.guia ?? ''} ${f.guiaPlaca ?? ''} ${f.guiaConductor ?? ''} ${f.creadaPor}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [todas, estado, buscar, dia]);
+  }, [todas, estado, buscar, dia, data?.hoy]);
   const rangoInvalido = borrador.desde > borrador.hasta;
   const puedeFiltrar = filtroValido(borrador);
   const tot = filas.reduce((s, f) => ({ empaques: s.empaques + f.empaques, kg: s.kg + f.kg }), { empaques: 0, kg: 0 });
@@ -153,6 +167,71 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
   return (
     <div className="flex flex-col gap-5">
       <VisorPdf documento={documento} cargando={generando} titulo={documento?.titulo ?? 'Generando…'} contenido={documento?.hoja ? <VistaHoja hoja={documento.hoja} /> : undefined} onCerrar={cerrarDocumento} />
+      <ConfirmarPinDialog
+        abierto={lote === 'cerrar'}
+        titulo={`Cerrar (alistar) ${seleccion.length} ${seleccion.length === 1 ? 'orden' : 'órdenes'}`}
+        descripcion={`${seleccion.map((id) => `DC${todas.find((f) => f.id === id)?.dc ?? '?'}`).join(', ')}. Quedan alistadas como si la estación las hubiera cerrado (salen de inventario, se genera la remisión); las canales sin peso en frío salen con el peso caliente. Las que no cumplan las reglas (arrumes abiertos, inactivas, sin registros) se reportan sin cerrar.`}
+        accion="Cerrar órdenes"
+        motivo={{ etiqueta: 'Motivo (opcional)', placeholder: 'Ej.: cierre de la jornada; la estación no las cerró' }}
+        onCerrar={() => setLote(null)}
+        onConfirmar={async (pin, motivo) => {
+          try {
+            const r = await cerrarLote.mutateAsync({ ids: seleccion, pin, motivo: motivo || undefined });
+            setResultadoLote(r);
+            setSeleccion([]);
+            return null;
+          } catch (err) {
+            return mensajeError(err, 'No se pudieron cerrar las órdenes.');
+          }
+        }}
+      />
+      <ConfirmarPinDialog
+        abierto={lote === 'anular'}
+        titulo={`Anular ${seleccion.length} ${seleccion.length === 1 ? 'orden vacía' : 'órdenes vacías'}`}
+        descripcion={`${seleccion.map((id) => `DC${todas.find((f) => f.id === id)?.dc ?? '?'}`).join(', ')}. Solo se anulan las que no tienen registros ni pre-órdenes; el número no se reutiliza y quedan en "Anuladas" con el motivo.`}
+        accion="Anular"
+        destructiva
+        motivo={{ placeholder: 'Ej.: se abrieron por error / quedaron sin usar' }}
+        onCerrar={() => setLote(null)}
+        onConfirmar={async (pin, motivo) => {
+          try {
+            const r = await anularLote.mutateAsync({ ids: seleccion, pin, motivo });
+            setResultadoLote(r);
+            setSeleccion([]);
+            return null;
+          } catch (err) {
+            return mensajeError(err, 'No se pudieron anular las órdenes.');
+          }
+        }}
+      />
+      {anuladaParam && (
+        <Card role="status" className="flex items-center gap-2 border-primary/30 bg-primary/5 px-4 py-2 text-sm">
+          <Ban className="size-4 text-muted-foreground" /> La DC{anuladaParam} quedó anulada: la encuentras en la pestaña Anuladas.
+          <button type="button" onClick={() => setParams((p) => { p.delete('anulada'); return p; }, { replace: true })} className="ml-auto text-xs text-muted-foreground underline-offset-2 hover:underline">
+            Cerrar
+          </button>
+        </Card>
+      )}
+      {resultadoLote && (
+        <Card role="status" className={cn('px-4 py-3 text-sm', resultadoLote.errores.length ? 'border-amber-300 bg-amber-50' : 'border-primary/30 bg-primary/5')}>
+          <p>
+            {resultadoLote.ok.length ? `${resultadoLote.ok.length} ${resultadoLote.ok.length === 1 ? 'orden procesada' : 'órdenes procesadas'}: ${resultadoLote.ok.map((x) => `DC${x.dc}`).join(', ')}.` : 'Ninguna orden se procesó.'}
+            {resultadoLote.errores.length > 0 && ` ${resultadoLote.errores.length} con error:`}
+          </p>
+          {resultadoLote.errores.length > 0 && (
+            <ul className="mt-1 list-disc pl-5 text-xs text-amber-900">
+              {resultadoLote.errores.map((x) => (
+                <li key={x.id}>
+                  {x.dc != null ? `DC${x.dc}` : x.id}: {x.error}
+                </li>
+              ))}
+            </ul>
+          )}
+          <button type="button" onClick={() => setResultadoLote(null)} className="mt-1 text-xs text-muted-foreground underline-offset-2 hover:underline">
+            Cerrar
+          </button>
+        </Card>
+      )}
       <header className="flex flex-wrap items-end gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-1 items-center gap-3 sm:flex-none">
           <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">{editar ? <SquarePen className="size-6" /> : <ListOrdered className="size-6" />}</span>
@@ -261,11 +340,29 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
       {pestana === 'ordenes' && (
         <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center gap-1 border-b border-border px-3 py-2">
-            {FILTROS_ESTADO.map((f) => (
+            {FILTROS_ESTADO.filter((f) => editar || !f.soloEditar).map((f) => (
               <button key={f.id} type="button" onClick={() => setEstado(f.id)} className={cn('rounded-full px-2.5 py-1 text-xs font-medium', estado === f.id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:text-foreground')}>
                 {f.texto}
               </button>
             ))}
+            {editar && seleccion.length > 0 && (
+              <span className="ml-auto flex flex-wrap items-center gap-1">
+                <span className="text-xs text-muted-foreground">{seleccion.length} marcadas</span>
+                {puede('cerrar') && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setLote('cerrar')} className="h-7 border-emerald-300 text-emerald-800 hover:bg-emerald-50">
+                    <PackageCheck /> Cerrar
+                  </Button>
+                )}
+                {puede('anular') && (
+                  <Button type="button" size="sm" variant="outline" onClick={() => setLote('anular')} className="h-7 border-red-200 text-red-700 hover:bg-red-50">
+                    <Ban /> Anular vacías
+                  </Button>
+                )}
+                <button type="button" onClick={() => setSeleccion([])} className="text-xs text-muted-foreground underline-offset-2 hover:underline">
+                  Quitar
+                </button>
+              </span>
+            )}
             {dia && (
               <button type="button" onClick={() => setDia(null)} className="ml-2 inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-1 text-xs font-medium text-sky-800" title="Quitar el filtro de día">
                 <CalendarDays className="size-3" /> {fmtFecha(dia)} ×
@@ -299,6 +396,11 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
               <table className="w-full text-sm">
                 <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
                   <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
+                    {editar && (
+                      <th className="w-8">
+                        <input type="checkbox" aria-label="Marcar todas las abiertas" className="size-4 accent-primary" checked={filas.some((f) => f.estado === 'activo') && filas.filter((f) => f.estado === 'activo').every((f) => seleccion.includes(f.id))} onChange={(ev) => setSeleccion(ev.target.checked ? filas.filter((f) => f.estado === 'activo').map((f) => f.id) : [])} />
+                      </th>
+                    )}
                     <th>DC No.</th>
                     <th>Tipo</th>
                     <th>Cliente</th>
@@ -314,7 +416,12 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {filas.map((f) => (
-                    <tr key={f.id} className="tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2">
+                    <tr key={f.id} className={cn('tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2', seleccion.includes(f.id) && 'bg-primary/5')}>
+                      {editar && (
+                        <td>
+                          <input type="checkbox" aria-label={`Marcar DC${f.dc}`} className="size-4 accent-primary" disabled={f.estado !== 'activo'} title={f.estado !== 'activo' ? 'Solo se marcan órdenes abiertas' : f.empaques ? 'Cerrar en lote' : 'Anular en lote (vacía)'} checked={seleccion.includes(f.id)} onChange={(ev) => setSeleccion(ev.target.checked ? [...seleccion, f.id] : seleccion.filter((x) => x !== f.id))} />
+                        </td>
+                      )}
                       <td className="font-semibold">
                         <Link to={`${ruta}/${f.id}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           DC{f.dc}
@@ -373,7 +480,7 @@ function ListaBase({ para }: { para: 'listar' | 'editar' }) {
                 </tbody>
                 <tfoot className="bg-muted/30 text-xs font-semibold">
                   <tr className="[&>td]:px-3 [&>td]:py-2">
-                    <td colSpan={5}>
+                    <td colSpan={editar ? 6 : 5}>
                       {fmtEntero(filas.length)} {filas.length === 1 ? 'orden' : 'órdenes'}
                       {filas.length !== todas.length && <span className="font-normal text-muted-foreground"> de {fmtEntero(todas.length)}</span>}
                     </td>
