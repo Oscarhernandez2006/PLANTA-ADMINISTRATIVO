@@ -131,6 +131,8 @@ export interface ResumenJornada {
   /** Alertas generadas por el motor de reglas del servidor, ordenadas por nivel. */
   alertas: { id: string; nivel: 'critica' | 'atencion' | 'info' | 'bien'; proceso: 'planta' | 'beneficio' | 'desposte' | 'despacho'; titulo: string; detalle: string; ruta?: string }[];
   pendientes: { tipo: 'OP' | 'OT' | 'DC'; numero: number; detalle?: string; cliente: string; dias: number; ruta: string }[];
+  /** Despacho de hoy (Listar DC 2.0): órdenes por tipo, abiertas, alistadas sin guía y registros desfasados. */
+  despachoHoy?: { fecha: string; ordenes: number; abiertas: number; alistadas: number; sinGuia: number; desfasadas: number; empaques: number; kg: number; porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> };
   estaciones: {
     total: number;
     encendidas: number;

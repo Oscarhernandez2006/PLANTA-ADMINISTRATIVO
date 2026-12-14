@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { CalendarDays, ChevronLeft, ChevronRight, LoaderCircle, RefreshCw, Truck, Wifi, WifiOff } from 'lucide-react';
 import {
   Bar,
@@ -946,6 +947,16 @@ function OrdenesDespachoJornada({ r }: { r: ResumenJornada }) {
         </div>
       ) : (
         <SinDatos texto="Sin órdenes de despacho en esta jornada." />
+      )}
+      {r.despachoHoy && r.despachoHoy.ordenes > 0 && (r.despachoHoy.sinGuia > 0 || r.despachoHoy.desfasadas > 0 || r.despachoHoy.abiertas > 0) && (
+        <p className="mt-2 border-t border-border pt-2 text-xs text-muted-foreground">
+          {r.despachoHoy.abiertas > 0 && `  · `}
+          {r.despachoHoy.sinGuia > 0 && `  · `}
+          {r.despachoHoy.desfasadas > 0 && ` con fecha de registro de ayer · `}
+          <Link to="/despacho/listar" className="font-medium text-primary underline-offset-2 hover:underline">
+            Ver en Listar órdenes de despacho
+          </Link>
+        </p>
       )}
     </Seccion>
   );

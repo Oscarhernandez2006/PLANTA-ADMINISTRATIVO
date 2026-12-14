@@ -4,6 +4,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { asegurarAccion } from '../../common/auth/acciones';
+import { idsFantasma, nombreVisible, ROL_FANTASMA } from '../../common/fantasma';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
 import type { CrearOrdenDespachoDto, EditarOrdenDespachoDto } from './dto/despacho.dto';
 
@@ -34,39 +35,94 @@ export const codigoRemision = (dcNumber: number, guia: GuiaNumero | null, tienda
   [`DC${dcNumber}`, guia ? codigoGuia(guia) : null, tienda != null ? `T${String(tienda).padStart(2, '0')}` : null].filter(Boolean).join('-');
 export const nombreTienda = (t: { tiendaCodigo: string | null; tiendaNombre: string | null }) => [t.tiendaCodigo, t.tiendaNombre].filter(Boolean).join(' - ') || null;
 
+type Aviso = { texto: string; grave: boolean };
+export type EstadoRealDC = 'abierta_vacia' | 'en_alistamiento' | 'alistada_sin_guia' | 'alistada' | 'inactiva';
+const min = (a: Date | null | undefined, b: Date | null | undefined) => (a && b ? Math.round((b.getTime() - a.getTime()) / 60_000) : null);
+
+/** Estado real, avisos y tiempos de una DC a partir de su cabecera y sus lecturas (cualquier tipo). */
+function evaluarDC(o: { estado: string; tipo: string; fecha: string; fechaRegistro: string; creadaDia: string; creadaAt: Date; cerradaAt: Date | null; primera: Date | null; ultima: Date | null; empaques: number; sinGuia: number }, hoy: string) {
+  const horasAbierta = (Date.now() - o.creadaAt.getTime()) / 3_600_000;
+  const estadoReal: EstadoRealDC = o.estado === 'inactivo' ? 'inactiva' : o.estado === 'activo' ? (o.empaques ? 'en_alistamiento' : 'abierta_vacia') : o.sinGuia > 0 ? 'alistada_sin_guia' : 'alistada';
+  // Registro "desfasado": la estación la creó pasada la medianoche y guardó la fecha de registro del día anterior.
+  const registroDesfasado = o.fechaRegistro !== o.fecha && o.creadaDia === o.fecha;
+  const programada = o.fechaRegistro !== o.fecha && !registroDesfasado && o.fecha > o.fechaRegistro;
+  const tiempos = {
+    creadaAt: o.creadaAt.toISOString(),
+    primera: o.primera?.toISOString() ?? null,
+    ultima: o.ultima?.toISOString() ?? null,
+    cerradaAt: o.cerradaAt?.toISOString() ?? null,
+    esperaMin: min(o.creadaAt, o.primera),
+    minutosAlistamiento: min(o.primera, o.ultima),
+    minutosTotal: min(o.creadaAt, o.cerradaAt),
+    minutosHastaGuia: null as number | null,
+    empaquesHora: null as number | null,
+  };
+  const dur = tiempos.minutosAlistamiento;
+  if (dur && o.empaques > 1) tiempos.empaquesHora = Math.round((o.empaques / dur) * 60 * 10) / 10;
+  const avisos: Aviso[] = [];
+  if (estadoReal === 'abierta_vacia' && horasAbierta > 6) avisos.push({ texto: `Abierta sin ningún registro hace ${horasAbierta < 48 ? `${Math.round(horasAbierta)} h` : `${Math.floor(horasAbierta / 24)} días`}.`, grave: horasAbierta > 48 });
+  if (estadoReal === 'en_alistamiento' && o.fecha < hoy) avisos.push({ texto: 'Sigue abierta con registros de un día anterior: falta cerrarla en la estación.', grave: true });
+  if (estadoReal === 'alistada_sin_guia') avisos.push({ texto: `Alistada sin guía de transporte${o.sinGuia > 1 ? ` (${o.sinGuia} remisiones)` : ''}.`, grave: false });
+  if (estadoReal === 'inactiva' && o.empaques) avisos.push({ texto: `Inactiva con ${o.empaques} registros: no se ve en la estación.`, grave: false });
+  if (registroDesfasado) avisos.push({ texto: `Fecha de registro ${o.fechaRegistro} distinta a la de proceso: la estación la creó pasada la medianoche.`, grave: false });
+  if (tiempos.esperaMin != null && tiempos.esperaMin > 240) avisos.push({ texto: `Pasaron ${Math.floor(tiempos.esperaMin / 60)} h entre registrarla y el primer empaque.`, grave: false });
+  if (tiempos.minutosTotal != null && tiempos.minutosTotal > 24 * 60) avisos.push({ texto: `Tardó ${Math.floor(tiempos.minutosTotal / 60)} h entre registrarla y cerrarla.`, grave: false });
+  return { estadoReal, avisos, tiempos, registroDesfasado, programada };
+}
+
 @Injectable()
 export class OrdenesDespachoService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Lista de órdenes de despacho (DC No., tipo, cliente, destino, fecha, empaques, kg, guía, estado). */
+  /* ───────────────────────── listar 2.0 ───────────────────────── */
+
+  /**
+   * Lista de órdenes de despacho con estado real, avisos, tiempos y personal; más el resumen del
+   * rango, la vista por día, el consolidado cliente × tipo, las DC anuladas y los saltos de
+   * numeración.
+   */
   async listar(ctx: AuthContext, desdeParam?: string, hastaParam?: string, cliente?: string, tipo?: string, modulo = MODULO_DESPACHO_LISTAR) {
     await asegurarModulo(this.prisma, ctx, modulo);
     if ((desdeParam != null && !esFecha(desdeParam)) || (hastaParam != null && !esFecha(hastaParam))) throw new BadRequestException('Las fechas deben tener el formato AAAA-MM-DD.');
     const desde = desdeParam ?? plantToday();
     const hasta = hastaParam ?? desde;
     if (desde > hasta) throw new BadRequestException('La fecha inicial no puede ser mayor que la final.');
+    const hoy = plantToday();
     const filtroCliente = cliente?.trim() || null;
     const filtroTipo = tipo && ['caliente', 'frio', 'posta'].includes(tipo) ? tipo : null;
-    const [filas, clientes] = await Promise.all([
+    const [filas, clientes, anuladasRaw, operariosRaw] = await Promise.all([
       this.prisma.$queryRaw<Record<string, unknown>[]>`
-        select dc.id, dc.dc_number, dc.tipo::text tipo, dc.registration_date, dc.process_date, dc.status::text status, dc.cerrada_at,
+        select dc.id, dc.dc_number, dc.tipo::text tipo, dc.registration_date, dc.process_date, dc.status::text status, dc.cerrada_at, dc.created_at,
+               (dc.created_at at time zone 'America/Bogota')::date creada_dia,
                c.concepto cliente, c.nit, t.codigo tienda_codigo, t.nombre tienda_nombre, pe.razon_social punto_envio,
-               g.numero guia_numero, g.codigo guia_codigo, u.full_name creada_por,
+               g.numero guia_numero, g.codigo guia_codigo, g.placa guia_placa, g.conductor guia_conductor, g.created_at guia_at,
+               u.full_name creada_por, u.role creada_rol,
                (select count(*) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id)::int canales,
                (select count(*) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id)::int productos,
                (select count(*) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id)::int recibidas,
                (select coalesce(sum(coalesce(i.despacho_kg, i.peso_caliente_kg)), 0) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id)::float canales_kg,
                (select coalesce(sum(p.neto_kg), 0) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id)::float productos_kg,
+               (select coalesce(sum(p.unds), 0) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id)::int productos_unds,
                (select coalesce(sum(coalesce(r.despacho_kg, r.peso_kg)), 0) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id)::float recibidas_kg,
                (select count(*) from picking k where k.canal_dispatch_order_id = dc.id and k.remision_numero is not null)::int remisiones,
                (select count(*) from picking k where k.canal_dispatch_order_id = dc.id and k.remision_numero is not null and k.guia_transporte_id is not null)::int remisiones_con_guia,
-               (select string_agg(distinct coalesce(gk.codigo, 'GM' || gk.numero), ', ') from picking k join guia_transporte gk on gk.id = k.guia_transporte_id where k.canal_dispatch_order_id = dc.id and gk.deleted_at is null) guias_tiendas
+               (select string_agg(distinct coalesce(gk.codigo, 'GM' || gk.numero), ', ') from picking k join guia_transporte gk on gk.id = k.guia_transporte_id where k.canal_dispatch_order_id = dc.id and gk.deleted_at is null) guias_tiendas,
+               m.primera, m.ultima, m.operarios,
+               (select count(*) from arrume a where a.canal_dispatch_order_id = dc.id)::int arrumes
         from canal_dispatch_order dc
         join cliente c on c.id = dc.cliente_id
         left join cliente_tienda t on t.id = dc.tienda_id
         left join punto_envio pe on pe.id = dc.punto_envio_id
         left join guia_transporte g on g.id = dc.guia_transporte_id and g.deleted_at is null
         join app_user u on u.id = dc.created_by
+        left join lateral (
+          select min(x.at) primera, max(x.at) ultima, count(distinct x.usuario) filter (where ux.role::text is distinct from ${ROL_FANTASMA}::text)::int operarios
+          from (
+            select i.created_at at, i.created_by usuario from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id
+            union all select p.created_at, p.created_by from dispatch_product_item p where p.canal_dispatch_order_id = dc.id
+            union all select coalesce(r.despachado_at, r.created_at), coalesce(r.despachado_by, r.created_by) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id
+          ) x left join app_user ux on ux.id = x.usuario
+        ) m on true
         where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null
           and dc.process_date between ${plantDateOnly(desde)} and ${plantDateOnly(hasta)}
           and (${filtroCliente}::text is null or c.concepto = ${filtroCliente})
@@ -75,69 +131,235 @@ export class OrdenesDespachoService {
       this.prisma.$queryRaw<{ cliente: string }[]>`
         select distinct c.concepto cliente from canal_dispatch_order dc join cliente c on c.id = dc.cliente_id
         where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null order by 1`,
+      // Anuladas (eliminadas) del rango: explican los saltos del consecutivo.
+      this.prisma.$queryRaw<{ id: string; dc_number: number; tipo: string; status: string; process_date: Date; created_at: Date; deleted_at: Date; cliente: string; creada_por: string; creada_rol: string | null; registros: number }[]>`
+        select dc.id, dc.dc_number, dc.tipo::text tipo, dc.status::text status, dc.process_date, dc.created_at, dc.deleted_at, c.concepto cliente, u.full_name creada_por, u.role creada_rol,
+               ((select count(*) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select count(*) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select count(*) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::int registros
+        from canal_dispatch_order dc join cliente c on c.id = dc.cliente_id join app_user u on u.id = dc.created_by
+        where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is not null
+          and dc.process_date between ${plantDateOnly(desde)} and ${plantDateOnly(hasta)}
+          and (${filtroCliente}::text is null or c.concepto = ${filtroCliente})
+          and (${filtroTipo}::text is null or dc.tipo::text = ${filtroTipo})
+        order by dc.dc_number desc`,
+      // Personal de la estación en el rango: quién leyó cuántos empaques en cuántas órdenes.
+      this.prisma.$queryRaw<{ id: string; nombre: string; ordenes: number; empaques: number; kg: number }[]>`
+        select x.usuario id, ux.full_name nombre, count(distinct x.dc)::int ordenes, count(*)::int empaques, coalesce(sum(x.kg), 0)::float kg
+        from (
+          select i.created_by usuario, i.canal_dispatch_order_id dc, coalesce(i.despacho_kg, i.peso_caliente_kg) kg from canal_dispatch_order_item i
+          union all select p.created_by, p.canal_dispatch_order_id, p.neto_kg from dispatch_product_item p
+          union all select coalesce(r.despachado_by, r.created_by), r.canal_dispatch_order_id, coalesce(r.despacho_kg, r.peso_kg) from canal_receipt_item r where r.canal_dispatch_order_id is not null
+        ) x
+        join canal_dispatch_order dc on dc.id = x.dc join cliente c on c.id = dc.cliente_id join app_user ux on ux.id = x.usuario
+        where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null
+          and dc.process_date between ${plantDateOnly(desde)} and ${plantDateOnly(hasta)}
+          and (${filtroCliente}::text is null or c.concepto = ${filtroCliente})
+          and (${filtroTipo}::text is null or dc.tipo::text = ${filtroTipo})
+          and ux.role::text is distinct from ${ROL_FANTASMA}::text
+        group by x.usuario, ux.full_name order by 4 desc`,
     ]);
+    const filasOut = filas.map((f) => {
+      const remisiones = num(f.remisiones);
+      const estado = String(f.status) as DispatchOrderStatus;
+      const guiaDC = f.guia_numero != null ? codigoGuia({ numero: num(f.guia_numero), codigo: f.guia_codigo ? String(f.guia_codigo) : null }) : null;
+      const empaques = num(f.canales) + num(f.productos) + num(f.recibidas);
+      const sinGuia = estado !== 'facturado' ? 0 : remisiones ? remisiones - num(f.remisiones_con_guia) : guiaDC ? 0 : 1;
+      const creadaAt = f.created_at as Date;
+      const fecha = d(f.process_date as Date);
+      const fechaRegistro = d(f.registration_date as Date);
+      const creadaDia = d(f.creada_dia as Date);
+      const cerradaAt = (f.cerrada_at as Date | null) ?? null;
+      const primera = (f.primera as Date | null) ?? null;
+      const ultima = (f.ultima as Date | null) ?? null;
+      const ev = evaluarDC({ estado, fecha, fechaRegistro, creadaDia, creadaAt, cerradaAt, primera, ultima, empaques, sinGuia, tipo: String(f.tipo) }, hoy);
+      const hastaGuia = min(cerradaAt, (f.guia_at as Date | null) ?? null);
+      ev.tiempos.minutosHastaGuia = hastaGuia == null ? null : Math.max(0, hastaGuia);
+      return {
+        id: String(f.id),
+        dc: num(f.dc_number),
+        tipo: String(f.tipo) as 'caliente' | 'frio' | 'posta',
+        fechaRegistro,
+        fecha,
+        cliente: String(f.cliente),
+        clienteNit: f.nit ? String(f.nit) : null,
+        tienda: f.tienda_codigo ? `${f.tienda_codigo} - ${f.tienda_nombre}` : null,
+        destino: f.punto_envio ? String(f.punto_envio) : f.tienda_codigo ? `${f.tienda_codigo} - ${f.tienda_nombre}` : null,
+        estado,
+        cerradaAt: cerradaAt?.toISOString() ?? null,
+        creadaAt: creadaAt.toISOString(),
+        creadaPor: nombreVisible({ fullName: String(f.creada_por), role: (f.creada_rol as string | null) ?? null }),
+        empaques,
+        unds: String(f.tipo) === 'posta' ? num(f.productos_unds) : empaques,
+        canales: num(f.canales),
+        productos: num(f.productos),
+        recibidas: num(f.recibidas),
+        kg: r2(num(f.canales_kg) + num(f.productos_kg) + num(f.recibidas_kg)),
+        arrumes: num(f.arrumes),
+        operarios: num(f.operarios),
+        /** Guía(s) de la orden: la propia o las de sus remisiones por tienda. */
+        guia: guiaDC ?? (f.guias_tiendas ? String(f.guias_tiendas) : null),
+        guiaPlaca: f.guia_placa ? String(f.guia_placa) : null,
+        guiaConductor: f.guia_conductor ? String(f.guia_conductor) : null,
+        remisiones: remisiones || (estado === 'facturado' ? 1 : 0),
+        /** Remisiones alistadas que todavía no tienen guía de transporte. */
+        sinGuia,
+        ...ev,
+      };
+    });
+    const anuladas = anuladasRaw.map((a) => ({
+      id: a.id,
+      dc: Number(a.dc_number),
+      tipo: a.tipo as 'caliente' | 'frio' | 'posta',
+      estado: a.status as DispatchOrderStatus,
+      fecha: d(a.process_date),
+      creadaAt: a.created_at.toISOString(),
+      anuladaAt: a.deleted_at.toISOString(),
+      cliente: a.cliente,
+      creadaPor: nombreVisible({ fullName: a.creada_por, role: a.creada_rol }),
+      registros: Number(a.registros),
+    }));
+    // Saltos: números entre el menor y el mayor del rango que no están ni activos ni anulados (otro rango o tipo filtrado).
+    const presentes = new Set([...filasOut.map((f) => f.dc), ...anuladas.map((a) => a.dc)]);
+    const todosNums = [...presentes];
+    const saltos: number[] = [];
+    if (!filtroCliente && !filtroTipo && todosNums.length) {
+      const min = Math.min(...todosNums);
+      const max = Math.max(...todosNums);
+      for (let n = min; n <= max; n++) if (!presentes.has(n)) saltos.push(n);
+    }
+    const porTipo = (xs: typeof filasOut) => {
+      const o: Record<'caliente' | 'frio' | 'posta', { ordenes: number; empaques: number; kg: number }> = { caliente: { ordenes: 0, empaques: 0, kg: 0 }, frio: { ordenes: 0, empaques: 0, kg: 0 }, posta: { ordenes: 0, empaques: 0, kg: 0 } };
+      for (const f of xs) {
+        o[f.tipo].ordenes++;
+        o[f.tipo].empaques += f.empaques;
+        o[f.tipo].kg = r2(o[f.tipo].kg + f.kg);
+      }
+      return o;
+    };
+    const prom = (xs: (number | null)[]) => {
+      const v = xs.filter((x): x is number => x != null);
+      return v.length ? Math.round(v.reduce((s, x) => s + x, 0) / v.length) : null;
+    };
+    const max = (xs: (number | null)[]) => {
+      const v = xs.filter((x): x is number => x != null);
+      return v.length ? Math.max(...v) : null;
+    };
+    const porDiaMap = new Map<string, typeof filasOut>();
+    for (const f of filasOut) (porDiaMap.get(f.fecha) ?? porDiaMap.set(f.fecha, []).get(f.fecha)!).push(f);
+    const porClienteTipoMap = new Map<string, typeof filasOut>();
+    for (const f of filasOut) {
+      const k = `${f.cliente}|${f.tipo}`;
+      (porClienteTipoMap.get(k) ?? porClienteTipoMap.set(k, []).get(k)!).push(f);
+    }
     return {
       desde,
       hasta,
+      hoy,
       cliente: filtroCliente,
       tipo: filtroTipo,
       clientes: clientes.map((c) => c.cliente),
-      filas: filas.map((f) => {
-        const remisiones = num(f.remisiones);
-        const guiaDC = f.guia_numero != null ? codigoGuia({ numero: num(f.guia_numero), codigo: f.guia_codigo ? String(f.guia_codigo) : null }) : null;
-        return {
-          id: String(f.id),
-          dc: num(f.dc_number),
-          tipo: String(f.tipo) as 'caliente' | 'frio' | 'posta',
-          fechaRegistro: d(f.registration_date as Date),
-          fecha: d(f.process_date as Date),
-          cliente: String(f.cliente),
-          clienteNit: f.nit ? String(f.nit) : null,
-          tienda: f.tienda_codigo ? `${f.tienda_codigo} - ${f.tienda_nombre}` : null,
-          destino: f.punto_envio ? String(f.punto_envio) : f.tienda_codigo ? `${f.tienda_codigo} - ${f.tienda_nombre}` : null,
-          estado: String(f.status) as DispatchOrderStatus,
-          cerradaAt: f.cerrada_at ? (f.cerrada_at as Date).toISOString() : null,
-          creadaPor: String(f.creada_por),
-          empaques: num(f.canales) + num(f.productos) + num(f.recibidas),
-          kg: r2(num(f.canales_kg) + num(f.productos_kg) + num(f.recibidas_kg)),
-          /** Guía(s) de la orden: la propia o las de sus remisiones por tienda. */
-          guia: guiaDC ?? (f.guias_tiendas ? String(f.guias_tiendas) : null),
-          remisiones: remisiones || (String(f.status) === 'facturado' ? 1 : 0),
-          /** Remisiones alistadas que todavía no tienen guía de transporte. */
-          sinGuia: String(f.status) !== 'facturado' ? 0 : remisiones ? remisiones - num(f.remisiones_con_guia) : guiaDC ? 0 : 1,
-        };
-      }),
+      filas: filasOut,
+      resumen: {
+        ordenes: filasOut.length,
+        empaques: filasOut.reduce((s, f) => s + f.empaques, 0),
+        kg: r2(filasOut.reduce((s, f) => s + f.kg, 0)),
+        porTipo: porTipo(filasOut),
+        abiertas: filasOut.filter((f) => f.estadoReal === 'abierta_vacia' || f.estadoReal === 'en_alistamiento').length,
+        sinGuia: filasOut.filter((f) => f.estadoReal === 'alistada_sin_guia').length,
+        avisos: filasOut.filter((f) => f.avisos.length).length,
+        graves: filasOut.filter((f) => f.avisos.some((a) => a.grave)).length,
+        desfasadas: filasOut.filter((f) => f.registroDesfasado).length,
+        anuladas: anuladas.length,
+        saltos: saltos.length,
+      },
+      porDia: [...porDiaMap.entries()]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .map(([fecha, xs]) => ({
+          fecha,
+          ordenes: xs.length,
+          empaques: xs.reduce((s, f) => s + f.empaques, 0),
+          kg: r2(xs.reduce((s, f) => s + f.kg, 0)),
+          abiertas: xs.filter((f) => f.estadoReal === 'abierta_vacia' || f.estadoReal === 'en_alistamiento').length,
+          sinGuia: xs.filter((f) => f.estadoReal === 'alistada_sin_guia').length,
+          avisos: xs.filter((f) => f.avisos.length).length,
+          porTipo: porTipo(xs),
+          clientes: [...new Set(xs.map((f) => f.cliente))].length,
+          primera: xs.map((f) => f.tiempos.primera).filter((x): x is string => !!x).sort()[0] ?? null,
+          ultima: xs.map((f) => f.tiempos.ultima).filter((x): x is string => !!x).sort().reverse()[0] ?? null,
+          ordenesIds: xs.map((f) => f.id),
+        })),
+      porClienteTipo: [...porClienteTipoMap.entries()]
+        .map(([k, xs]) => ({ cliente: k.split('|')[0], tipo: k.split('|')[1] as 'caliente' | 'frio' | 'posta', ordenes: xs.length, empaques: xs.reduce((s, f) => s + f.empaques, 0), kg: r2(xs.reduce((s, f) => s + f.kg, 0)), sinGuia: xs.filter((f) => f.estadoReal === 'alistada_sin_guia').length, alistamientoProm: prom(xs.map((f) => f.tiempos.minutosAlistamiento)) }))
+        .sort((a, b) => b.kg - a.kg),
+      tiempos: {
+        alistamientoProm: prom(filasOut.map((f) => f.tiempos.minutosAlistamiento)),
+        alistamientoMax: max(filasOut.map((f) => f.tiempos.minutosAlistamiento)),
+        esperaProm: prom(filasOut.map((f) => f.tiempos.esperaMin)),
+        esperaMax: max(filasOut.map((f) => f.tiempos.esperaMin)),
+        cierreProm: prom(filasOut.map((f) => f.tiempos.minutosTotal)),
+        cierreMax: max(filasOut.map((f) => f.tiempos.minutosTotal)),
+        guiaProm: prom(filasOut.map((f) => f.tiempos.minutosHastaGuia)),
+      },
+      personal: operariosRaw.map((o) => ({ id: o.id, nombre: o.nombre, ordenes: Number(o.ordenes), empaques: Number(o.empaques), kg: r2(Number(o.kg)) })),
+      anuladas,
+      saltos,
     };
   }
 
-  /** La orden: fechas, tipo, cliente, tienda/destino, estado, qué tiene registrado y sus remisiones. */
+  /* ───────────────────────── detalle 2.0 ───────────────────────── */
+
+  /** La orden: fechas, tipo, cliente, destino, estado real y avisos, contenido según el tipo, línea de tiempo, personal y remisiones. */
   async detalle(ctx: AuthContext, id: string, modulo = MODULO_DESPACHO_LISTAR) {
     await asegurarModulo(this.prisma, ctx, modulo);
+    const hoy = plantToday();
     const o = await this.prisma.canalDispatchOrder.findFirst({
       where: { id, plantId: ctx.plantId, deletedAt: null },
       select: {
-        id: true, dcNumber: true, tipo: true, registrationDate: true, processDate: true, status: true, cerradaAt: true, createdAt: true,
+        id: true, dcNumber: true, tipo: true, registrationDate: true, processDate: true, status: true, cerradaAt: true, createdAt: true, createdById: true,
         cliente: { select: { id: true, concepto: true, nit: true } },
         tienda: { select: { id: true, codigo: true, nombre: true } },
         puntoEnvio: { select: { razonSocial: true, municipio: true } },
-        guiaTransporte: { select: { id: true, numero: true, codigo: true, placa: true, conductor: true, deletedAt: true } },
-        createdBy: { select: { fullName: true } },
+        guiaTransporte: { select: { id: true, numero: true, codigo: true, placa: true, conductor: true, deletedAt: true, createdAt: true, createdById: true, fecha: true } },
+        createdBy: { select: { fullName: true, role: true } },
         _count: { select: { items: true, productos: true, canalesRecibidas: true, pickings: true } },
         pickings: {
           orderBy: [{ remisionNumero: 'asc' }, { createdAt: 'asc' }],
           select: { id: true, ocNumero: true, tiendaCodigo: true, tiendaNombre: true, remisionNumero: true, status: true, guiaTransporte: { select: { id: true, numero: true, codigo: true, placa: true, conductor: true, deletedAt: true } }, _count: { select: { despachoItems: true } } },
         },
+        arrumes: { orderBy: { numero: 'asc' }, select: { id: true, numero: true, pesoBrutoKg: true, taraEstibaKg: true, terminadoAt: true, createdAt: true, createdById: true } },
       },
     });
     if (!o) throw new NotFoundException('La orden de despacho no existe.');
-    const [kgCanales, kgProductos, kgRecibidas] = await Promise.all([
-      this.prisma.canalDispatchOrderItem.findMany({ where: { canalDispatchOrderId: o.id }, select: { pesoCalienteKg: true, despachoKg: true } }),
-      this.prisma.dispatchProductItem.aggregate({ where: { canalDispatchOrderId: o.id }, _sum: { netoKg: true } }),
-      this.prisma.canalReceiptItem.findMany({ where: { canalDispatchOrderId: o.id }, select: { pesoKg: true, despachoKg: true } }),
+    // Lecturas de la estación (los tres tipos de empaque) para tiempos, personal y contenido.
+    const [canales, productos, recibidas] = await Promise.all([
+      this.prisma.$queryRaw<{ at: Date; usuario: string; caliente: number; frio: number | null; animal: string; lote: number; cava: string | null }[]>`
+        select i.created_at at, i.created_by usuario, i.peso_caliente_kg::float caliente, i.despacho_kg::float frio, e.id animal, ob.reference lote, cp.cava
+        from canal_dispatch_order_item i join canal_pieza cp on cp.id = i.canal_pieza_id join orden_beneficio_evento e on e.id = cp.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
+        where i.canal_dispatch_order_id = ${o.id}::uuid`,
+      this.prisma.$queryRaw<{ at: Date; usuario: string; neto: number; tara: number; unds: number; producto: string; arrume_id: string | null; origen: string | null }[]>`
+        select p.created_at at, p.created_by usuario, p.neto_kg::float neto, p.tara_kg::float tara, p.unds, pr.nombre producto, p.arrume_id,
+               coalesce('OP' || opc.op_number, 'OP' || ope.op_number, 'OC' || occ.oc_number, 'OC' || oce.oc_number, case when p.posta_item_id is not null then 'RC' end) origen
+        from dispatch_product_item p join product pr on pr.id = p.product_id
+          left join rotulado_canastilla rc on rc.id = p.canastilla_id left join production_order opc on opc.id = rc.production_order_id
+          left join rotulado_etiqueta re on re.id = p.etiqueta_id left join production_order ope on ope.id = re.production_order_id
+          left join acondicionamiento_canastilla ac on ac.id = p.acond_canastilla_id left join conditioning_order occ on occ.id = ac.conditioning_order_id
+          left join acondicionamiento_etiqueta ae on ae.id = p.acond_etiqueta_id left join conditioning_order oce on oce.id = ae.conditioning_order_id
+        where p.canal_dispatch_order_id = ${o.id}::uuid`,
+      this.prisma.$queryRaw<{ at: Date; usuario: string; caliente: number; frio: number | null }[]>`
+        select coalesce(r.despachado_at, r.created_at) at, coalesce(r.despachado_by, r.created_by) usuario, r.peso_kg::float caliente, r.despacho_kg::float frio
+        from canal_receipt_item r where r.canal_dispatch_order_id = ${o.id}::uuid`,
     ]);
-    const kg = r2(
-      kgCanales.reduce((s, i) => s + Number(i.despachoKg ?? i.pesoCalienteKg), 0) + Number(kgProductos._sum.netoKg ?? 0) + kgRecibidas.reduce((s, i) => s + Number(i.despachoKg ?? i.pesoKg), 0),
-    );
+    const lecturas = [
+      ...canales.map((x) => ({ at: x.at, by: x.usuario, kg: x.frio ?? x.caliente })),
+      ...productos.map((x) => ({ at: x.at, by: x.usuario, kg: x.neto })),
+      ...recibidas.map((x) => ({ at: x.at, by: x.usuario, kg: x.frio ?? x.caliente })),
+    ].sort((a, b) => a.at.getTime() - b.at.getTime());
+    const usuarios = await this.prisma.appUser.findMany({ where: { id: { in: [...new Set([o.createdById, o.guiaTransporte?.createdById, ...lecturas.map((l) => l.by), ...o.arrumes.map((a) => a.createdById)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true, role: true } });
+    const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
+    const ocultos = idsFantasma(usuarios);
+    const n = (id: string | null | undefined) => (id ? (nombre.get(id) ?? '—') : '—');
+
+    const kg = r2(lecturas.reduce((s, l) => s + l.kg, 0));
+    const empaques = o._count.items + o._count.productos + o._count.canalesRecibidas;
     const guiaViva = (g: { id: string; numero: number; codigo: string | null; placa: string; conductor: string; deletedAt: Date | null } | null) =>
       g && !g.deletedAt ? { id: g.id, codigo: codigoGuia(g), placa: g.placa, conductor: g.conductor } : null;
     const alistada = o.status === DispatchOrderStatus.facturado;
@@ -145,26 +367,149 @@ export class OrdenesDespachoService {
     const remisiones = alistada
       ? porTienda.length
         ? porTienda.map((p) => ({ pickingId: p.id, codigo: codigoRemision(o.dcNumber, p.guiaTransporte && !p.guiaTransporte.deletedAt ? p.guiaTransporte : null, p.remisionNumero), tienda: nombreTienda(p), ocNumero: p.ocNumero, empaques: p._count.despachoItems, guia: guiaViva(p.guiaTransporte) }))
-        : [{ pickingId: null, codigo: codigoRemision(o.dcNumber, guiaViva(o.guiaTransporte) ? o.guiaTransporte : null, null), tienda: o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : null, ocNumero: null, empaques: o._count.items + o._count.productos + o._count.canalesRecibidas, guia: guiaViva(o.guiaTransporte) }]
+        : [{ pickingId: null, codigo: codigoRemision(o.dcNumber, guiaViva(o.guiaTransporte) ? o.guiaTransporte : null, null), tienda: o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : null, ocNumero: null, empaques, guia: guiaViva(o.guiaTransporte) }]
       : [];
+    const sinGuia = remisiones.filter((r) => !r.guia).length;
+    const fecha = d(o.processDate);
+    const primera = lecturas[0]?.at ?? null;
+    const ultima = lecturas.length ? lecturas[lecturas.length - 1].at : null;
+    const creadaDia = new Date(o.createdAt.getTime() - 5 * 3_600_000).toISOString().slice(0, 10);
+    const ev = evaluarDC({ estado: o.status, fecha, fechaRegistro: d(o.registrationDate), creadaDia, creadaAt: o.createdAt, cerradaAt: o.cerradaAt, primera, ultima, empaques, sinGuia, tipo: o.tipo }, hoy);
+    const guiaOk = o.guiaTransporte && !o.guiaTransporte.deletedAt ? o.guiaTransporte : null;
+    const hastaGuia = min(o.cerradaAt, guiaOk?.createdAt ?? null);
+    ev.tiempos.minutosHastaGuia = hastaGuia == null ? null : Math.max(0, hastaGuia);
+
+    // Contenido según el tipo.
+    const canalesConFrio = canales.filter((c) => c.frio != null);
+    const calienteConFrio = canalesConFrio.reduce((s, c) => s + c.caliente, 0);
+    const frioKg = canalesConFrio.reduce((s, c) => s + (c.frio ?? 0), 0);
+    const porOrigenMap = new Map<string, { origen: string; empaques: number; unds: number; kg: number }>();
+    for (const p of productos) {
+      const k = p.origen ?? '—';
+      const g = porOrigenMap.get(k) ?? { origen: k, empaques: 0, unds: 0, kg: 0 };
+      g.empaques++;
+      g.unds += p.unds;
+      g.kg = r2(g.kg + p.neto);
+      porOrigenMap.set(k, g);
+    }
+    const arrumes = o.arrumes.map((a) => {
+      const del = productos.filter((p) => p.arrume_id === a.id);
+      const esperado = del.reduce((s, p) => s + p.neto + p.tara, 0) + Number(a.taraEstibaKg);
+      const bruto = Number(a.pesoBrutoKg);
+      const dif = bruto > 0 ? r2(bruto - esperado) : null;
+      return { numero: a.numero, empaques: del.length, esperadoKg: r2(esperado), brutoKg: bruto > 0 ? bruto : null, difKg: dif, fuera: dif != null && Math.abs(dif) > Math.max(1, esperado * 0.01), terminadoAt: (a.terminadoAt ?? a.createdAt).toISOString(), por: a.createdById };
+    });
+    const contenido = {
+      canales: {
+        piezas: canales.length,
+        animales: new Set(canales.map((c) => c.animal)).size,
+        lotes: [...new Set(canales.map((c) => c.lote))].sort((a, b) => a - b),
+        cavas: [...new Set(canales.map((c) => c.cava).filter((x): x is string => !!x))].sort(),
+        calienteKg: r2(canales.reduce((s, c) => s + c.caliente, 0)),
+        frioKg: canalesConFrio.length ? r2(frioKg) : null,
+        mermaPct: calienteConFrio ? r2(((calienteConFrio - frioKg) / calienteConFrio) * 100) : null,
+        sinPesoFrio: canales.length - canalesConFrio.length,
+        recibidas: recibidas.length,
+        recibidasKg: r2(recibidas.reduce((s, r) => s + (r.frio ?? r.caliente), 0)),
+      },
+      productos: {
+        empaques: productos.length,
+        unds: productos.reduce((s, p) => s + p.unds, 0),
+        kg: r2(productos.reduce((s, p) => s + p.neto, 0)),
+        productos: new Set(productos.map((p) => p.producto)).size,
+        porOrigen: [...porOrigenMap.values()].sort((a, b) => b.kg - a.kg),
+        arrumes,
+        arrumesFuera: arrumes.filter((a) => a.fuera).length,
+        arrumesDifKg: r2(arrumes.reduce((s, a) => s + (a.difKg ?? 0), 0)),
+      },
+    };
+    const avisos = [...ev.avisos];
+    if (o.tipo !== 'posta' && alistada && contenido.canales.sinPesoFrio && o.tipo === 'frio') avisos.push({ texto: `${contenido.canales.sinPesoFrio} ${contenido.canales.sinPesoFrio === 1 ? 'canal sin peso en frío' : 'canales sin peso en frío'}.`, grave: false });
+    if (contenido.productos.arrumesFuera) avisos.push({ texto: `${contenido.productos.arrumesFuera} ${contenido.productos.arrumesFuera === 1 ? 'arrume descuadrado' : 'arrumes descuadrados'} (báscula frente a etiquetas: ${contenido.productos.arrumesDifKg > 0 ? '+' : ''}${contenido.productos.arrumesDifKg} kg).`, grave: arrumes.some((a) => a.fuera && Math.abs(a.difKg!) > Math.max(10, a.esperadoKg * 0.05)) });
+
+    // Personal.
+    const porOperario = new Map<string, { id: string; nombre: string; empaques: number; kg: number; primera: string; ultima: string }>();
+    for (const l of lecturas) {
+      if (ocultos.has(l.by)) continue;
+      const g = porOperario.get(l.by) ?? { id: l.by, nombre: n(l.by), empaques: 0, kg: 0, primera: l.at.toISOString(), ultima: l.at.toISOString() };
+      g.empaques++;
+      g.kg = r2(g.kg + l.kg);
+      g.ultima = l.at.toISOString();
+      porOperario.set(l.by, g);
+    }
+    // Línea de tiempo.
+    const linea: { fecha: string; usuario: string; accion: string; detalle: string }[] = [];
+    const anotar = (fecha: Date | null | undefined, userId: string | null, accion: string, detalle: string) => {
+      if (!fecha || (userId && ocultos.has(userId))) return;
+      linea.push({ fecha: fecha.toISOString(), usuario: n(userId), accion, detalle });
+    };
+    anotar(o.createdAt, o.createdById, 'creada', `DC${o.dcNumber} registrada · ${o.tipo === 'posta' ? 'productos' : o.tipo === 'frio' ? 'canal fría' : 'canal caliente'} · proceso ${fecha}`);
+    if (lecturas.length) anotar(lecturas[0].at, lecturas[0].by, 'pistoleo', `Primer empaque leído${ev.tiempos.minutosAlistamiento != null && lecturas.length > 1 ? ` · ${lecturas.length} empaques en ${ev.tiempos.minutosAlistamiento} min` : ''}`);
+    if (lecturas.length > 1) anotar(ultima, lecturas[lecturas.length - 1].by, 'pistoleo', 'Último empaque leído');
+    for (const a of arrumes) anotar(new Date(a.terminadoAt), a.por, 'arrume', `Arrume N.º ${a.numero ?? '?'} terminado · ${a.empaques} empaques${a.brutoKg != null ? ` · báscula ${a.brutoKg} kg (${a.difKg! > 0 ? '+' : ''}${a.difKg} kg)` : ' · sin pesar'}`);
+    if (o.cerradaAt) anotar(o.cerradaAt, null, 'cerrada', `DC${o.dcNumber} alistada (cerrada en la estación)${remisiones.length ? ` · remisión ${remisiones.map((r) => r.codigo).join(', ')}` : ''}`);
+    if (guiaOk) anotar(guiaOk.createdAt, guiaOk.createdById, 'guia', `Guía de transporte ${codigoGuia(guiaOk)} asignada · ${guiaOk.placa} · ${guiaOk.conductor}`);
+    linea.sort((a, b) => b.fecha.localeCompare(a.fecha));
+
     return {
       id: o.id,
       dc: o.dcNumber,
       tipo: o.tipo,
       fechaRegistro: d(o.registrationDate),
-      fecha: d(o.processDate),
+      fecha,
       estado: o.status,
       alistada,
       cerradaAt: o.cerradaAt?.toISOString() ?? null,
       creadaAt: o.createdAt.toISOString(),
-      creadaPor: o.createdBy.fullName,
+      creadaPor: nombreVisible(o.createdBy),
       cliente: o.cliente,
       tienda: o.tienda,
       destino: o.puntoEnvio ? `${o.puntoEnvio.razonSocial}${o.puntoEnvio.municipio ? ` · ${o.puntoEnvio.municipio}` : ''}` : o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : null,
-      registrado: { canales: o._count.items, productos: o._count.productos, recibidas: o._count.canalesRecibidas, preordenes: o._count.pickings, empaques: o._count.items + o._count.productos + o._count.canalesRecibidas, kg },
+      registrado: { canales: o._count.items, productos: o._count.productos, recibidas: o._count.canalesRecibidas, preordenes: o._count.pickings, empaques, kg },
       remisiones,
       /** Pre-órdenes (tiendas) de un despacho posta al cliente, alistadas o en curso. */
       preordenes: o.pickings.map((p) => ({ id: p.id, tienda: nombreTienda(p), ocNumero: p.ocNumero, estado: p.status, empaques: p._count.despachoItems })),
+      /* 2.0 */
+      ...ev,
+      avisos,
+      contenido,
+      personal: [...porOperario.values()].sort((a, b) => b.empaques - a.empaques),
+      linea,
+      guia: guiaOk ? { id: guiaOk.id, codigo: codigoGuia(guiaOk), placa: guiaOk.placa, conductor: guiaOk.conductor, fecha: d(guiaOk.fecha), creadaAt: guiaOk.createdAt.toISOString(), creadaPor: n(guiaOk.createdById) } : null,
+    };
+  }
+
+  /** Resumen para el inicio (sin permiso de módulo): el despacho de hoy por tipo y lo que falta. */
+  async resumenDespachoHoy(plantId: string) {
+    const hoy = plantToday();
+    const filas = await this.prisma.$queryRaw<{ tipo: string; status: string; empaques: number; kg: number; sin_guia: boolean; desfasada: boolean }[]>`
+      select dc.tipo::text tipo, dc.status::text status,
+             ((select count(*) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select count(*) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select count(*) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::int empaques,
+             ((select coalesce(sum(coalesce(i.despacho_kg, i.peso_caliente_kg)), 0) from canal_dispatch_order_item i where i.canal_dispatch_order_id = dc.id) + (select coalesce(sum(p.neto_kg), 0) from dispatch_product_item p where p.canal_dispatch_order_id = dc.id) + (select coalesce(sum(coalesce(r.despacho_kg, r.peso_kg)), 0) from canal_receipt_item r where r.canal_dispatch_order_id = dc.id))::float kg,
+             (dc.status = 'facturado' and dc.guia_transporte_id is null and not exists (select 1 from picking k where k.canal_dispatch_order_id = dc.id and k.guia_transporte_id is not null)) sin_guia,
+             (dc.registration_date <> dc.process_date and (dc.created_at at time zone 'America/Bogota')::date = dc.process_date) desfasada
+      from canal_dispatch_order dc
+      where dc.plant_id = ${plantId}::uuid and dc.deleted_at is null and dc.process_date = ${plantDateOnly(hoy)}`;
+    const porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> = { caliente: { ordenes: 0, abiertas: 0, alistadas: 0, empaques: 0, kg: 0 }, frio: { ordenes: 0, abiertas: 0, alistadas: 0, empaques: 0, kg: 0 }, posta: { ordenes: 0, abiertas: 0, alistadas: 0, empaques: 0, kg: 0 } };
+    for (const f of filas) {
+      const t = porTipo[f.tipo as 'caliente' | 'frio' | 'posta'];
+      if (!t) continue;
+      t.ordenes++;
+      if (f.status === 'activo') t.abiertas++;
+      if (f.status === 'facturado') t.alistadas++;
+      t.empaques += Number(f.empaques);
+      t.kg = r2(t.kg + Number(f.kg));
+    }
+    return {
+      fecha: hoy,
+      ordenes: filas.length,
+      abiertas: filas.filter((f) => f.status === 'activo').length,
+      alistadas: filas.filter((f) => f.status === 'facturado').length,
+      sinGuia: filas.filter((f) => f.sin_guia).length,
+      desfasadas: filas.filter((f) => f.desfasada).length,
+      empaques: filas.reduce((s, f) => s + Number(f.empaques), 0),
+      kg: r2(filas.reduce((s, f) => s + Number(f.kg), 0)),
+      porTipo,
     };
   }
 

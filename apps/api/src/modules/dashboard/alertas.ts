@@ -71,6 +71,7 @@ export interface ResumenParaAlertas {
   pendientesEtiquetas?: { pendientes: number; kg: number; mayorHoras: number; enOrdenesCerradas: number };
   canalFria?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; anomalas: { dc: number; cliente: string; mermaPct: number; esperada: number }[] };
   despachoProductos?: { vacias: { dc: number; cliente: string; horas: number }[]; sinGuia: { dc: number; cliente: string; fecha: string }[]; arrumes: { dc: number; cliente: string; numero: number | null; difKg: number }[]; vencidos: { dc: number; cliente: string; n: number }[] };
+  despachoHoy?: { fecha: string; ordenes: number; abiertas: number; alistadas: number; sinGuia: number; desfasadas: number; empaques: number; kg: number; porTipo: Record<'caliente' | 'frio' | 'posta', { ordenes: number; abiertas: number; alistadas: number; empaques: number; kg: number }> };
 }
 
 const ORDEN_NIVEL: Record<NivelAlerta, number> = { critica: 0, atencion: 1, info: 2, bien: 3 };
@@ -149,6 +150,11 @@ const REGLAS: Regla[] = [
     if (c.arrumes.length) out.push({ id: 'arrume-descuadrado', nivel: c.arrumes.some((a) => Math.abs(a.difKg) > 10) ? 'critica' : 'atencion', proceso: 'despacho', titulo: `${c.arrumes.length} ${c.arrumes.length === 1 ? 'arrume descuadrado' : 'arrumes descuadrados'} hoy`, detalle: `${c.arrumes.slice(0, 3).map((a) => `DC${a.dc} ${a.cliente} arrume ${a.numero ?? '?'}: ${a.difKg > 0 ? '+' : ''}${a.difKg} kg entre báscula y etiquetas`).join(' · ')}. Revisar peso de la estiba o empaques sin leer.`, ruta });
     if (c.vencidos.length) out.push({ id: 'despacho-vencido', nivel: 'critica', proceso: 'despacho', titulo: `${c.vencidos.reduce((s, v) => s + v.n, 0)} ${c.vencidos.reduce((s, v) => s + v.n, 0) === 1 ? 'empaque vencido despachado' : 'empaques vencidos despachados'} hoy`, detalle: c.vencidos.map((v) => `DC${v.dc} ${v.cliente}: ${v.n}`).join(' · '), ruta });
     return out.length ? out : null;
+  },
+  (r) => {
+    const h = r.despachoHoy;
+    if (!h?.desfasadas) return null;
+    return { id: 'dc-registro-desfasado', nivel: 'info', proceso: 'despacho', titulo: `${h.desfasadas} ${h.desfasadas === 1 ? 'DC de hoy con fecha de registro de ayer' : 'DC de hoy con fecha de registro de ayer'}`, detalle: 'La estación las creó pasada la medianoche y guardó la fecha de registro del día anterior. No afecta la fecha de proceso; revisar la hora de la estación.', ruta: '/despacho/listar' };
   },
 
   // ---------- Beneficio ----------

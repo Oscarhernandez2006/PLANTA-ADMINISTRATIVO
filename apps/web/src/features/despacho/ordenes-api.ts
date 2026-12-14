@@ -39,21 +39,124 @@ export interface FilaOrdenDC {
   destino: string | null;
   estado: EstadoDC;
   cerradaAt: string | null;
+  creadaAt: string;
   creadaPor: string;
   empaques: number;
+  unds: number;
+  canales: number;
+  productos: number;
+  recibidas: number;
   kg: number;
+  arrumes: number;
+  operarios: number;
   guia: string | null;
+  guiaPlaca: string | null;
+  guiaConductor: string | null;
   remisiones: number;
   sinGuia: number;
+  /* 2.0 */
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  tiempos: TiemposOrdenDC;
+  /** La estación la creó pasada la medianoche y guardó la fecha de registro del día anterior. */
+  registroDesfasado: boolean;
+  /** Registrada para una fecha de proceso posterior. */
+  programada: boolean;
+}
+
+export type EstadoRealDC = 'abierta_vacia' | 'en_alistamiento' | 'alistada_sin_guia' | 'alistada' | 'inactiva';
+export interface AvisoDC {
+  texto: string;
+  grave: boolean;
+}
+export interface TiemposOrdenDC {
+  creadaAt: string;
+  primera: string | null;
+  ultima: string | null;
+  cerradaAt: string | null;
+  /** Minutos entre registrar la orden y el primer empaque. */
+  esperaMin: number | null;
+  /** Minutos entre el primer y el último empaque. */
+  minutosAlistamiento: number | null;
+  /** Minutos entre registrar y cerrar. */
+  minutosTotal: number | null;
+  /** Minutos entre cerrar y asignar la guía. */
+  minutosHastaGuia: number | null;
+  empaquesHora: number | null;
+}
+export type PorTipoDC = Record<TipoDespacho, { ordenes: number; empaques: number; kg: number }>;
+export interface ResumenOrdenesDC {
+  ordenes: number;
+  empaques: number;
+  kg: number;
+  porTipo: PorTipoDC;
+  abiertas: number;
+  sinGuia: number;
+  avisos: number;
+  graves: number;
+  desfasadas: number;
+  anuladas: number;
+  saltos: number;
+}
+export interface DiaOrdenesDC {
+  fecha: string;
+  ordenes: number;
+  empaques: number;
+  kg: number;
+  abiertas: number;
+  sinGuia: number;
+  avisos: number;
+  porTipo: PorTipoDC;
+  clientes: number;
+  primera: string | null;
+  ultima: string | null;
+  ordenesIds: string[];
+}
+export interface ClienteTipoDC {
+  cliente: string;
+  tipo: TipoDespacho;
+  ordenes: number;
+  empaques: number;
+  kg: number;
+  sinGuia: number;
+  alistamientoProm: number | null;
+}
+export interface AnuladaDC {
+  id: string;
+  dc: number;
+  tipo: TipoDespacho;
+  estado: EstadoDC;
+  fecha: string;
+  creadaAt: string;
+  anuladaAt: string;
+  cliente: string;
+  creadaPor: string;
+  registros: number;
+}
+export interface PersonalDespacho {
+  id: string;
+  nombre: string;
+  ordenes: number;
+  empaques: number;
+  kg: number;
 }
 
 export interface ListaOrdenesDC {
   desde: string;
   hasta: string;
+  hoy: string;
   cliente: string | null;
   tipo: TipoDespacho | null;
   clientes: string[];
   filas: FilaOrdenDC[];
+  resumen: ResumenOrdenesDC;
+  porDia: DiaOrdenesDC[];
+  porClienteTipo: ClienteTipoDC[];
+  tiempos: { alistamientoProm: number | null; alistamientoMax: number | null; esperaProm: number | null; esperaMax: number | null; cierreProm: number | null; cierreMax: number | null; guiaProm: number | null };
+  personal: PersonalDespacho[];
+  anuladas: AnuladaDC[];
+  /** DC que no están ni activas ni anuladas en el rango (otra fecha de proceso). */
+  saltos: number[];
 }
 
 const BASE = '/despacho/ordenes';
@@ -67,6 +170,7 @@ export function useOrdenesDespacho(f: FiltroOrdenes, para: 'listar' | 'editar' =
     enabled: filtroValido(f),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 }
 
@@ -103,6 +207,19 @@ export interface DetalleOrdenDC {
   registrado: { canales: number; productos: number; recibidas: number; preordenes: number; empaques: number; kg: number };
   remisiones: RemisionDC[];
   preordenes: { id: string; tienda: string | null; ocNumero: string | null; estado: 'en_curso' | 'terminado'; empaques: number }[];
+  /* 2.0 */
+  estadoReal: EstadoRealDC;
+  avisos: AvisoDC[];
+  tiempos: TiemposOrdenDC;
+  registroDesfasado: boolean;
+  programada: boolean;
+  contenido: {
+    canales: { piezas: number; animales: number; lotes: number[]; cavas: string[]; calienteKg: number; frioKg: number | null; mermaPct: number | null; sinPesoFrio: number; recibidas: number; recibidasKg: number };
+    productos: { empaques: number; unds: number; kg: number; productos: number; porOrigen: { origen: string; empaques: number; unds: number; kg: number }[]; arrumes: { numero: number | null; empaques: number; esperadoKg: number; brutoKg: number | null; difKg: number | null; fuera: boolean; terminadoAt: string }[]; arrumesFuera: number; arrumesDifKg: number };
+  };
+  personal: { id: string; nombre: string; empaques: number; kg: number; primera: string; ultima: string }[];
+  linea: { fecha: string; usuario: string; accion: 'creada' | 'pistoleo' | 'arrume' | 'cerrada' | 'guia' | string; detalle: string }[];
+  guia: { id: string; codigo: string; placa: string; conductor: string; fecha: string; creadaAt: string; creadaPor: string } | null;
 }
 
 export function useDetalleOrdenDC(id: string | undefined) {
@@ -229,6 +346,7 @@ export function useGuiasTransporte(f: FiltroGuias) {
     enabled: filtroValido(f),
     placeholderData: keepPreviousData,
     staleTime: 30_000,
+    refetchInterval: 60_000,
   });
 }
 

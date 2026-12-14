@@ -30,6 +30,8 @@ const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digi
 export function GuiasTransportePage() {
   const [params, setParams] = useSearchParams();
   const buscarInicial = params.get('buscar') ?? '';
+  // ?dc=<id>: llega desde Listar / la ficha de una DC alistada sin guía con la orden ya elegida.
+  const dcInicial = params.get('dc');
   const [borrador, setBorrador] = useState<FiltroGuias>({ desde: buscarInicial ? '2000-01-01' : inicioMes(), hasta: plantToday(), buscar: buscarInicial });
   const [filtro, setFiltro] = useState(borrador);
   const { data, isLoading, isFetching, isError } = useGuiasTransporte(filtro);
@@ -39,9 +41,12 @@ export function GuiasTransportePage() {
   const { user } = useAuth();
   const eliminar = useEliminarGuia();
 
-  const [agregando, setAgregando] = useState(false);
+  const [agregando, setAgregando] = useState(!!dcInicial);
   const [aEliminar, setAEliminar] = useState<GuiaTransporte | null>(null);
-  const cerrarAgregar = useCallback(() => setAgregando(false), []);
+  const cerrarAgregar = useCallback(() => {
+    setAgregando(false);
+    if (params.get('dc') !== null) setParams({}, { replace: true });
+  }, [params, setParams]);
   const cerrarEliminar = useCallback(() => setAEliminar(null), []);
   const [aviso, setAviso] = useState<string | null>(null);
   const [pdf, setPdf] = useState<(DocumentoPdf & { titulo: string }) | null>(null);
@@ -71,7 +76,7 @@ export function GuiasTransportePage() {
   return (
     <div className="flex flex-col gap-5">
       <VisorPdf documento={pdf} cargando={!!generando} titulo={pdf?.titulo ?? 'Generando guía…'} onCerrar={cerrarPdf} />
-      <AgregarGuiaDialog abierto={agregando} onCerrar={cerrarAgregar} onCreada={(g) => setAviso(`Guía ${g.codigo} agregada${g.ordenes[0] ? ` a la DC${g.ordenes[0].dc}` : ''}.`)} />
+      <AgregarGuiaDialog abierto={agregando} ordenInicial={dcInicial} onCerrar={cerrarAgregar} onCreada={(g) => setAviso(`Guía ${g.codigo} agregada${g.ordenes[0] ? ` a la DC${g.ordenes[0].dc}` : ''}.`)} />
       <ConfirmarPinDialog
         abierto={!!aEliminar}
         titulo={`Eliminar la guía ${aEliminar?.codigo ?? ''}`}
@@ -244,7 +249,7 @@ export function GuiasTransportePage() {
 const opcionOrden = (o: OrdenSinGuia) => `DC${o.dc} · ${TIPO_DESPACHO[o.tipo].corto} · ${o.cliente}${o.destino ? ` · ${o.destino}` : ''} · ${fmtEntero(o.empaques)} ${o.tipo === 'posta' ? 'empaques' : 'canales'} · alistada ${fmtHora(o.cerradaAt)}`;
 
 /** Agregar guía: vehículo + orden de despacho alistada (y sus tiendas si va por remisiones). */
-function AgregarGuiaDialog({ abierto, onCerrar, onCreada }: { abierto: boolean; onCerrar: () => void; onCreada: (g: GuiaTransporte) => void }) {
+function AgregarGuiaDialog({ abierto, ordenInicial, onCerrar, onCreada }: { abierto: boolean; ordenInicial?: string | null; onCerrar: () => void; onCreada: (g: GuiaTransporte) => void }) {
   const candidatos = useCandidatosGuia(abierto);
   const crear = useCrearGuia();
   const [ordenId, setOrdenId] = useState('');
@@ -258,7 +263,7 @@ function AgregarGuiaDialog({ abierto, onCerrar, onCreada }: { abierto: boolean; 
 
   useEffect(() => {
     if (!abierto) return;
-    setOrdenId('');
+    setOrdenId(ordenInicial ?? '');
     setTiendas([]);
     setTipoVehiculo('');
     setPlaca('');
