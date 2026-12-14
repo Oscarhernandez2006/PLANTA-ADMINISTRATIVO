@@ -1514,6 +1514,7 @@ model Plant {
   traceEvents                  TraceEvent[]
   bodegaTransfers              BodegaTransfer[]
   guiasTransporte              GuiaTransporte[]
+  dashboardSnapshots           DashboardSnapshot[]
 
   @@map("plant")
 }
@@ -2473,4 +2474,21 @@ model EtiquetaEliminacion {
   @@index([etiquetaId])
   @@index([canastillaId])
   @@map("etiqueta_eliminacion")
+}
+
+// Dashboard 2.0: foto diaria del resumen ejecutivo y de las alertas (una por planta y día), para
+// saber desde cuándo está cada alerta, cuántas veces vuelve y comparar con días anteriores.
+model DashboardSnapshot {
+  id        String   @id @default(uuid()) @db.Uuid
+  plantId   String   @map("plant_id") @db.Uuid
+  fecha     DateTime @db.Date
+  kpis      Json     @default("{}")
+  alertas   Json     @default("[]")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  plant Plant @relation(fields: [plantId], references: [id])
+
+  @@unique([plantId, fecha])
+  @@map("dashboard_snapshot")
 }

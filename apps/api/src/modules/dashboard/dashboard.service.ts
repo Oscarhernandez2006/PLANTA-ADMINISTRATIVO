@@ -10,6 +10,7 @@ import { InformesProductosService } from '../despacho/informes-productos.service
 import { OrdenesDespachoService } from '../despacho/ordenes-despacho.service';
 import { GeneralProductosService } from '../inventario/general-productos.service';
 import { GeneralCanalesService } from '../inventario/general-canales.service';
+import { DashboardAnalisisService } from './dashboard-analisis.service';
 
 const num = (d: unknown) => (d == null ? 0 : Number(d));
 const ymd = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
@@ -62,6 +63,7 @@ export class DashboardService {
     private readonly ordenesDespacho: OrdenesDespachoService,
     private readonly inventarioProductos: GeneralProductosService,
     private readonly inventarioCanales: GeneralCanalesService,
+    private readonly analisis: DashboardAnalisisService,
   ) {}
 
   async resumen(ctx: AuthContext, fechaParam?: string) {
@@ -722,6 +724,9 @@ export class DashboardService {
     // Vencimientos del inventario de postas (Etiquetas por vencer 2.0): alimenta la alerta del inicio.
     const [vencimientos, pendientesEtiquetas, canalFria, despachoProductos, despachoHoy, inventarioProductos, inventarioCanales] = await Promise.all([this.etiquetas.resumenVencimientos(ctx.plantId), this.etiquetas.resumenPendientes(ctx.plantId), this.canales.resumenCanalFria(ctx.plantId), this.productos.resumenProductos(ctx.plantId), this.ordenesDespacho.resumenDespachoHoy(ctx.plantId), this.inventarioProductos.resumenInventarioProductos(ctx.plantId), this.inventarioCanales.resumenInventarioCanales(ctx.plantId)]);
     const completo = { ...resumen, vencimientos, pendientesEtiquetas, canalFria, despachoProductos, despachoHoy, inventarioProductos, inventarioCanales };
-    return { ...completo, alertas: generarAlertas(completo) };
+    const alertas = generarAlertas(completo);
+    // Foto del día para la historia de alertas (solo la jornada actual; no bloquea la respuesta).
+    if (fecha === plantToday()) void this.analisis.guardarSnapshot(plantId, fecha, alertas.map((a) => ({ id: a.id, nivel: a.nivel, titulo: a.titulo })), { sacrificados: completo.beneficio.sacrificados, kgCanal: completo.canalCaliente.kg, kgDesposte: completo.desposte.kg, kgDespachado: completo.logistica.ritmo.kgJornada, rendimiento: completo.beneficio.rendimientoJornada, pendientes: completo.pendientes.length, alertas: alertas.length, criticas: alertas.filter((a) => a.nivel === 'critica').length });
+    return { ...completo, alertas };
   }
 }

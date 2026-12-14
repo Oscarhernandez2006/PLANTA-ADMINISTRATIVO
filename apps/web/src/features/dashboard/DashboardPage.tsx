@@ -19,7 +19,9 @@ import { RotuladoDesposteIcon } from '@/components/icons/RotuladoDesposteIcon';
 import { SacrificioIcon } from '@/components/icons/SacrificioIcon';
 import { Card } from '@/components/ui/card';
 import { cn } from '@/lib/utils';
-import { useResumenJornada, type ResumenJornada } from './api';
+import { useClientes } from '@/features/clientes/api';
+import { useControl, useEjecutivo, useHistoriaAlertas, usePerdidas, usePrevisto, useResumenJornada, useTendencias, type ResumenJornada } from './api';
+import { HistoriaAlertasNota, ResumenEjecutivo, SeccionControl, SeccionPerdidas, SeccionPrevisto, SeccionTendencias } from './Dashboard2';
 import { CarruselesAlertas } from './AlertasCarrusel';
 import { fmtDiaCorto, fmtEntero, fmtFechaLarga, fmtHora, fmtHoraLocal, fmtHoras, fmtKg, fmtKgTexto, fmtMesCorto, fmtMin, fmtPct, sumarDias, variacion } from './formato';
 import { BarraRanking, Cifra, COLOR, Dato, Pausas, Proceso, rellenarBloques, Seccion, SinDatos, TooltipCaja, Variacion } from './ui';
@@ -53,7 +55,17 @@ const TONOS = [COLOR.primario, 'oklch(0.47 0.09 178 / 0.7)', 'oklch(0.47 0.09 17
 export function DashboardPage() {
   // null = jornada actual (hoy en el calendario de Bogotá, lo decide el servidor).
   const [fecha, setFecha] = useState<string | null>(null);
+  const [cliente, setCliente] = useState<string>('');
   const { data, isLoading, isFetching, isError, refetch } = useResumenJornada(fecha);
+  // Dashboard 2.0: bloques independientes, cargan en paralelo con la jornada.
+  const ejecutivo = useEjecutivo(fecha, cliente || null);
+  const perdidas = usePerdidas(fecha, cliente || null);
+  const tendencias = useTendencias(fecha, cliente || null);
+  const previsto = usePrevisto(fecha);
+  const control = useControl(fecha);
+  const historia = useHistoriaAlertas(fecha);
+  const clientes = useClientes();
+  const historiaMapa = historia.data ? Object.fromEntries(historia.data.historia.map((h) => [h.id, h])) : undefined;
   const fechaMostrada = data?.fecha ?? fecha;
 
   return (
@@ -63,7 +75,17 @@ export function DashboardPage() {
           <p className="text-sm text-muted-foreground">{data?.hoy || !fechaMostrada ? 'Jornada de hoy' : 'Jornada'}</p>
           <h1 className="text-2xl font-semibold tracking-tight sm:text-[1.75rem]">{fechaMostrada ? fmtFechaLarga(fechaMostrada) : '…'}</h1>
         </div>
-        <SelectorFecha fecha={fechaMostrada} hoy={!!data?.hoy} onCambiar={setFecha} actualizando={isFetching && !isLoading} generadoAt={data?.generadoAt} onRefrescar={() => void refetch()} />
+        <div className="flex flex-wrap items-center gap-2">
+          <select value={cliente} onChange={(e) => setCliente(e.target.value)} aria-label="Filtrar por cliente" className="h-9 rounded-md border border-input bg-background px-2 text-sm">
+            <option value="">Todos los clientes</option>
+            {(clientes.data ?? []).map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.concepto}
+              </option>
+            ))}
+          </select>
+          <SelectorFecha fecha={fechaMostrada} hoy={!!data?.hoy} onCambiar={setFecha} actualizando={isFetching && !isLoading} generadoAt={data?.generadoAt} onRefrescar={() => void refetch()} />
+        </div>
       </header>
 
       {isLoading && (
@@ -77,10 +99,16 @@ export function DashboardPage() {
         </div>
       )}
 
+      {(data || ejecutivo.data) && <ResumenEjecutivo e={ejecutivo.data} cargando={ejecutivo.isLoading} error={ejecutivo.isError} historia={historia.data} alertas={data?.alertas} />}
       {data && (
         <>
           <LineaProceso r={data} />
-          <CarruselesAlertas alertas={data.alertas} />
+          <CarruselesAlertas alertas={data.alertas} historia={historiaMapa} />
+          <HistoriaAlertasNota h={historia.data} />
+          <SeccionPerdidas q={perdidas} />
+          <SeccionTendencias q={tendencias} />
+          <SeccionPrevisto q={previsto} />
+          <SeccionControl q={control} />
 
           <Proceso id="beneficio" icono={SacrificioIcon} titulo="Beneficio" resumen={`${fmtEntero(data.beneficio.sacrificados)} animales · ${fmtKgTexto(data.canalCaliente.kg)} de canal caliente · rendimiento ${fmtPct(data.beneficio.rendimientoJornada)}`}>
             <div className="grid gap-6 xl:grid-cols-3">

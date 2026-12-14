@@ -156,3 +156,134 @@ export function useResumenJornada(fecha: string | null) {
     staleTime: 30_000,
   });
 }
+
+/* ── Dashboard 2.0: bloques independientes ── */
+
+export interface Kpi {
+  etiqueta: string;
+  unidad: string;
+  decimales: number;
+  subirEsBueno: boolean;
+  hoy: number | null;
+  ayer: number | null;
+  semanaPasada: number | null;
+  prom30: number | null;
+  dAyer: number | null;
+  dSemana: number | null;
+  dProm: number | null;
+  diasConActividad: number;
+}
+export interface Ejecutivo {
+  fecha: string;
+  hoy: boolean;
+  generadoAt: string;
+  cliente: { id: string | null; concepto: string | null };
+  semaforo: 'bien' | 'atencion' | 'critico';
+  razones: { nivel: 'critica' | 'atencion'; texto: string }[];
+  kpis: Record<'animales' | 'kgCanal' | 'rendCanal' | 'kgDesposte' | 'rendDesposte' | 'kgDespachado' | 'merma', Kpi>;
+  mermaEsperadaHoy: number | null;
+  cadenaHoy: { kgPie: number; kgCaliente: number; kgEntradaDesposte: number; kgDesposte: number; kgDespachado: number; lotes: number; despachos: number; etiquetas: number };
+  inventario: { productosKg: number; productosUnds: number; vencidasKg: number; porVencerKg: number; viejasKg: number; canalesPiezas: number; canalesKg: number; canalesKgFrio: number; antiguasPiezas: number; antiguasKg: number; sinCava: number; riesgoKg: number } | null;
+  pendientes: { op: number; ot: number; dc: number; ob: number; total: number };
+}
+export interface CadenaPeriodo {
+  lotes: number;
+  animales: number;
+  kgPie: number;
+  kgCaliente: number;
+  sacrificados: number;
+  kgCanal: number;
+  etiquetas: number;
+  kgDesposte: number;
+  canalesProceso: number;
+  kgEntradaDesposte: number;
+  kgDespachado: number;
+  despachos: number;
+  mermaCaliente: number;
+  mermaFrio: number;
+  rendCanal: number | null;
+  rendDesposte: number | null;
+  merma: number | null;
+  mermaEsperada: number | null;
+}
+export interface Perdidas {
+  fecha: string;
+  desde: string;
+  cadena: { semana: CadenaPeriodo; mes30: CadenaPeriodo };
+  perdidas: { clave: string; titulo: string; kg: number; detalle: string; ruta: string }[];
+  totalPerdidoKg: number;
+  serie: { dia: string; rendCanal: number | null; rendDesposte: number | null; merma: number | null; mermaEsperada: number | null }[];
+  bandas: Record<'rendCanal' | 'rendDesposte' | 'merma', { media: number; inferior: number | null; superior: number | null } | null>;
+  rendClientes: { cliente: string; lotes: number; animales: number; kgPie: number; kgCaliente: number; rendimiento: number | null; desviacion: number | null }[];
+  lotesSemana: { fecha: string; lote: number | null; obId: string | null; cliente: string; proveedor: string | null; animales: number; kgPie: number; kgCaliente: number; rendimiento: number; desviacion: number | null }[];
+  mejoresLotes: Perdidas['lotesSemana'];
+  opsBajas: { id: string; op: number; fecha: string; cliente: string; kgCanal: number; kgEtq: number; rendimiento: number | null; kgFaltantes: number }[];
+  rendOP30: number | null;
+  ops7: number;
+}
+export interface ResumenPeriodo {
+  animales: number;
+  kgCanal: number;
+  kgDesposte: number;
+  kgDespachado: number;
+  despachos: number;
+  rendCanal: number | null;
+  rendDesposte: number | null;
+  diasActivos: number;
+}
+export interface Tendencias {
+  fecha: string;
+  semana: { actual: ResumenPeriodo; anterior: ResumenPeriodo; desde: string };
+  mes: { actual: ResumenPeriodo; anteriorMismoDia: ResumenPeriodo; anteriorCompleto: ResumenPeriodo; inicio: string; mesAnterior: string; proyeccion: { animales: number; kgCanal: number; kgDesposte: number; kgDespachado: number; habilesTranscurridos: number; habilesMes: number } };
+  patron: { dia: string; dow: number; semanas: number; animales: number; kgDesposte: number; kgDespachado: number }[];
+  hoyVsTipico: { dia: string; animales: number; animalesTipico: number; kgDesposte: number; kgDesposteTipico: number; kgDespachado: number; kgDespachadoTipico: number };
+  serie: { dia: string; animales: number; kgCanal: number; kgDesposte: number; kgDespachado: number }[];
+  meses: { mes: string; lotes: number; animales: number; kgPie: number; kgCaliente: number; rendimiento: number | null; kgDesposte: number; etiquetas: number; kgDespachado: number; despachos: number }[];
+}
+export interface Previsto {
+  fecha: string;
+  manana: string;
+  beneficio: { ordenes: { id: string; ob: number; fecha: string; cliente: string; animales: number; guias: number }[]; animales: number; animalesManana: number; guiasAbiertas: { referencia: number; fecha: string; cliente: string | null; proveedor: string | null; animales: number | null; kg: number }[] };
+  despacho: { programadas: { id: string; dc: number; tipo: string; fecha: string; estado: string; cliente: string; tienda: string | null }[]; pendientesAlistar: { id: string; dc: number; tipo: string; fecha: string; cliente: string; dias: number }[] };
+  desposte: { opsAbiertas: { id: string; op: number; fecha: string; cliente: string; etiquetas: number; dias: number }[] };
+  productos: { vencen: ProductoPrevisto[]; seAgotan: ProductoPrevisto[]; porVencerKg: number };
+  canales: { pasanAntiguaManana: { piezas: number; kg: number }; cavas: { cava: string; piezas: number; capacidad: number | null; ocupacion: number | null }[] };
+  estaciones: { total: number; apagadas: { numero: number; equipo: string; ultimoReporte: string | null }[] };
+}
+export interface ProductoPrevisto {
+  codigo: string;
+  producto: string;
+  cliente: string;
+  unidades: number;
+  kg: number;
+  porVencerKg: number;
+  vencidasKg: number;
+  proximo: string | null;
+  salida7Kg: number;
+  cobertura: number | null;
+}
+export interface Control {
+  fecha: string;
+  semanas: string[];
+  indicadores: { clave: string; titulo: string; porSemana: Record<string, number>; kgPorSemana?: Record<string, number>; ruta: string; actual: number; promedioPrevias: number; tendencia: 'sube' | 'baja' | 'igual' }[];
+  ahora: { lotesSinCerrar: number; opsSinArrancar: number; canalesSinCava: number; canalesAmbiguas: number; huerfanas: number };
+  quienes: { nombre: string; rol: string; n: number; clases: string }[];
+}
+export interface HistoriaAlertas {
+  fecha: string;
+  diasConFoto: number;
+  historia: { id: string; diasSeguidos: number; desde: string; recurrencia30: number; nueva: boolean }[];
+  resueltas: { id: string; nivel: string; titulo: string }[];
+  recurrentes: { id: string; titulo: string; nivel: string; dias: number }[];
+  kpisAyer: Record<string, unknown> | null;
+}
+
+const params = (fecha: string | null, cliente?: string | null) => ({ ...(fecha ? { fecha } : {}), ...(cliente ? { cliente } : {}) });
+const bloque = <T,>(nombre: string, fecha: string | null, cliente?: string | null) =>
+  useQuery({ queryKey: ['dashboard', nombre, fecha ?? 'hoy', cliente ?? ''], queryFn: async () => (await api.get<T>(`/dashboard/${nombre}`, { params: params(fecha, cliente) })).data, staleTime: 60_000, refetchInterval: fecha ? false : 120_000 });
+export const useEjecutivo = (fecha: string | null, cliente?: string | null) => bloque<Ejecutivo>('ejecutivo', fecha, cliente);
+export const usePerdidas = (fecha: string | null, cliente?: string | null) => bloque<Perdidas>('perdidas', fecha, cliente);
+export const useTendencias = (fecha: string | null, cliente?: string | null) => bloque<Tendencias>('tendencias', fecha, cliente);
+export const usePrevisto = (fecha: string | null) => bloque<Previsto>('previsto', fecha);
+export const useControl = (fecha: string | null) => bloque<Control>('control', fecha);
+export const useHistoriaAlertas = (fecha: string | null) => bloque<HistoriaAlertas>('alertas-historia', fecha);

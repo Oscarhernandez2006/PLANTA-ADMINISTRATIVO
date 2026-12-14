@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils';
 import type { ResumenJornada } from './api';
 
 type Alerta = ResumenJornada['alertas'][number];
+/** Historia de la alerta (Dashboard 2.0): desde cuándo está y cuántas veces volvió en 30 días. */
+export type HistoriaAlerta = { diasSeguidos: number; desde: string; recurrencia30: number; nueva: boolean };
 
 const INTERVALO_MS = 5_000;
 
@@ -28,11 +30,11 @@ const GRUPOS: { id: string; titulo: string; vacio: string; niveles: Alerta['nive
   { id: 'resto', titulo: 'Para saber y va bien', vacio: 'Sin novedades', niveles: ['bien', 'info'], tarjeta: 'border-border bg-card', marca: 'bg-primary', etiqueta: 'text-primary', punto: 'bg-primary' },
 ];
 
-export function CarruselesAlertas({ alertas }: { alertas: Alerta[] }) {
+export function CarruselesAlertas({ alertas, historia }: { alertas: Alerta[]; historia?: Record<string, HistoriaAlerta> }) {
   return (
     <div className="grid gap-4 xl:grid-cols-3">
       {GRUPOS.map((g) => (
-        <Carrusel key={g.id} grupo={g} alertas={alertas.filter((a) => g.niveles.includes(a.nivel))} />
+        <Carrusel key={g.id} grupo={g} alertas={alertas.filter((a) => g.niveles.includes(a.nivel))} historia={historia} />
       ))}
     </div>
   );
@@ -43,7 +45,7 @@ export function CarruselesAlertas({ alertas }: { alertas: Alerta[] }) {
  * el foco están encima; flechas, puntos y teclado permiten recorrerlas. Si el sistema pide menos
  * movimiento, no avanza sola.
  */
-function Carrusel({ grupo, alertas }: { grupo: (typeof GRUPOS)[number]; alertas: Alerta[] }) {
+function Carrusel({ grupo, alertas, historia }: { grupo: (typeof GRUPOS)[number]; alertas: Alerta[]; historia?: Record<string, HistoriaAlerta> }) {
   const [indice, setIndice] = useState(0);
   const [pausado, setPausado] = useState(false);
   const reducirMovimiento = useRef(typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -107,7 +109,15 @@ function Carrusel({ grupo, alertas }: { grupo: (typeof GRUPOS)[number]; alertas:
             <p className={cn('text-xs font-semibold', esInfo ? 'text-muted-foreground' : grupo.etiqueta)}>
               {NOMBRE_NIVEL[a.nivel]} · {NOMBRE_PROCESO[a.proceso]}
             </p>
-            <h3 className="mt-0.5 text-base font-semibold leading-snug text-foreground">{a.titulo}</h3>
+            <h3 className="mt-0.5 text-base font-semibold leading-snug text-foreground">
+                    {a.titulo}
+                    {historia?.[a.id] && a.nivel !== 'bien' && (
+                      <span className={`ml-2 inline-flex rounded-full px-2 py-0.5 align-middle text-[11px] font-semibold ${historia[a.id].diasSeguidos >= 3 ? 'bg-destructive/10 text-destructive' : 'bg-muted text-muted-foreground'}`} title={`Desde ${historia[a.id].desde} · volvió ${historia[a.id].recurrencia30} vez(es) en 30 días`}>
+                        {historia[a.id].nueva ? 'nueva hoy' : `${historia[a.id].diasSeguidos}.º día seguido`}
+                        {historia[a.id].recurrencia30 >= 5 ? ' · recurrente' : ''}
+                      </span>
+                    )}
+                  </h3>
             <p className="mt-1 text-sm leading-relaxed text-foreground/80">{a.detalle}</p>
             {a.ruta && (
               <Link to={a.ruta} className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary underline-offset-2 hover:underline">
