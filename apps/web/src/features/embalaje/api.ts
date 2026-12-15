@@ -17,6 +17,8 @@ export interface PiezaEncontrada {
   productoNombre: string;
   eliminada: boolean;
   eliminadaPor: string | null;
+  /** Fuera del inventario por despacho u OT (la misma razón que muestra la hoja de vida). */
+  salida?: { clave: 'despachada' | 'en_despacho' | 'en_proceso'; texto: string } | null;
 }
 
 export interface BusquedaEtiqueta {

@@ -41,6 +41,15 @@ export class EtiquetasService {
     const digitado = (codigoRaw ?? '').replace(/\s/g, '').toUpperCase();
     if (!/^(?:\d{4,12}|O[PC]\d{1,7}[1-9]C?\d{1,4})$/.test(digitado)) throw new BadRequestException('Escanea o digita el código de barras de la etiqueta.');
     const codigo = await this.completarCodigo(ctx, digitado);
+    // Despacho/traslado de la pieza o de su canastilla: la lista debe decir lo mismo que la hoja de vida.
+    const salidaSelect = {
+      despacho: { select: { canalDispatchOrder: { select: { dcNumber: true, status: true } } } },
+      traslado: { select: { transferOrder: { select: { otNumber: true } } } },
+    } as const;
+    type Salida = {
+      despacho: { canalDispatchOrder: { dcNumber: number; status: DispatchOrderStatus } } | null;
+      traslado: { transferOrder: { otNumber: number } } | null;
+    };
     const piezaSelect = {
       id: true,
       codigo: true,
@@ -49,8 +58,9 @@ export class EtiquetasService {
       deletedAt: true,
       product: { select: { codigo: true, nombre: true } },
       deletedBy: { select: { fullName: true, role: true } },
+      ...salidaSelect,
     } as const;
-    type Pieza = {
+    type Pieza = Salida & {
       id: string;
       codigo: string | null;
       pieza: number;
@@ -59,26 +69,41 @@ export class EtiquetasService {
       product: { codigo: string; nombre: string };
       deletedBy: { fullName: string; role: string } | null;
     };
-    const fila = (e: Pieza) => ({
-      id: e.id,
-      codigo: e.codigo,
-      pieza: e.pieza,
-      netoKg: Number(e.netoKg),
-      productoCodigo: e.product.codigo,
-      productoNombre: e.product.nombre,
-      eliminada: !!e.deletedAt,
-      eliminadaPor: e.deletedBy ? nombreVisible(e.deletedBy, '') || null : null,
-    });
+    const fila = (e: Pieza, k?: Salida | null) => {
+      const despacho = e.despacho ?? k?.despacho ?? null;
+      const traslado = e.traslado ?? k?.traslado ?? null;
+      const dc = despacho?.canalDispatchOrder;
+      return {
+        id: e.id,
+        codigo: e.codigo,
+        pieza: e.pieza,
+        netoKg: Number(e.netoKg),
+        productoCodigo: e.product.codigo,
+        productoNombre: e.product.nombre,
+        eliminada: !!e.deletedAt,
+        eliminadaPor: e.deletedBy ? nombreVisible(e.deletedBy, '') || null : null,
+        /** Fuera del inventario por despacho u OT; null si sigue en inventario. */
+        salida: e.deletedAt
+          ? null
+          : dc
+            ? dc.status === DispatchOrderStatus.facturado
+              ? { clave: 'despachada' as const, texto: `Despachada · DC${dc.dcNumber}` }
+              : { clave: 'en_despacho' as const, texto: `En despacho · DC${dc.dcNumber}` }
+            : traslado
+              ? { clave: 'en_proceso' as const, texto: `En proceso · OT${traslado.transferOrder.otNumber}` }
+              : null,
+      };
+    };
     const [des, acond, canastilla, canastillaAcond] = await Promise.all([
       this.prisma.rotuladoEtiqueta.findFirst({ where: { codigo, plantId: ctx.plantId }, select: { ...piezaSelect, canastillaId: true } }),
       this.prisma.acondicionamientoEtiqueta.findFirst({ where: { codigo, plantId: ctx.plantId }, select: { ...piezaSelect, canastillaId: true } }),
       this.prisma.rotuladoCanastilla.findFirst({
         where: { codigo, plantId: ctx.plantId },
-        select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, productionOrder: { select: { opNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } },
+        select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, ...salidaSelect, productionOrder: { select: { opNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } },
       }),
       this.prisma.acondicionamientoCanastilla.findFirst({
         where: { codigo, plantId: ctx.plantId },
-        select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, conditioningOrder: { select: { ocNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } },
+        select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, ...salidaSelect, conditioningOrder: { select: { ocNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } },
       }),
     ]);
     // El inventario se maneja por canastilla: la etiqueta de un paquete muestra su canastilla
@@ -86,8 +111,8 @@ export class EtiquetasService {
     if (des?.canastillaId || acond?.canastillaId) {
       const deAcond = !!acond?.canastillaId;
       const c = deAcond
-        ? await this.prisma.acondicionamientoCanastilla.findUnique({ where: { id: acond!.canastillaId! }, select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, conditioningOrder: { select: { ocNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } } })
-        : await this.prisma.rotuladoCanastilla.findUnique({ where: { id: des!.canastillaId! }, select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, productionOrder: { select: { opNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } } });
+        ? await this.prisma.acondicionamientoCanastilla.findUnique({ where: { id: acond!.canastillaId! }, select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, ...salidaSelect, conditioningOrder: { select: { ocNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } } })
+        : await this.prisma.rotuladoCanastilla.findUnique({ where: { id: des!.canastillaId! }, select: { id: true, numero: true, codigo: true, cerradaAt: true, productId: true, ...salidaSelect, productionOrder: { select: { opNumber: true } }, etiquetas: { select: piezaSelect, orderBy: { pieza: 'asc' } } } });
       if (c) return this.canastillaEncontrada(codigo, c, deAcond ? null : (c as { productionOrder: { opNumber: number } }).productionOrder.opNumber, deAcond ? (c as { conditioningOrder: { ocNumber: number } }).conditioningOrder.ocNumber : null, fila, (des ?? acond)!.id);
     }
     if (des) return { tipo: 'pieza' as const, codigo, canastilla: null, piezaId: des.id, piezas: [fila(des)] };
@@ -233,12 +258,12 @@ export class EtiquetasService {
     return existentes[0] ?? codigo;
   }
 
-  private async canastillaEncontrada<P, R>(
+  private async canastillaEncontrada<P, R, S>(
     codigo: string,
-    c: { id: string; numero: number; codigo: string | null; cerradaAt: Date | null; productId: string; etiquetas: P[] },
+    c: S & { id: string; numero: number; codigo: string | null; cerradaAt: Date | null; productId: string; etiquetas: P[] },
     opNumber: number | null,
     ocNumber: number | null,
-    fila: (e: P) => R,
+    fila: (e: P, k: S) => R,
     piezaId: string | null,
   ) {
     const producto = await this.prisma.product.findUnique({ where: { id: c.productId }, select: { codigo: true, nombre: true } });
@@ -255,7 +280,7 @@ export class EtiquetasService {
         productoNombre: producto?.nombre ?? '',
       },
       piezaId,
-      piezas: c.etiquetas.map(fila),
+      piezas: c.etiquetas.map((e) => fila(e, c)),
     };
   }
 

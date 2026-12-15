@@ -309,7 +309,7 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
   const [eliminandoPiezas, setEliminandoPiezas] = useState(false);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
   const eliminarPiezas = useEliminarPiezas();
-  const vivas = b.piezas.filter((p) => !p.eliminada);
+  const vivas = b.piezas.filter((p) => !p.eliminada && !p.salida);
   const activas = vivas.length;
   const elegida = b.piezas.find((p) => p.id === seleccionada) ?? null;
   // Con una pieza elegida la lista se pliega para dejar la hoja de vida arriba.
@@ -397,13 +397,21 @@ function PiezasCanastilla({ b, seleccionada, onElegir }: { b: BusquedaEtiqueta; 
             <tr key={p.id} onClick={() => onElegir(p.id)} className={cn('cursor-pointer border-t border-border hover:bg-muted/40', seleccionada === p.id && 'bg-primary/5', p.eliminada && 'text-muted-foreground', marcadas.has(p.id) && 'bg-red-50/60')} aria-selected={seleccionada === p.id}>
               {puede('eliminar') && (
                 <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
-                  {!p.eliminada && <input type="checkbox" aria-label={`Marcar la pieza ${formatPieza(p.pieza)}`} checked={marcadas.has(p.id)} onChange={(e) => marcar(p.id, e.target.checked)} />}
+                  {!p.eliminada && !p.salida && <input type="checkbox" aria-label={`Marcar la pieza ${formatPieza(p.pieza)}`} checked={marcadas.has(p.id)} onChange={(e) => marcar(p.id, e.target.checked)} />}
                 </td>
               )}
               <td className="px-4 py-2 font-semibold">{formatPieza(p.pieza)}</td>
               <td className="px-4 py-2 font-mono">{p.codigo ?? '—'}</td>
               <td className="px-4 py-2 text-right tabular-nums">{kg(p.netoKg)}</td>
-              <td className="px-4 py-2">{p.eliminada ? <span className="text-destructive">Eliminada{p.eliminadaPor ? ` por ${p.eliminadaPor}` : ''}</span> : 'En inventario'}</td>
+              <td className="px-4 py-2">
+                {p.eliminada ? (
+                  <span className="text-destructive">Eliminada{p.eliminadaPor ? ` por ${p.eliminadaPor}` : ''}</span>
+                ) : p.salida ? (
+                  <span className={cn('rounded-full px-2 py-0.5 text-[11px] font-semibold', ESTADO_CLASE[p.salida.clave])}>{p.salida.texto}</span>
+                ) : (
+                  'En inventario'
+                )}
+              </td>
             </tr>
           ))}
         </tbody>
