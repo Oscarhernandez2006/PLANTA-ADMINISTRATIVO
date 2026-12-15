@@ -2,14 +2,12 @@
 
 Repositorio: `https://github.com/Oscarhernandez2006/PLANTA-ADMINISTRATIVO`.
 
-## Protección de la rama QA
+## Acceso de la rama QA
 
-La imagen web de esta rama exige `QA_BASIC_AUTH_B64`, el contenido de un archivo
-htpasswd codificado en base64, además del usuario y PIN de la aplicación. Configurar
-el secreto en el entorno de Dokploy y publicar solo mediante HTTPS. La API permanece
-privada. La web envía el JWT en `X-Sigpro-Authorization` y nginx lo convierte en
-`Authorization` después de validar el acceso HTTP. `/healthz` permite comprobar
-el contenedor sin revelar datos ni requerir credenciales.
+El ingreso usa únicamente la cédula y el PIN de la aplicación. La web QA es accesible
+por HTTPS desde internet y debe usar exclusivamente una base y credenciales de prueba.
+La API permanece privada y recibe el JWT en `Authorization`. `/healthz` permite
+comprobar el contenedor sin requerir credenciales.
 
 SIGPRO Web son **dos contenedores** construidos desde la raíz del monorepo:
 

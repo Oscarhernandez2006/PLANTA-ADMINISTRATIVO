@@ -21,7 +21,7 @@ export const api = axios.create({
 
 api.interceptors.request.use((config) => {
   if (authToken) {
-    config.headers['X-Sigpro-Authorization'] = `Bearer ${authToken}`;
+    config.headers.Authorization = `Bearer ${authToken}`;
   }
   return config;
 });

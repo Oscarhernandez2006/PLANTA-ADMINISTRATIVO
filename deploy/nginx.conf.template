@@ -1,16 +1,17 @@
 # nginx para el frontend de SIGPRO Web: sirve la SPA y reenvía /api a la API.
 # Es una plantilla: la imagen oficial reemplaza ${API_UPSTREAM} con envsubst al arrancar
 # (las variables propias de nginx como $uri o $host no se tocan porque no existen en el entorno).
+map $http_x_sigpro_authorization $sigpro_authorization {
+  default $http_x_sigpro_authorization;
+  '' $http_authorization;
+}
+
 server {
   listen 80;
   server_name _;
   root /usr/share/nginx/html;
   index index.html;
-  auth_basic "SIGPRO Administrativo QA";
-  auth_basic_user_file /etc/nginx/qa.htpasswd;
-
   location = /healthz {
-    auth_basic off;
     return 204;
   }
 
@@ -34,7 +35,7 @@ server {
     proxy_pass ${API_UPSTREAM}/api/;
     proxy_http_version 1.1;
     proxy_set_header Host $host;
-    proxy_set_header Authorization $http_x_sigpro_authorization;
+    proxy_set_header Authorization $sigpro_authorization;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;

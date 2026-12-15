@@ -25,7 +25,6 @@ RUN pnpm --filter @sigpro-web/shared build \
 FROM nginx:1.27-alpine
 # La imagen oficial procesa /etc/nginx/templates/*.template con envsubst al arrancar.
 COPY deploy/nginx.conf.template /etc/nginx/templates/default.conf.template
-COPY --chmod=755 deploy/19-qa-auth.sh /docker-entrypoint.d/19-qa-auth.sh
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
 # A dónde reenvía nginx /api. En Dokploy: http://<nombre-del-servicio-api>:3002
 ENV API_UPSTREAM=http://sigpro-web-api:3002
