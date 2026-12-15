@@ -18,6 +18,9 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const MAX_ARCHIVO = 15 * 1024 * 1024;
 const normalizar = (b: string) => b.trim().toUpperCase();
 const kg = (n: Prisma.Decimal | number | null | undefined) => Math.round(Number(n ?? 0) * 100) / 100;
+/** Canales equivalentes: canal completa 1, media canal 0,5 (misma regla del inventario de canales). */
+const canalesEq = (tipos: (string | null | undefined)[]) =>
+  Math.round(tipos.reduce((s, t) => s + (/MEDIA/i.test(t ?? '') ? 0.5 : 1), 0) * 10) / 10;
 
 function decodificar(base64: string, tipo: 'Excel' | 'PDF') {
   const limpio = base64.replace(/^data:[^,]*,/, '');
@@ -187,7 +190,8 @@ export class CargueExistenciasService {
           rcNumber: recibo.receiptNumber,
           cliente: bodega.cliente.concepto,
           bodega: bodega.nombre,
-          canales: dto.filas.length,
+          piezas: dto.filas.length,
+          canales: canalesEq(dto.filas.map((f) => f.tipo)),
           pesoKg,
         };
       },
@@ -214,7 +218,7 @@ export class CargueExistenciasService {
             receiptNumber: true,
             cliente: { select: { concepto: true } },
             bodega: { select: { nombre: true } },
-            items: { select: { dispatchOrderId: true, canalDispatchOrderId: true } },
+            items: { select: { dispatchOrderId: true, canalDispatchOrderId: true, productoExterno: true } },
           },
         },
       },
@@ -234,7 +238,8 @@ export class CargueExistenciasService {
           cava: r.cava,
           numeroReporte: r.numeroReporte,
           fechaReporte: r.fechaReporte?.toISOString().slice(0, 10) ?? null,
-          canales: r.canales,
+          piezas: r.canales,
+          canales: canalesEq(r.receiptOrder.items.map((i) => i.productoExterno)),
           pesoKg: kg(r.pesoKg),
           enInventario: r.canales - salidas,
           salidas,

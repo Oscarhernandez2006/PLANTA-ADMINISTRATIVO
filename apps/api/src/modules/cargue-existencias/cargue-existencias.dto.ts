@@ -73,8 +73,9 @@ export class ArchivoDto {
   @MaxLength(200)
   nombre!: string;
 
-  /** Contenido en base64 (sin el prefijo data:). */
+  /** Contenido en base64 (sin el prefijo data:). El @Matches lo excluye del pase a MAYÚSCULAS. */
   @IsString()
+  @Matches(/^[A-Za-z0-9+/=\s]+$/, { message: 'El archivo no está en base64.' })
   base64!: string;
 }
 

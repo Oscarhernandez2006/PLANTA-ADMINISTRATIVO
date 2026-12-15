@@ -19,7 +19,7 @@ import { ConfirmarDialog } from '@/components/ui/confirmar-dialog';
 import { Input, Label, Select } from '@/components/ui/input';
 import { cn, plantToday } from '@/lib/utils';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
-import { aBase64, leerReporteCanales, type ReporteCargue } from './cargue-canales-parser';
+import { aBase64, leerReporteCanales, resumirCanales, type ReporteCargue } from './cargue-canales-parser';
 import {
   descargarArchivoCargue,
   useCrearCargue,
@@ -114,8 +114,9 @@ export function CargueExistenciasCanalesPage() {
     }
   }
 
-  const filas = reporte?.filas ?? [];
+  const filas = useMemo(() => reporte?.filas ?? [], [reporte]);
   const totalKg = filas.reduce((s, f) => s + f.frioKg, 0);
+  const resumen = useMemo(() => resumirCanales(filas), [filas]);
   const repetidos = useMemo(() => {
     const vistos = new Set<string>();
     const rep = new Set<string>();
@@ -128,6 +129,7 @@ export function CargueExistenciasCanalesPage() {
     if (reporte.totalPiezas != null && reporte.totalPiezas !== filas.length) avisos.push(`El reporte dice ${reporte.totalPiezas} piezas y se leyeron ${filas.length}.`);
     if (reporte.totalFrioKg != null && Math.abs(reporte.totalFrioKg - totalKg) > 0.5) avisos.push(`El reporte suma ${kg(reporte.totalFrioKg)} kg en frío y las filas leídas ${kg(totalKg)} kg.`);
     if (reporte.omitidas) avisos.push(`${reporte.omitidas} fila(s) sin barcode o sin peso no se cargarán.`);
+    if (resumen.huerfanas.length) avisos.push(`Media(s) canal sin su pareja en el archivo: ${resumen.huerfanas.join(', ')}.`);
     const nitReporte = soloDigitos(reporte.cliente?.split('-')[0]);
     if (cliente?.nit && nitReporte && !soloDigitos(cliente.nit).startsWith(nitReporte.slice(0, 9)) && !nitReporte.startsWith(soloDigitos(cliente.nit).slice(0, 9))) {
       avisos.push(`El cliente del reporte (${reporte.cliente}) no coincide con el cliente elegido (${cliente.concepto}).`);
@@ -190,7 +192,7 @@ export function CargueExistenciasCanalesPage() {
               Cargue CE{hecho.ceNumber} registrado (recibo RC{hecho.rcNumber}).
             </p>
             <p>
-              {hecho.canales} canales · {kg(hecho.pesoKg)} kg ingresaron a {hecho.cliente} · bodega {hecho.bodega}.
+              {hecho.canales.toLocaleString('es-CO')} canales ({hecho.piezas} piezas) · {kg(hecho.pesoKg)} kg ingresaron a {hecho.cliente} · bodega {hecho.bodega}.
             </p>
           </div>
         </Card>
@@ -256,7 +258,10 @@ export function CargueExistenciasCanalesPage() {
               <div className="xl:col-span-2"><span className="text-muted-foreground">Cliente del reporte:</span> <b>{reporte.cliente ?? '—'}</b></div>
               <div><span className="text-muted-foreground">Operario:</span> <b>{reporte.operario ?? '—'}</b></div>
               <div className="sm:col-span-2 xl:col-span-5 text-base">
-                <b>{filas.length}</b> canales · <b>{kg(totalKg)}</b> kg en frío
+                <b>{resumen.canales.toLocaleString('es-CO')}</b> canales ({resumen.piezas} piezas) · <b>{kg(totalKg)}</b> kg en frío
+                <span className="block text-xs text-muted-foreground">
+                  {resumen.completas} canal(es) completa(s){resumen.animalesEnMedias ? ` · ${resumen.animalesEnMedias} canal(es) en medias (${resumen.animalesEnMedias * 2} medias)` : ''}. Cada pieza queda con su barcode para pistolearla.
+                </span>
               </div>
             </div>
             {[...bloqueos.map((t) => ({ t, grave: true })), ...avisos.map((t) => ({ t, grave: false }))].map(({ t, grave }) => (
@@ -268,7 +273,7 @@ export function CargueExistenciasCanalesPage() {
               <table className="w-full min-w-[900px] text-sm">
                 <thead className="sticky top-0 bg-muted text-left text-xs uppercase text-muted-foreground">
                   <tr>
-                    {['No.', 'Lote', 'Fecha', 'Código', 'Turno', 'Género', 'Barcode', 'Tipo', 'Caliente (kg)', 'Frío (kg)'].map((h) => (
+                    {['No.', 'Canal', 'Lote', 'Fecha', 'Código', 'Turno', 'Género', 'Barcode', 'Tipo', 'Caliente (kg)', 'Frío (kg)'].map((h) => (
                       <th key={h} className={cn('px-2 py-2 font-semibold', /kg/.test(h) && 'text-right')}>{h}</th>
                     ))}
                   </tr>
@@ -279,6 +284,12 @@ export function CargueExistenciasCanalesPage() {
                     return (
                       <tr key={f.n} className={cn(mal && 'bg-red-50 text-red-800')}>
                         <td className="px-2 py-1.5 tabular-nums">{f.n}</td>
+                        <td className="px-2 py-1.5 whitespace-nowrap tabular-nums">
+                          {resumen.porFila.get(f.n)?.canal ?? '—'}
+                          {resumen.porFila.get(f.n)?.parte && (
+                            <span className="ml-1 rounded bg-muted px-1 text-[11px] text-muted-foreground">media {resumen.porFila.get(f.n)?.parte}</span>
+                          )}
+                        </td>
                         <td className="px-2 py-1.5">{f.lote}</td>
                         <td className="px-2 py-1.5">{fecha(f.fecha)}</td>
                         <td className="px-2 py-1.5">{f.codigo}</td>
@@ -311,7 +322,7 @@ export function CargueExistenciasCanalesPage() {
         titulo={`Cargar CE${opciones.data?.siguiente ?? ''} al inventario`}
         descripcion={
           <span>
-            Ingresarán <b>{filas.length}</b> canales (<b>{kg(totalKg)}</b> kg) de <b>{cliente?.concepto}</b> a la bodega{' '}
+            Ingresarán <b>{resumen.canales.toLocaleString('es-CO')}</b> canales en <b>{resumen.piezas}</b> piezas (<b>{kg(totalKg)}</b> kg) de <b>{cliente?.concepto}</b> a la bodega{' '}
             <b>{bodegas.find((b) => b.id === bodegaId)?.nombre}</b>, <b>CAVA {cava}</b>
             {reporte?.numero ? `, del reporte No. ${reporte.numero}` : ''}. Quedan disponibles de inmediato para despacho.
           </span>
@@ -369,7 +380,7 @@ function Historial() {
           <thead className="bg-muted text-left text-xs uppercase text-muted-foreground">
             <tr>
               <th className="w-8 px-2 py-2" />
-              {['Cargue', 'Fecha', 'Cliente / bodega', 'Reporte', 'Canales', 'Kg', 'En inventario', 'Usuario', 'Soportes'].map((h) => (
+              {['Cargue', 'Fecha', 'Cliente / bodega', 'Reporte', 'Canales (piezas)', 'Kg', 'Piezas en inventario', 'Usuario', 'Soportes'].map((h) => (
                 <th key={h} className="px-2 py-2 font-semibold">{h}</th>
               ))}
             </tr>
@@ -397,7 +408,9 @@ function Historial() {
                       {f.numeroReporte ? `No. ${f.numeroReporte}` : '—'}
                       <span className="block text-xs text-muted-foreground">{fecha(f.fechaReporte)}</span>
                     </td>
-                    <td className="px-2 py-2 tabular-nums">{f.canales}</td>
+                    <td className="px-2 py-2 tabular-nums">
+                      {f.canales.toLocaleString('es-CO')} <span className="text-xs text-muted-foreground">({f.piezas})</span>
+                    </td>
                     <td className="px-2 py-2 tabular-nums">{kg(f.pesoKg)}</td>
                     <td className="px-2 py-2 tabular-nums">
                       {f.enInventario}
@@ -435,13 +448,14 @@ function Historial() {
 
 function DetalleCargue({ id }: { id: string }) {
   const { data = [], isLoading, isError } = useDetalleCargue(id);
+  const grupos = useMemo(() => resumirCanales(data.map((p) => ({ n: p.n, lote: p.lote, codigo: p.codigoAnimal, barcode: p.barcode ?? String(p.n), tipo: p.tipo }))), [data]);
   if (isLoading) return <p className="text-sm text-muted-foreground">Cargando canales…</p>;
   if (isError) return <p className="text-sm text-destructive">No se pudo cargar el detalle.</p>;
   return (
     <table className="w-full text-xs">
       <thead className="text-left text-muted-foreground">
         <tr>
-          {['No.', 'Barcode', 'Tipo', 'Lote', 'Código animal', 'Sacrificio', 'Kg', 'Estado'].map((h) => (
+          {['No.', 'Canal', 'Barcode', 'Tipo', 'Lote', 'Código animal', 'Sacrificio', 'Kg', 'Estado'].map((h) => (
             <th key={h} className="px-2 py-1 font-semibold">{h}</th>
           ))}
         </tr>
@@ -450,6 +464,10 @@ function DetalleCargue({ id }: { id: string }) {
         {data.map((p) => (
           <tr key={p.n}>
             <td className="px-2 py-1 tabular-nums">{p.n}</td>
+            <td className="px-2 py-1 whitespace-nowrap tabular-nums">
+              {grupos.porFila.get(p.n)?.canal ?? '—'}
+              {grupos.porFila.get(p.n)?.parte && <span className="ml-1 text-muted-foreground">media {grupos.porFila.get(p.n)?.parte}</span>}
+            </td>
             <td className="px-2 py-1 font-mono font-semibold">{p.barcode}</td>
             <td className="px-2 py-1">{p.tipo}</td>
             <td className="px-2 py-1">{p.lote}</td>

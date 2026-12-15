@@ -17,6 +17,8 @@ export interface CargueHecho {
   rcNumber: number;
   cliente: string;
   bodega: string;
+  piezas: number;
+  /** Canales equivalentes (media = 0,5). */
   canales: number;
   pesoKg: number;
 }
@@ -30,6 +32,8 @@ export interface FilaHistorial {
   cava: number;
   numeroReporte: string | null;
   fechaReporte: string | null;
+  piezas: number;
+  /** Canales equivalentes (media = 0,5). */
   canales: number;
   pesoKg: number;
   enInventario: number;

@@ -181,6 +181,56 @@ export async function leerReporteCanales(file: File): Promise<ReporteCargue> {
   throw new Error('Formato no soportado: usa el Excel exportado del reporte (.xls de FrigoAPP o .xlsx).');
 }
 
+/** ¿La pieza es media canal? (canal completa = 1 canal; media = 0,5). */
+export const esMedia = (tipo: string | null | undefined) => /MEDIA/i.test(tipo ?? '');
+
+export interface ResumenCanales {
+  piezas: number;
+  /** Canales equivalentes (media = 0,5). */
+  canales: number;
+  completas: number;
+  /** Animales que vienen en medias canales. */
+  animalesEnMedias: number;
+  /** Medias sin su pareja en el archivo (barcode). */
+  huerfanas: string[];
+  /** Por número de fila: canal al que pertenece y, si es media, cuál de las dos. */
+  porFila: Map<number, { canal: number; parte: string | null }>;
+}
+
+/**
+ * Agrupa las piezas por animal (lote + código del sacrificio): una canal completa es un animal;
+ * las dos medias del mismo animal forman una canal (se guardan como dos piezas con su barcode).
+ */
+export function resumirCanales(filas: { n: number; lote?: string | null; codigo?: string | null; barcode: string; tipo: string | null }[]): ResumenCanales {
+  const grupos = new Map<string, typeof filas>();
+  for (const f of filas) {
+    const clave = f.codigo ? `${f.lote ?? ''}|${f.codigo}` : `bc|${f.barcode}`;
+    grupos.set(clave, [...(grupos.get(clave) ?? []), f]);
+  }
+  const porFila = new Map<number, { canal: number; parte: string | null }>();
+  let canal = 0;
+  let completas = 0;
+  let animalesEnMedias = 0;
+  const huerfanas: string[] = [];
+  for (const piezas of grupos.values()) {
+    for (const p of piezas.filter((x) => !esMedia(x.tipo))) {
+      canal++;
+      completas++;
+      porFila.set(p.n, { canal, parte: null });
+    }
+    const medias = piezas.filter((x) => esMedia(x.tipo));
+    for (let i = 0; i < medias.length; i += 2) {
+      canal++;
+      const par = medias.slice(i, i + 2);
+      if (par.length === 2) animalesEnMedias++;
+      else huerfanas.push(par[0].barcode);
+      par.forEach((m, k) => porFila.set(m.n, { canal, parte: par.length === 2 ? `${k + 1}/2` : '1/2' }));
+    }
+  }
+  const canalesEq = Math.round(filas.reduce((s, f) => s + (esMedia(f.tipo) ? 0.5 : 1), 0) * 10) / 10;
+  return { piezas: filas.length, canales: canalesEq, completas, animalesEnMedias, huerfanas, porFila };
+}
+
 /** Contenido de un archivo en base64 (sin prefijo). */
 export function aBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
