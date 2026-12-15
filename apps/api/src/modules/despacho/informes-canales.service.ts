@@ -31,6 +31,72 @@ const TOLERANCIA_MERMA = 1.5;
 type Aviso = { texto: string; grave: boolean };
 type Animales = Map<number, Map<string, { codigo: string; sexo: string | null; tipo: string | null }>>;
 
+/** Fila pieza por pieza del detalle: pieza propia (lote = OB) o canal recibida de otra planta (lote externo, sin turno). */
+interface PiezaFila {
+  no: number;
+  id: string;
+  canalPiezaId: string | null;
+  lote: number | string;
+  fechaSacrificio: string;
+  codigoAnimal: string | null;
+  turno: number | null;
+  sexo: string | null;
+  tipoAnimal: string | null;
+  genero: string | null;
+  precinto: string | null;
+  pieza: CanalPiezaTipo;
+  productoCodigo: string;
+  producto: string;
+  calienteKg: number;
+  frioKg: number | null;
+  mermaKg: number | null;
+  mermaPct: number | null;
+  mermaEsperada: number | null;
+  diasFrio: number;
+  avisos: Aviso[];
+  cava: string;
+  operario: string;
+  operarioId: string;
+  at: string;
+  recibida: boolean;
+}
+
+const claveAnimal = (p: PiezaFila) => (p.recibida ? `R${p.lote}-${p.codigoAnimal}` : `${p.lote}-${p.turno}`);
+
+/** Tipo de pieza de una canal recibida según el nombre del producto de FrigoAPP. */
+const piezaRecibida = (producto: string | null): CanalPiezaTipo => {
+  const t = (producto ?? '').toUpperCase();
+  if (!t.includes('MEDIA')) return 'canal';
+  return t.includes('CON COLA') ? 'cizq' : 'cder';
+};
+
+function avisosPieza(caliente: number, frio: number | null, mermaPct: number | null, mermaEsperada: number | null, diasFrio: number): Aviso[] {
+  if (frio == null) return [{ texto: 'Sin peso en frío.', grave: false }];
+  if (frio > caliente) return [{ texto: `Pesó más en frío (${frio} kg) que en caliente (${caliente} kg).`, grave: true }];
+  if (mermaPct != null && mermaEsperada != null && Math.abs(mermaPct - mermaEsperada) > TOLERANCIA_MERMA) return [{ texto: `Merma ${mermaPct} % frente a ${mermaEsperada} % esperada (${diasFrio} días en frío).`, grave: Math.abs(mermaPct - mermaEsperada) > TOLERANCIA_MERMA * 2 }];
+  return [];
+}
+
+function totalesDe(piezas: PiezaFila[], curva: Curva) {
+  const calienteKg = r2(piezas.reduce((s, p) => s + p.calienteKg, 0));
+  const conFrio = piezas.filter((p) => p.frioKg != null);
+  const frioKg = r2(conFrio.reduce((s, p) => s + (p.frioKg ?? 0), 0));
+  const calienteConFrio = conFrio.reduce((s, p) => s + p.calienteKg, 0);
+  const mermaKg = r2(calienteConFrio - frioKg);
+  return {
+    piezas: piezas.length,
+    animales: new Set(piezas.map(claveAnimal)).size,
+    calienteKg,
+    frioKg: conFrio.length ? frioKg : null,
+    promedioKg: piezas.length ? r2(calienteKg / piezas.length) : null,
+    mermaKg: conFrio.length ? mermaKg : null,
+    mermaPct: conFrio.length && calienteConFrio ? r2((mermaKg / calienteConFrio) * 100) : null,
+    mermaEsperada: piezas.length && curva.length ? r2(piezas.reduce((s, p) => s + (p.mermaEsperada ?? 0), 0) / piezas.length) : null,
+    diasFrioProm: piezas.length ? r1(piezas.reduce((s, p) => s + p.diasFrio, 0) / piezas.length) : null,
+    sinPesoFrio: piezas.length - conFrio.length,
+  };
+}
+
 @Injectable()
 export class InformesCanalesService {
   constructor(
@@ -115,6 +181,7 @@ export class InformesCanalesService {
     const conOD = tipo === 'frio';
     const hoy = plantToday();
     const itemSel = { pesoCalienteKg: true, despachoKg: true, createdAt: true, createdById: true, canalPieza: { select: { evento: { select: { ordenBeneficio: { select: { date: true } } } } } } } as const;
+    const recibidaSel = { pesoKg: true, despachoKg: true, despachadoAt: true, despachadoById: true, createdAt: true, fechaBeneficio: true, receiptOrder: { select: { processDate: true } } } as const;
     const [ordenes, clientes, ods, clientesOD, curva, enCava] = await Promise.all([
       this.prisma.canalDispatchOrder.findMany({
         where: { plantId: ctx.plantId, tipo, deletedAt: null, processDate: rango, ...(filtroCliente ? { cliente: { concepto: filtroCliente } } : {}) },
@@ -126,7 +193,7 @@ export class InformesCanalesService {
           tienda: { select: { codigo: true, nombre: true } },
           guiaTransporte: { select: { id: true, numero: true, codigo: true } },
           items: { select: itemSel },
-          _count: { select: { canalesRecibidas: true } },
+          canalesRecibidas: { select: recibidaSel },
         },
       }),
       this.prisma.cliente.findMany({ where: { ordenesDespachoCanales: { some: { plantId: ctx.plantId, tipo, deletedAt: null } } }, select: { concepto: true }, orderBy: { concepto: 'asc' } }),
@@ -139,6 +206,7 @@ export class InformesCanalesService {
               cliente: { select: { concepto: true, nit: true } },
               productionOrders: { where: { deletedAt: null }, select: { id: true, opNumber: true }, orderBy: { opNumber: 'asc' } },
               items: { select: itemSel },
+              canalesRecibidas: { select: recibidaSel },
             },
           })
         : [],
@@ -155,12 +223,17 @@ export class InformesCanalesService {
             group by 1, 2 order by 1, 2`
         : Promise.resolve([] as Record<string, unknown>[]),
     ]);
-    const piezasDe = (items: { pesoCalienteKg: Prisma.Decimal; despachoKg: Prisma.Decimal | null; createdAt: Date; canalPieza: { evento: { ordenBeneficio: { date: Date } } } }[]) => items.map((i) => ({ caliente: Number(i.pesoCalienteKg), frio: i.despachoKg == null ? null : Number(i.despachoKg), sacrificio: d(i.canalPieza.evento.ordenBeneficio.date), at: i.createdAt }));
+    type RecibidaLista = { pesoKg: Prisma.Decimal; despachoKg: Prisma.Decimal | null; despachadoAt: Date | null; despachadoById: string | null; createdAt: Date; fechaBeneficio: Date | null; receiptOrder: { processDate: Date } };
+    const piezasDe = (items: { pesoCalienteKg: Prisma.Decimal; despachoKg: Prisma.Decimal | null; createdAt: Date; canalPieza: { evento: { ordenBeneficio: { date: Date } } } }[], recibidas: RecibidaLista[]) => [
+      ...items.map((i) => ({ caliente: Number(i.pesoCalienteKg), frio: i.despachoKg == null ? null : Number(i.despachoKg), sacrificio: d(i.canalPieza.evento.ordenBeneficio.date), at: i.createdAt })),
+      ...recibidas.map((r) => ({ caliente: Number(r.pesoKg), frio: r.despachoKg == null ? null : Number(r.despachoKg), sacrificio: d(r.fechaBeneficio ?? r.receiptOrder.processDate), at: r.despachadoAt ?? r.createdAt })),
+    ];
+    const operariosDe = (items: { createdById: string }[], recibidas: RecibidaLista[]) => new Set([...items.map((i) => i.createdById), ...recibidas.map((r) => r.despachadoById).filter((x): x is string => !!x)]).size;
     const filas = [
       ...ordenes.map((o) => {
         const fecha = d(o.processDate);
         const guia = o.guiaTransporte ? (o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`) : null;
-        const ev = this.evaluarOrden({ clase: 'dc', estado: o.status, cerradaAt: o.cerradaAt, creadaAt: o.createdAt, guia, fecha }, piezasDe(o.items), curva, hoy);
+        const ev = this.evaluarOrden({ clase: 'dc', estado: o.status, cerradaAt: o.cerradaAt, creadaAt: o.createdAt, guia, fecha }, piezasDe(o.items, o.canalesRecibidas), curva, hoy);
         return {
           id: o.id,
           clase: 'dc' as const,
@@ -176,15 +249,15 @@ export class InformesCanalesService {
           guia,
           guiaId: o.guiaTransporte?.id ?? null,
           ops: [] as { id: string; op: number }[],
-          piezas: o.items.length + o._count.canalesRecibidas,
-          recibidas: o._count.canalesRecibidas,
-          operarios: new Set(o.items.map((i) => i.createdById)).size,
+          piezas: o.items.length + o.canalesRecibidas.length,
+          recibidas: o.canalesRecibidas.length,
+          operarios: operariosDe(o.items, o.canalesRecibidas),
           ...ev,
         };
       }),
       ...ods.map((o) => {
         const fecha = d(o.processDate);
-        const ev = this.evaluarOrden({ clase: 'od', estado: o.status, cerradaAt: null, creadaAt: o.createdAt, guia: null, fecha }, piezasDe(o.items), curva, hoy);
+        const ev = this.evaluarOrden({ clase: 'od', estado: o.status, cerradaAt: null, creadaAt: o.createdAt, guia: null, fecha }, piezasDe(o.items, o.canalesRecibidas), curva, hoy);
         return {
           id: o.id,
           clase: 'od' as const,
@@ -200,9 +273,9 @@ export class InformesCanalesService {
           guia: null,
           guiaId: null,
           ops: o.productionOrders.map((p) => ({ id: p.id, op: p.opNumber })),
-          piezas: o.items.length,
-          recibidas: 0,
-          operarios: new Set(o.items.map((i) => i.createdById)).size,
+          piezas: o.items.length + o.canalesRecibidas.length,
+          recibidas: o.canalesRecibidas.length,
+          operarios: operariosDe(o.items, o.canalesRecibidas),
           ...ev,
         };
       }),
@@ -257,6 +330,7 @@ export class InformesCanalesService {
         tienda: { select: { codigo: true, nombre: true } },
         guiaTransporte: { select: { id: true, numero: true, codigo: true, fecha: true, placa: true, tipoVehiculo: true, conductor: true, cedula: true, createdAt: true, createdById: true } },
         items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
+        canalesRecibidas: { orderBy: [{ despachadoAt: 'asc' }, { codigo: 'asc' }], select: canalRecibidaSelect },
         pickings: { select: { id: true, remisionNumero: true, tiendaCodigo: true, tiendaNombre: true, status: true } },
       },
     });
@@ -270,7 +344,7 @@ export class InformesCanalesService {
     await asegurarModulo(this.prisma, ctx, o.tipo === 'caliente' ? MODULO_INFORME_CANAL_CALIENTE : MODULO_INFORME_CANAL_FRIA);
     const fecha = d(o.processDate);
     const curva = await this.curvaMerma(ctx.plantId);
-    const { piezas, lotes, totales } = await this.piezasDe(ctx, o.items, fecha, curva);
+    const { piezas, lotes, lotesExternos, totales } = await this.piezasConRecibidas(ctx, o.items, o.canalesRecibidas, fecha, curva);
     const guia = o.guiaTransporte ? (o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`) : null;
     const extras = await this.extrasDe(ctx, { clase: 'dc', estado: o.status, cerradaAt: o.cerradaAt, creadaAt: o.createdAt, createdById: o.createdById, guia, guiaAt: o.guiaTransporte?.createdAt ?? null, guiaPor: o.guiaTransporte?.createdById ?? null, fecha, numero: `DC${o.dcNumber}` }, o.items, piezas, curva);
     const c = o.cliente;
@@ -295,6 +369,7 @@ export class InformesCanalesService {
         : null,
       remisiones: o.pickings.map((k) => ({ id: k.id, numero: k.remisionNumero, tienda: [k.tiendaCodigo, k.tiendaNombre].filter(Boolean).join(' - ') || null, estado: k.status })),
       lotes,
+      lotesExternos,
       fechasSacrificio: [...new Set(piezas.map((x) => x.fechaSacrificio))].sort(),
       piezas,
       totales,
@@ -320,7 +395,7 @@ export class InformesCanalesService {
     for (const ref of lotes) animales.get(ref)?.forEach((v, k) => animalPorEvento.set(k, v));
     // Nombres de operarios (regla fantasma).
     const nombre = nombres ?? (await this.nombresDe(items.map((i) => i.createdById)));
-    const piezas = items.map((i, k) => {
+    const piezas = items.map((i, k): PiezaFila => {
       const ev = i.canalPieza.evento;
       const ob = ev.ordenBeneficio;
       const turno = i.canalPieza.turno ?? ev.sequence;
@@ -334,10 +409,7 @@ export class InformesCanalesService {
       const sacrificio = d(ob.date);
       const diasFrio = diasFrioDe(sacrificio, fecha);
       const mermaEsperada = curva.length ? esperadaDe(curva, diasFrio) : null;
-      const avisos: Aviso[] = [];
-      if (frio == null) avisos.push({ texto: 'Sin peso en frío.', grave: false });
-      else if (frio > caliente) avisos.push({ texto: `Pesó más en frío (${frio} kg) que en caliente (${caliente} kg).`, grave: true });
-      else if (mermaPct != null && mermaEsperada != null && Math.abs(mermaPct - mermaEsperada) > TOLERANCIA_MERMA) avisos.push({ texto: `Merma ${mermaPct} % frente a ${mermaEsperada} % esperada (${diasFrio} días en frío).`, grave: Math.abs(mermaPct - mermaEsperada) > TOLERANCIA_MERMA * 2 });
+      const avisos = avisosPieza(caliente, frio, mermaPct, mermaEsperada, diasFrio);
       return {
         no: k + 1,
         id: i.id,
@@ -364,29 +436,64 @@ export class InformesCanalesService {
         operario: nombre.get(i.createdById) ?? '—',
         operarioId: i.createdById,
         at: i.createdAt.toISOString(),
+        recibida: false,
       };
     });
-    const calienteKg = r2(piezas.reduce((s, p) => s + p.calienteKg, 0));
-    const conFrio = piezas.filter((p) => p.frioKg != null);
-    const frioKg = r2(conFrio.reduce((s, p) => s + (p.frioKg ?? 0), 0));
-    const calienteConFrio = conFrio.reduce((s, p) => s + p.calienteKg, 0);
-    const mermaKg = r2(calienteConFrio - frioKg);
-    const diasProm = piezas.length ? r1(piezas.reduce((s, p) => s + p.diasFrio, 0) / piezas.length) : null;
+    return { piezas, lotes: lotes.sort((a, b) => a - b), totales: totalesDe(piezas, curva) };
+  }
+
+  /**
+   * Piezas propias más las canales recibidas de otra planta (cargue de existencias / FrigoAPP) que
+   * salieron en la orden: así el detalle no queda en cero cuando la orden solo tiene recibidas.
+   */
+  private async piezasConRecibidas(ctx: AuthContext, items: ItemCanal[], recibidas: CanalRecibida[], fecha: string, curva: Curva) {
+    const propias = await this.piezasDe(ctx, items, fecha, curva);
+    const nombres = await this.nombresDe(recibidas.map((r) => r.despachadoById ?? r.createdById));
+    const externas = recibidas.map((r): PiezaFila => {
+      const caliente = Number(r.pesoKg);
+      const frio = r.despachoKg == null ? null : Number(r.despachoKg);
+      const merma = frio == null ? null : r2(caliente - frio);
+      const mermaPct = merma == null || !caliente ? null : r2((merma / caliente) * 100);
+      const sacrificio = d(r.fechaBeneficio ?? r.receiptOrder.processDate);
+      const diasFrio = diasFrioDe(sacrificio, fecha);
+      const mermaEsperada = curva.length ? esperadaDe(curva, diasFrio) : null;
+      const pieza = piezaRecibida(r.productoExterno);
+      const operarioId = r.despachadoById ?? r.createdById;
+      return {
+        no: 0,
+        id: r.id,
+        canalPiezaId: null,
+        lote: r.lote?.trim() || `RC${r.receiptOrder.receiptNumber}`,
+        fechaSacrificio: sacrificio,
+        codigoAnimal: r.identificacion?.trim() || String(r.codigo),
+        turno: null,
+        sexo: null,
+        tipoAnimal: null,
+        genero: null,
+        precinto: r.barcodeExterno,
+        pieza,
+        productoCodigo: PRODUCTO_PIEZA[pieza].codigo,
+        producto: r.productoExterno?.toUpperCase() ?? PRODUCTO_PIEZA[pieza].nombre,
+        calienteKg: caliente,
+        frioKg: frio,
+        mermaKg: merma,
+        mermaPct,
+        mermaEsperada,
+        diasFrio,
+        avisos: avisosPieza(caliente, frio, mermaPct, mermaEsperada, diasFrio),
+        cava: `CAVA ${r.cava}`,
+        operario: nombres.get(operarioId) ?? '—',
+        operarioId,
+        at: (r.despachadoAt ?? r.createdAt).toISOString(),
+        recibida: true,
+      };
+    });
+    const piezas = [...propias.piezas, ...externas].map((p, k) => ({ ...p, no: k + 1 }));
     return {
       piezas,
-      lotes: lotes.sort((a, b) => a - b),
-      totales: {
-        piezas: piezas.length,
-        animales: new Set(items.map((i) => i.canalPieza.evento.id)).size,
-        calienteKg,
-        frioKg: conFrio.length ? frioKg : null,
-        promedioKg: piezas.length ? r2(calienteKg / piezas.length) : null,
-        mermaKg: conFrio.length ? mermaKg : null,
-        mermaPct: conFrio.length && calienteConFrio ? r2((mermaKg / calienteConFrio) * 100) : null,
-        mermaEsperada: piezas.length && curva.length ? r2(piezas.reduce((s, p) => s + (p.mermaEsperada ?? 0), 0) / piezas.length) : null,
-        diasFrioProm: diasProm,
-        sinPesoFrio: piezas.length - conFrio.length,
-      },
+      lotes: propias.lotes,
+      lotesExternos: [...new Set(externas.map((p) => String(p.lote)))].sort(),
+      totales: totalesDe(piezas, curva),
     };
   }
 
@@ -405,14 +512,15 @@ export class InformesCanalesService {
     ctx: AuthContext,
     cab: { clase: 'dc' | 'od'; estado: string; cerradaAt: Date | null; creadaAt: Date; createdById: string; guia: string | null; guiaAt: Date | null; guiaPor: string | null; fecha: string; numero: string },
     items: ItemCanal[],
-    piezas: Awaited<ReturnType<InformesCanalesService['piezasDe']>>['piezas'],
+    piezas: PiezaFila[],
     curva: Curva,
   ) {
     const hoy = plantToday();
+    const refsOB = [...new Set(piezas.filter((p) => !p.recibida).map((p) => Number(p.lote)))];
     const [correcciones, obs, usuarios] = await Promise.all([
       this.prisma.canalPiezaEdicion.findMany({ where: { piezaId: { in: items.map((i) => i.canalPieza.id) } }, select: { piezaId: true, pesoAnteriorKg: true, pesoNuevoKg: true, piezaAnterior: true, piezaNueva: true, editedById: true, editedAt: true }, orderBy: { editedAt: 'asc' } }),
-      this.prisma.ordenBeneficio.findMany({ where: { plantId: ctx.plantId, reference: { in: [...new Set(piezas.map((p) => p.lote))] }, deletedAt: null }, select: { id: true, reference: true, date: true, cliente: true } }),
-      this.prisma.appUser.findMany({ where: { id: { in: [...new Set([cab.createdById, cab.guiaPor, ...items.map((i) => i.createdById)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true, role: true } }),
+      this.prisma.ordenBeneficio.findMany({ where: { plantId: ctx.plantId, reference: { in: refsOB }, deletedAt: null }, select: { id: true, reference: true, date: true, cliente: true } }),
+      this.prisma.appUser.findMany({ where: { id: { in: [...new Set([cab.createdById, cab.guiaPor, ...items.map((i) => i.createdById), ...piezas.map((p) => p.operarioId)].filter((x): x is string => !!x))] } }, select: { id: true, fullName: true, role: true } }),
     ]);
     const correccionesConNombre = correcciones.length ? await this.nombresDe(correcciones.map((c) => c.editedById)) : new Map<string, string>();
     const nombre = new Map(usuarios.map((u) => [u.id, nombreVisible(u)]));
@@ -425,7 +533,7 @@ export class InformesCanalesService {
         const k = clave(p);
         const g = m.get(k) ?? { clave: k, etiqueta: etiqueta(k), piezas: 0, animales: new Set<string>(), caliente: 0, frio: 0, calienteConFrio: 0, dias: [] };
         g.piezas++;
-        g.animales.add(`${p.lote}-${p.turno}`);
+        g.animales.add(claveAnimal(p));
         g.caliente += p.calienteKg;
         if (p.frioKg != null) {
           g.frio += p.frioKg;
@@ -437,7 +545,12 @@ export class InformesCanalesService {
       return [...m.values()].map((g) => ({ clave: String(g.clave), etiqueta: g.etiqueta, piezas: g.piezas, animales: g.animales.size, calienteKg: r2(g.caliente), frioKg: g.calienteConFrio ? r2(g.frio) : null, mermaPct: g.calienteConFrio ? r2(((g.calienteConFrio - g.frio) / g.calienteConFrio) * 100) : null, diasFrio: r1(g.dias.reduce((s, x) => s + x, 0) / g.dias.length) }));
     };
     const obPorRef = new Map(obs.map((o) => [o.reference, o]));
-    const porLote = grupo((p) => p.lote, (k) => `OB${k}`).map((g) => ({ ...g, obId: obPorRef.get(Number(g.clave))?.id ?? null, fecha: obPorRef.get(Number(g.clave)) ? d(obPorRef.get(Number(g.clave))!.date) : null, proveedorCliente: obPorRef.get(Number(g.clave))?.cliente ?? null })).sort((a, b) => Number(a.clave) - Number(b.clave));
+    const porLote = grupo((p) => (p.recibida ? `LOTE ${p.lote} (RECIBIDA)` : p.lote), (k) => (typeof k === 'number' ? `OB${k}` : k))
+      .map((g) => {
+        const ob = /^\d+$/.test(g.clave) ? obPorRef.get(Number(g.clave)) : undefined;
+        return { ...g, obId: ob?.id ?? null, fecha: ob ? d(ob.date) : null, proveedorCliente: ob?.cliente ?? null };
+      })
+      .sort((a, b) => a.etiqueta.localeCompare(b.etiqueta, 'es', { numeric: true }));
     const porCava = grupo((p) => p.cava, (k) => k).sort((a, b) => b.piezas - a.piezas);
     const porPieza = grupo((p) => p.pieza, (k) => PRODUCTO_PIEZA[k as CanalPiezaTipo].nombre).sort((a, b) => b.piezas - a.piezas);
     // Personal: quién pistoleó, cuántas, en qué lapso.
@@ -669,12 +782,13 @@ export class InformesCanalesService {
         cliente: { select: { concepto: true, nit: true } },
         productionOrders: { where: { deletedAt: null }, select: { id: true, opNumber: true }, orderBy: { opNumber: 'asc' } },
         items: { orderBy: { createdAt: 'asc' }, select: itemCanalSelect },
+        canalesRecibidas: { orderBy: [{ despachadoAt: 'asc' }, { codigo: 'asc' }], select: canalRecibidaSelect },
       },
     });
     if (!o) throw new NotFoundException('La orden de traslado no existe.');
     const fecha = d(o.processDate);
     const curva = await this.curvaMerma(ctx.plantId);
-    const { piezas, lotes, totales } = await this.piezasDe(ctx, o.items, fecha, curva);
+    const { piezas, lotes, lotesExternos, totales } = await this.piezasConRecibidas(ctx, o.items, o.canalesRecibidas, fecha, curva);
     const extras = await this.extrasDe(ctx, { clase: 'od', estado: o.status, cerradaAt: null, creadaAt: o.createdAt, createdById: o.createdById, guia: null, guiaAt: null, guiaPor: null, fecha, numero: `OD${o.odNumber}` }, o.items, piezas, curva);
     return {
       id: o.id,
@@ -695,6 +809,7 @@ export class InformesCanalesService {
       guia: null,
       remisiones: [],
       lotes,
+      lotesExternos,
       fechasSacrificio: [...new Set(piezas.map((x) => x.fechaSacrificio))].sort(),
       piezas,
       totales,
@@ -711,7 +826,7 @@ type ItemCanal = Prisma.DispatchOrderItemGetPayload<{ select: typeof itemCanalSe
 
 /** Canal recibida de otra planta que salió en la orden (se pistolea con su barcode original). */
 const canalRecibidaSelect = {
-  id: true, codigo: true, lote: true, identificacion: true, barcodeExterno: true, productoExterno: true, fechaBeneficio: true, pesoKg: true, despachoKg: true, despachadoAt: true, createdAt: true,
+  id: true, codigo: true, cava: true, lote: true, identificacion: true, barcodeExterno: true, productoExterno: true, fechaBeneficio: true, pesoKg: true, despachoKg: true, despachadoAt: true, despachadoById: true, createdAt: true, createdById: true,
   receiptOrder: { select: { receiptNumber: true, processDate: true } },
 } as const;
 type CanalRecibida = Prisma.CanalReceiptItemGetPayload<{ select: typeof canalRecibidaSelect }>;

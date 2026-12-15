@@ -59,7 +59,7 @@ export async function generarTrasladoCanalesPdf(r: DetalleDC, operario: string) 
     ],
     columnStyles: { 0: { cellWidth: 8 }, 1: { cellWidth: 10 }, 2: { cellWidth: 17 }, 3: { cellWidth: 15 }, 4: { cellWidth: 11 }, 5: { cellWidth: 24 }, 6: { cellWidth: 14 }, 8: { cellWidth: 17, halign: 'right' }, 9: { cellWidth: 14, halign: 'right' }, 10: { cellWidth: 10, halign: 'right' }, 11: { cellWidth: 9, halign: 'right' }, 12: { cellWidth: 18 } },
     body: [
-      ...r.piezas.map((p) => [pad(p.no, n), String(p.lote), fmtFecha(p.fechaSacrificio), p.codigoAnimal ?? '—', String(p.turno).padStart(3, '0'), p.genero ?? '—', p.precinto ?? '—', p.producto, num(p.calienteKg, 2), frio(p.frioKg), frio(p.mermaKg), frio(p.mermaPct), '']),
+      ...r.piezas.map((p) => [pad(p.no, n), String(p.lote), fmtFecha(p.fechaSacrificio), p.codigoAnimal ?? '—', p.turno == null ? '—' : String(p.turno).padStart(3, '0'), p.genero ?? '—', p.precinto ?? '—', p.producto, num(p.calienteKg, 2), frio(p.frioKg), frio(p.mermaKg), frio(p.mermaPct), p.recibida ? 'RECIBIDA' : '']),
       [{ content: 'TOTALES', colSpan: 13, styles: { ...negrita, fontSize: 8 } }],
       [{ content: 'PIEZAS', colSpan: 2, styles: lbl }, { content: 'CALIENTE(kg)', colSpan: 3, styles: lbl }, { content: 'FRÍO(kg)', colSpan: 2, styles: lbl }, { content: 'PROMEDIO(kg)', colSpan: 3, styles: lbl }, { content: 'MERMA(kg | %)', colSpan: 3, styles: lbl }],
       [{ content: String(t.piezas), colSpan: 2, styles: negrita }, { content: num(t.calienteKg, 1), colSpan: 3, styles: negrita }, { content: frio(t.frioKg), colSpan: 2, styles: negrita }, { content: num(t.promedioKg, 1), colSpan: 3, styles: negrita }, { content: mermaTexto(t), colSpan: 3, styles: negrita }],
@@ -98,7 +98,7 @@ export async function generarDespachoCanalesPdf(r: DetalleDC, operario: string) 
       ? { 0: { cellWidth: 8 }, 1: { cellWidth: 10 }, 2: { cellWidth: 17 }, 3: { cellWidth: 15 }, 4: { cellWidth: 11 }, 5: { cellWidth: 26 }, 6: { cellWidth: 16 }, 8: { cellWidth: 19, halign: 'right' }, 9: { cellWidth: 15, halign: 'right' }, 10: { cellWidth: 10, halign: 'right' }, 11: { cellWidth: 10, halign: 'right' } }
       : { 0: { cellWidth: 10 }, 1: { cellWidth: 14 }, 2: { cellWidth: 20 }, 3: { cellWidth: 18 }, 4: { cellWidth: 14 }, 5: { cellWidth: 30 }, 6: { cellWidth: 20 }, 8: { cellWidth: 24, halign: 'right' } },
     body: [
-      ...r.piezas.map((p) => [pad(p.no, n), String(p.lote), fmtFecha(p.fechaSacrificio), p.codigoAnimal ?? '—', String(p.turno), p.genero ?? '—', p.precinto ?? '—', p.producto, num(p.calienteKg, 2), ...(conFrio ? [frio(p.frioKg), frio(p.mermaKg), frio(p.mermaPct)] : [])]),
+      ...r.piezas.map((p) => [pad(p.no, n), String(p.lote), fmtFecha(p.fechaSacrificio), p.codigoAnimal ?? '—', p.turno == null ? '—' : String(p.turno), p.genero ?? '—', p.precinto ?? '—', p.producto, num(p.calienteKg, 2), ...(conFrio ? [frio(p.frioKg), frio(p.mermaKg), frio(p.mermaPct)] : [])]),
       [{ content: 'TOTALES', colSpan: cols, styles: { ...negrita, fontSize: 8 } }],
       ...(conFrio
         ? [
@@ -141,7 +141,7 @@ export function hojaTrasladoCanales(r: DetalleDC, operario: string): HojaSacrifi
   fila(lbl('No.', { rowSpan: 2 }), lbl('SACRIFICIO', { span: 5 }), lbl('PIEZA', { span: 2 }), lbl('PESAJE', { span: 2 }), lbl('MERMA', { span: 2 }), lbl('OBSERVACIÓN', { rowSpan: 2 }));
   fila(...['LOTE', 'FECHA', 'CÓDIGO', 'TURNO', 'GÉNERO', 'BARCODE', 'TIPO', 'CALIENTE(kg)', 'FRÍO(kg)', 'kg', '%'].map((h) => lbl(h)));
   r.piezas.forEach((p) =>
-    fila({ valor: pad(p.no, n) }, { valor: p.lote }, { valor: fmtFecha(p.fechaSacrificio) }, { valor: p.codigoAnimal ?? '—' }, { valor: p.turno }, { valor: p.genero ?? '—' }, { valor: p.precinto ?? '—' }, { valor: p.producto }, { valor: p.calienteKg, fmt: '#,##0.00' }, { valor: p.frioKg, fmt: '#,##0.00' }, { valor: p.mermaKg, fmt: '#,##0.00' }, { valor: p.mermaPct, fmt: '#,##0.00' }, { valor: '' }),
+    fila({ valor: pad(p.no, n) }, { valor: p.lote }, { valor: fmtFecha(p.fechaSacrificio) }, { valor: p.codigoAnimal ?? '—' }, { valor: p.turno ?? '—' }, { valor: p.genero ?? '—' }, { valor: p.precinto ?? '—' }, { valor: p.producto }, { valor: p.calienteKg, fmt: '#,##0.00' }, { valor: p.frioKg, fmt: '#,##0.00' }, { valor: p.mermaKg, fmt: '#,##0.00' }, { valor: p.mermaPct, fmt: '#,##0.00' }, { valor: p.recibida ? 'RECIBIDA' : '' }),
   );
   fila(lbl('TOTALES', { span: cols, size: 12 }));
   fila(lbl('PIEZAS', { span: 2 }), lbl('CALIENTE(kg)', { span: 3 }), lbl('FRÍO(kg)', { span: 2 }), lbl('PROMEDIO(kg)', { span: 3 }), lbl('MERMA(kg | %)', { span: 3 }));

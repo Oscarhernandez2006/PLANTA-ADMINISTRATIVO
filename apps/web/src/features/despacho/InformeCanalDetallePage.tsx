@@ -184,12 +184,15 @@ export function CuerpoCanales({ r }: { r: DetalleDC }) {
           <Dato
             etiqueta="Lotes de sacrificio"
             valor={
-              r.lotes.length ? (
-                r.lotes.map((l, i) => (
-                  <Link key={l} to={`/recibo-materia-prima/informe-sacrificio/${l}`} className="text-primary underline-offset-2 hover:underline" title="Informe de sacrificio">
-                    {i ? ', ' : ''}OB{l}
-                  </Link>
-                ))
+              r.lotes.length || r.lotesExternos?.length ? (
+                <>
+                  {r.lotes.map((l, i) => (
+                    <Link key={l} to={`/recibo-materia-prima/informe-sacrificio/${l}`} className="text-primary underline-offset-2 hover:underline" title="Informe de sacrificio">
+                      {i ? ', ' : ''}OB{l}
+                    </Link>
+                  ))}
+                  {r.lotesExternos?.length ? <span title="Canales recibidas de otra planta">{r.lotes.length ? ', ' : ''}{r.lotesExternos.map((l) => `Lote ${l}`).join(', ')} (recibidas)</span> : null}
+                </>
               ) : (
                 '—'
               )
@@ -258,24 +261,28 @@ export function CuerpoCanales({ r }: { r: DetalleDC }) {
                 <tr key={p.id} className={cn('tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-1.5', p.avisos?.some((a) => a.grave) && 'bg-red-50/60')}>
                   <td className="text-muted-foreground">{pad(p.no)}</td>
                   <td className="font-mono font-semibold">
-                    {p.precinto ? (
+                    {p.precinto && !p.recibida ? (
                       <Link to={`/recibo-materia-prima/consultar-animal?codigo=${encodeURIComponent(p.precinto)}`} className="text-primary underline-offset-2 hover:underline" title="Ver la trazabilidad del animal">
                         {p.precinto}
                       </Link>
                     ) : (
-                      '—'
+                      (p.precinto ?? '—')
                     )}
                   </td>
                   <td>{p.productoCodigo}</td>
                   <td>{p.producto}</td>
                   <td>
-                    <Link to={`/recibo-materia-prima/informe-sacrificio/${p.lote}`} className="text-primary underline-offset-2 hover:underline" title="Informe de sacrificio">
-                      OB{p.lote}
-                    </Link>
+                    {p.recibida ? (
+                      <span title="Canal recibida de otra planta">{p.lote}</span>
+                    ) : (
+                      <Link to={`/recibo-materia-prima/informe-sacrificio/${p.lote}`} className="text-primary underline-offset-2 hover:underline" title="Informe de sacrificio">
+                        OB{p.lote}
+                      </Link>
+                    )}
                   </td>
                   <td>{fmtFecha(p.fechaSacrificio)}</td>
                   <td className="font-mono">{p.codigoAnimal ?? '—'}</td>
-                  <td>{p.turno}</td>
+                  <td>{p.turno ?? '—'}</td>
                   <td>{p.genero ?? '—'}</td>
                   <td>{p.cava}</td>
                   {frio && <td className={cn('text-right', p.diasFrio > 7 ? 'font-semibold text-red-700' : p.diasFrio > 4 ? 'text-amber-700' : '')}>{p.diasFrio}</td>}
@@ -320,7 +327,7 @@ export function CuerpoCanales({ r }: { r: DetalleDC }) {
 
       {(r.porLote?.length > 1 || r.porCava?.length > 1 || r.porPieza?.length > 1) && (
         <div className={cn('grid gap-4', [r.porLote?.length > 1, r.porCava?.length > 1, r.porPieza?.length > 1].filter(Boolean).length === 3 ? 'lg:grid-cols-3' : [r.porLote?.length > 1, r.porCava?.length > 1, r.porPieza?.length > 1].filter(Boolean).length === 2 ? 'lg:grid-cols-2' : '')}>
-          {r.porLote?.length > 1 && <Resumen titulo="Por lote de sacrificio" filas={r.porLote} frio={frio} tolerancia={tolerancia} enlace={(g) => `/recibo-materia-prima/informe-sacrificio/${g.clave}`} sub={(g) => [g.fecha ? fmtFecha(g.fecha) : null, g.proveedorCliente].filter(Boolean).join(' · ')} />}
+          {r.porLote?.length > 1 && <Resumen titulo="Por lote de sacrificio" filas={r.porLote} frio={frio} tolerancia={tolerancia} enlace={(g) => (/^\d+$/.test(g.clave) ? `/recibo-materia-prima/informe-sacrificio/${g.clave}` : '')} sub={(g) => [g.fecha ? fmtFecha(g.fecha) : null, g.proveedorCliente].filter(Boolean).join(' · ')} />}
           {r.porCava?.length > 1 && <Resumen titulo="Por cava" filas={r.porCava} frio={frio} tolerancia={tolerancia} />}
           {r.porPieza?.length > 1 && <Resumen titulo="Por tipo de pieza" filas={r.porPieza} frio={frio} tolerancia={tolerancia} />}
         </div>
@@ -393,7 +400,7 @@ function Resumen({ titulo, filas, frio, tolerancia, enlace, sub }: { titulo: str
             return (
               <tr key={g.clave} className="tabular-nums [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-1.5">
                 <td>
-                  {enlace ? (
+                  {enlace && enlace(g) ? (
                     <Link to={enlace(g)} className="font-semibold text-primary underline-offset-2 hover:underline">
                       {g.etiqueta}
                     </Link>

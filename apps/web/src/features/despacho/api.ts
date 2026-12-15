@@ -111,10 +111,11 @@ export interface ListaDC {
 export interface PiezaDC {
   no: number;
   id: string;
-  lote: number;
+  /** OB para piezas propias; lote externo (FrigoAPP) para canales recibidas. */
+  lote: number | string;
   fechaSacrificio: string;
   codigoAnimal: string | null;
-  turno: number;
+  turno: number | null;
   sexo: string | null;
   tipoAnimal: string | null;
   genero: string | null;
@@ -134,6 +135,8 @@ export interface PiezaDC {
   operarioId: string | null;
   canalPiezaId: string | null;
   at: string;
+  /** Canal recibida de otra planta (cargue de existencias / FrigoAPP), no sacrificada aquí. */
+  recibida?: boolean;
 }
 
 /** Agrupación de piezas del detalle (por lote OB, por cava o por tipo de pieza). */
@@ -187,6 +190,8 @@ export interface DetalleDC {
   /** Remisiones (picking) hechas sobre esta DC. */
   remisiones: { id: string; numero: number | null; tienda: string | null; estado: string }[];
   lotes: number[];
+  /** Lotes de las canales recibidas de otra planta (sin OB propia). */
+  lotesExternos?: string[];
   fechasSacrificio: string[];
   piezas: PiezaDC[];
   totales: { piezas: number; animales: number; calienteKg: number; frioKg: number | null; promedioKg: number | null; mermaKg: number | null; mermaPct: number | null; mermaEsperada: number | null; diasFrioProm: number | null; sinPesoFrio: number };
