@@ -340,6 +340,51 @@ export function useCanPiezas(modo: ModoCanales, id: string | undefined, codigo: 
   return useQuery({ queryKey: ['inventario', 'general-canales', modo, id, codigo, orden], queryFn: async () => (await api.get<NivelPiezasCanales>(`${BASE}/${modo}/${id}/${encodeURIComponent(codigo!)}/${encodeURIComponent(orden!)}`)).data, enabled: activo && !!id && !!codigo && !!orden, ...opciones });
 }
 
+export type EstadoPiezaOB = 'existencia' | 'sinCava' | 'proceso' | 'despacho';
+export interface PiezaOB {
+  id: string;
+  pieza: PiezaTipo;
+  producto: { codigo: string; nombre: string };
+  /** Canal completa 1, media canal 0.5. */
+  unidad: number;
+  precinto: string;
+  kg: number;
+  pesadaAt: string;
+  cava: string | null;
+  bodega: string | null;
+  dueno: string;
+  destino: string | null;
+  observaciones: string | null;
+  estado: EstadoPiezaOB;
+  salida: { clase: 'proceso' | 'despacho'; orden: string; at: string; frioKg: number | null } | null;
+}
+export interface AnimalOB {
+  eventoId: string;
+  turno: number;
+  especie: string | null;
+  canalTipo: string | null;
+  conCola: boolean | null;
+  expendio: string | null;
+  kg: number;
+  piezas: PiezaOB[];
+}
+/** Canales de una orden de beneficio vistas desde el inventario (solo lectura). */
+export interface OrdenBeneficioCanales {
+  id: string;
+  orden: string;
+  reference: number;
+  fechaSacrificio: string | null;
+  dias: number | null;
+  tramo: TramoCanal;
+  cliente: string;
+  cerradaCanal: boolean;
+  animales: AnimalOB[];
+  totales: { animales: number; piezas: number; kg: number; existencia: Cuenta; proceso: Cuenta; despacho: Cuenta; sinCava: Cuenta };
+}
+export function useCanOrdenBeneficio(obId: string | null) {
+  return useQuery({ queryKey: ['inventario', 'general-canales', 'orden', obId], queryFn: async () => (await api.get<OrdenBeneficioCanales>(`${BASE}/orden/${obId}`)).data, enabled: !!obId, ...opciones });
+}
+
 export interface TrasladoCanalesInput {
   origenBodegaId: string;
   destinoBodegaId: string;

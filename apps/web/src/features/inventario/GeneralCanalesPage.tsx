@@ -23,6 +23,7 @@ import {
   useCanComparar,
   useCanGrupos,
   useCanKardex,
+  useCanOrdenBeneficio,
   useCanOrdenes,
   useCanPiezas,
   useCanProductos,
@@ -40,6 +41,7 @@ import {
   type NivelProductosCanales,
   type PiezaCanal,
   type ProductoCanales,
+  type EstadoPiezaOB,
   type ResumenCanales,
   type RotacionCanales,
   type TramoCanal,
@@ -739,10 +741,12 @@ function Productos({ d, filas, raiz }: { d: NivelProductosCanales; filas: Produc
 /* ───────────── nivel 3: órdenes ───────────── */
 
 function Ordenes({ d, filas, raiz }: { d: NivelOrdenesCanales; filas: FilaOrdenCanales[]; raiz: string }) {
+  const [obAbierta, setObAbierta] = useState<string | null>(null);
   if (!d.ordenes.length) return <Vacio texto={`Ya no hay ${d.producto.nombre.toLowerCase()} en existencia.`} />;
   if (!filas.length) return <Vacio texto="Ninguna orden cumple el filtro." />;
   return (
     <div className="scrollbar-app overflow-x-auto">
+      {obAbierta && <OrdenCanalesDialog obId={obAbierta} resaltar={d.producto.codigo} onCerrar={() => setObAbierta(null)} />}
       <table className="w-full text-sm">
         <thead className={th}>
           <tr>
@@ -772,9 +776,9 @@ function Ordenes({ d, filas, raiz }: { d: NivelOrdenesCanales; filas: FilaOrdenC
                   <Filter className="size-4" />
                 </Link>
                 {o.obId ? (
-                  <Link to={`/recibo-materia-prima/editar-canal-caliente/${o.obId}`} className="text-primary underline-offset-2 hover:underline" title="Ver la orden de beneficio (Editar canal caliente)">
+                  <button type="button" onClick={() => setObAbierta(o.obId)} className="font-semibold text-primary underline-offset-2 hover:underline" title={`Ver las canales de la ${o.orden} sin salir del inventario`}>
                     {o.orden}
-                  </Link>
+                  </button>
                 ) : (
                   o.orden
                 )}
@@ -838,6 +842,141 @@ function Ordenes({ d, filas, raiz }: { d: NivelOrdenesCanales; filas: FilaOrdenC
 }
 
 /* ───────────── nivel 4: piezas + traslado + cambio de cava ───────────── */
+
+const ESTADO_OB: Record<EstadoPiezaOB, { texto: string; clase: string }> = {
+  existencia: { texto: 'En existencia', clase: 'bg-emerald-100 text-emerald-800' },
+  sinCava: { texto: 'Pesada sin cava', clase: 'bg-red-100 text-red-800' },
+  proceso: { texto: 'A proceso', clase: 'bg-indigo-100 text-indigo-900' },
+  despacho: { texto: 'Despachada', clase: 'bg-sky-100 text-sky-900' },
+};
+
+/** Las canales de la orden de beneficio, por turno, sin salir del inventario (solo lectura). */
+function OrdenCanalesDialog({ obId, resaltar, onCerrar }: { obId: string; resaltar: string; onCerrar: () => void }) {
+  const q = useCanOrdenBeneficio(obId);
+  const [ver, setVer] = useState<'todas' | 'existencia' | 'salieron'>('todas');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCerrar();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [onCerrar]);
+  const o = q.data;
+  const pasa = (estado: EstadoPiezaOB) => ver === 'todas' || (ver === 'existencia' ? estado === 'existencia' : estado === 'proceso' || estado === 'despacho');
+  const animales = (o?.animales ?? []).map((a) => ({ ...a, piezas: a.piezas.filter((p) => pasa(p.estado)) })).filter((a) => a.piezas.length);
+  const t = o?.totales;
+  const Chip = ({ label, c, clase }: { label: string; c: { piezas: number; kg: number }; clase: string }) => (
+    <span className={cn(chip, clase)}>
+      {label} {fmtEntero(c.piezas)} · {kgT(c.kg)}
+    </span>
+  );
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-2 backdrop-blur-sm sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onCerrar()}>
+      <div role="dialog" aria-modal aria-labelledby="dlg-ob-titulo" className="flex max-h-full w-full max-w-6xl flex-col overflow-hidden rounded-xl border border-border bg-card shadow-xl">
+        <div className="flex items-start gap-3 border-b border-border p-4">
+          <span className="hidden size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary sm:flex">
+            <Beef className="size-5" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <h2 id="dlg-ob-titulo" className="text-base font-semibold">
+              {o ? `${o.orden} · canales de la orden` : 'Canales de la orden'}
+            </h2>
+            {o && (
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                Sacrificio para <b className="text-foreground">{o.cliente}</b> · {o.fechaSacrificio ? fmtFecha(o.fechaSacrificio) : '—'}
+                {o.dias != null ? ` · ${o.dias} d` : ''} · <Tramo tramo={o.tramo} dias={o.dias} />
+                {!o.cerradaCanal && <span className={cn(chip, 'ml-1 bg-amber-100 text-amber-900')}>canal caliente abierta</span>}
+              </p>
+            )}
+          </div>
+          <button type="button" onClick={onCerrar} aria-label="Cerrar" title="Cerrar (Esc)" className={cn(botonIcono, 'size-8')}>
+            <X className="size-4" />
+          </button>
+        </div>
+        {q.isLoading ? (
+          <p className="flex items-center gap-2 px-5 py-10 text-sm text-muted-foreground">
+            <LoaderCircle className="size-4 animate-spin" /> Cargando las canales de la orden…
+          </p>
+        ) : q.isError || !o || !t ? (
+          <p className="px-5 py-6 text-sm text-destructive">{mensajeError(q.error, 'No se pudieron cargar las canales de la orden.')}</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-4 py-2.5">
+              <span className={cn(chip, 'bg-muted')}>{fmtEntero(t.animales)} animales · {fmtEntero(t.piezas)} pzas · {kgT(t.kg)}</span>
+              <Chip label="En existencia" c={t.existencia} clase={ESTADO_OB.existencia.clase} />
+              {t.proceso.piezas > 0 && <Chip label="A proceso" c={t.proceso} clase={ESTADO_OB.proceso.clase} />}
+              {t.despacho.piezas > 0 && <Chip label="Despachadas" c={t.despacho} clase={ESTADO_OB.despacho.clase} />}
+              {t.sinCava.piezas > 0 && <Chip label="Sin cava" c={t.sinCava} clase={ESTADO_OB.sinCava.clase} />}
+              <span className="ml-auto inline-flex overflow-hidden rounded-md border border-border text-xs">
+                {(['todas', 'existencia', 'salieron'] as const).map((v) => (
+                  <button key={v} type="button" onClick={() => setVer(v)} aria-pressed={ver === v} className={cn('px-2.5 py-1 font-medium', ver === v ? 'bg-primary text-primary-foreground' : 'hover:bg-accent')}>
+                    {v === 'todas' ? 'Todas' : v === 'existencia' ? 'En existencia' : 'Salieron'}
+                  </button>
+                ))}
+              </span>
+            </div>
+            <div className="scrollbar-app min-h-0 flex-1 overflow-auto">
+              {!animales.length ? (
+                <Vacio texto="Ninguna pieza de la orden cumple el filtro." />
+              ) : (
+                <table className="w-full text-sm">
+                  <thead className={cn(th, 'sticky top-0 z-10')}>
+                    <tr>
+                      <th>Turno</th>
+                      <th>Especie</th>
+                      <th>Precinto</th>
+                      <th>Pieza</th>
+                      <th className="text-right">Kg</th>
+                      <th>Cava</th>
+                      <th>Bodega · dueño</th>
+                      <th>Destino</th>
+                      <th>Observaciones</th>
+                      <th>Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {animales.map((a) =>
+                      a.piezas.map((p, k) => (
+                        <tr key={p.id} className={cn(tr, k === 0 && 'border-t border-border', p.producto.codigo === resaltar && p.estado === 'existencia' && 'bg-primary/5')}>
+                          <td className="font-semibold">{k === 0 ? a.turno : ''}</td>
+                          <td>{k === 0 ? (a.especie ?? <span className="text-amber-700">sin especie</span>) : ''}</td>
+                          <td className="font-mono">{p.precinto}</td>
+                          <td title={`${p.producto.codigo} - ${p.producto.nombre}`}>{p.producto.nombre}</td>
+                          <td className="text-right font-semibold">{kg1.format(p.kg)}</td>
+                          <td>{p.cava ?? '—'}</td>
+                          <td className="max-w-56 truncate" title={`${p.bodega ?? '—'} · ${p.dueno}`}>
+                            {p.bodega ?? '—'}
+                            {p.bodega !== p.dueno && <span className="text-muted-foreground"> · {p.dueno}</span>}
+                          </td>
+                          <td>{p.destino ?? '—'}</td>
+                          <td className="max-w-48 truncate" title={p.observaciones ?? undefined}>
+                            {p.observaciones ?? '—'}
+                          </td>
+                          <td>
+                            <span className={cn(chip, ESTADO_OB[p.estado].clase)} title={p.salida ? `${fmtHora(p.salida.at)}${p.salida.frioKg != null ? ` · frío ${kgT(p.salida.frioKg)}` : ''}` : undefined}>
+                              {ESTADO_OB[p.estado].texto}
+                              {p.salida ? ` · ${p.salida.orden}` : ''}
+                            </span>
+                          </td>
+                        </tr>
+                      )),
+                    )}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </>
+        )}
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3">
+          <Link to={`/recibo-materia-prima/editar-canal-caliente/${obId}`} className="mr-auto text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline">
+            Abrir en Editar canal caliente
+          </Link>
+          <Button type="button" variant="outline" onClick={onCerrar}>
+            Cerrar
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function Piezas({ d, filas, puedeEditar, onHecho }: { d: NivelPiezasCanales; filas: PiezaCanal[]; puedeEditar: boolean; onHecho: (texto: string) => void }) {
   const [sel, setSel] = useState<Set<string>>(new Set());

@@ -771,6 +771,99 @@ export class GeneralCanalesService {
     }
   }
 
+  /**
+   * Las canales de una orden de beneficio, de solo lectura, para verlas sin salir del inventario:
+   * por turno, cada pieza con su peso, cava, bodega/dueño, destino y si sigue en existencia o ya
+   * salió (OD a proceso / DC despacho). Las piezas cuentan como en el inventario (media = 0.5).
+   */
+  async ordenBeneficio(ctx: AuthContext, obId: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_GENERAL_CANALES);
+    const o = await this.prisma.ordenBeneficio.findFirst({
+      where: { id: obId, plantId: ctx.plantId, deletedAt: null },
+      select: {
+        id: true, reference: true, date: true, cliente: true, canalCalienteCerradaAt: true,
+        eventos: {
+          orderBy: { sequence: 'asc' },
+          select: {
+            id: true, sequence: true, canalTipo: true, canalAnimalTipo: true, conCola: true, expendio: true,
+            canalPiezas: {
+              select: {
+                id: true, pieza: true, pesoKg: true, turno: true, bodega: true, cliente: true, cava: true, destino: true, observaciones: true, weighedAt: true,
+                despacho: { select: { despachoKg: true, createdAt: true, dispatchOrder: { select: { id: true, odNumber: true } } } },
+                despachoCanal: { select: { despachoKg: true, createdAt: true, canalDispatchOrder: { select: { id: true, dcNumber: true } } } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!o) throw new NotFoundException('Orden de beneficio no encontrada.');
+    const hoy = plantToday();
+    const ordenPieza: Record<CanalPiezaTipo, number> = { canal: 0, cizq: 1, cder: 2 };
+    const num = (d: Prisma.Decimal | null | undefined) => (d == null ? null : Number(d));
+    const unidad = (p: { pieza: CanalPiezaTipo }) => (p.pieza === 'canal' ? 1 : 0.5);
+    const animales = o.eventos
+      .map((e) => {
+        const piezas = [...e.canalPiezas].sort((a, b) => ordenPieza[a.pieza] - ordenPieza[b.pieza]);
+        const turno = piezas.find((p) => p.turno != null)?.turno ?? e.sequence;
+        return {
+          eventoId: e.id,
+          turno,
+          especie: e.canalAnimalTipo?.toUpperCase() ?? null,
+          canalTipo: e.canalTipo,
+          conCola: e.conCola,
+          expendio: e.expendio?.trim() || null,
+          kg: r2(piezas.reduce((s, p) => s + Number(p.pesoKg), 0)),
+          piezas: piezas.map((p) => {
+            const salida = p.despacho
+              ? { clase: 'proceso' as const, orden: `OD${p.despacho.dispatchOrder.odNumber}`, at: p.despacho.createdAt.toISOString(), frioKg: num(p.despacho.despachoKg) }
+              : p.despachoCanal
+                ? { clase: 'despacho' as const, orden: `DC${p.despachoCanal.canalDispatchOrder.dcNumber}`, at: p.despachoCanal.createdAt.toISOString(), frioKg: num(p.despachoCanal.despachoKg) }
+                : null;
+            return {
+              id: p.id,
+              pieza: p.pieza,
+              producto: PRODUCTO_PIEZA[p.pieza],
+              unidad: unidad(p),
+              precinto: precintoDe(o.reference, p.turno ?? turno, e.canalTipo, p.pieza),
+              kg: r2(Number(p.pesoKg)),
+              pesadaAt: p.weighedAt.toISOString(),
+              cava: p.cava,
+              bodega: p.bodega,
+              dueno: p.cliente ?? o.cliente,
+              destino: (p.destino ?? e.expendio)?.trim() || null,
+              observaciones: p.observaciones?.trim() || null,
+              estado: salida ? salida.clase : p.cava ? ('existencia' as const) : ('sinCava' as const),
+              salida,
+            };
+          }),
+        };
+      })
+      .sort((a, b) => a.turno - b.turno);
+    const todas = animales.flatMap((a) => a.piezas);
+    const suma = (xs: typeof todas) => ({ piezas: r2(xs.reduce((s, p) => s + p.unidad, 0)), kg: r2(xs.reduce((s, p) => s + p.kg, 0)) });
+    const dias = diasEntre(dia(o.date)!, hoy);
+    return {
+      id: o.id,
+      orden: `OB${o.reference}`,
+      reference: o.reference,
+      fechaSacrificio: dia(o.date),
+      dias,
+      tramo: tramoDe(dias),
+      cliente: o.cliente,
+      cerradaCanal: !!o.canalCalienteCerradaAt,
+      animales,
+      totales: {
+        animales: animales.length,
+        ...suma(todas),
+        existencia: suma(todas.filter((p) => p.estado === 'existencia')),
+        proceso: suma(todas.filter((p) => p.estado === 'proceso')),
+        despacho: suma(todas.filter((p) => p.estado === 'despacho')),
+        sinCava: suma(todas.filter((p) => p.estado === 'sinCava')),
+      },
+    };
+  }
+
   /** Resumen para el dashboard y las alertas: existencia, antiguas, sin cava, huérfanas, por cliente. */
   async resumenInventarioCanales(plantId: string) {
     const ctx = { plantId } as AuthContext;
