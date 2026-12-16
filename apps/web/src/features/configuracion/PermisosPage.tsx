@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, LoaderCircle, Minus, Monitor, Plus, Save, Search, ShieldCheck, UserRound, Wrench } from 'lucide-react';
+import { Check, Copy, LoaderCircle, Minus, Monitor, Plus, Save, Search, ShieldCheck, UserRound, Wrench } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { Combobox } from '@/components/ui/combobox';
 import { Input } from '@/components/ui/input';
 import { navGroups, type NavGroup, type NavItem } from '@/components/layout/nav-config';
 import { useAuth } from '@/features/auth/auth-context';
@@ -62,6 +63,8 @@ export function PermisosPage() {
   const [modulos, setModulos] = useState<Set<string>>(new Set());
   const [abiertos, setAbiertos] = useState<Set<string>>(() => new Set(SECCIONES.flatMap((s) => s.grupos.map((g) => `${s.clave}:${g.title}`))));
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
+  const [copiarDeId, setCopiarDeId] = useState('');
+  const [copiarAutorizador, setCopiarAutorizador] = useState(false);
 
   const lista = usuarios.data ?? [];
   const seleccionado = lista.find((u) => u.id === seleccionId) ?? null;
@@ -74,8 +77,21 @@ export function PermisosPage() {
     setAutorizador(seleccionado.autorizador);
     setModulos(new Set(seleccionado.modulos));
     setAviso(null);
+    setCopiarDeId('');
+    setCopiarAutorizador(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [seleccionado?.id]);
+
+  const copiarDe = lista.find((u) => u.id === copiarDeId) ?? null;
+  /** Pone en pantalla los permisos de otro usuario (módulos, acciones y acceso total); se revisan y se guardan con "Guardar permisos". */
+  function copiarPermisos() {
+    if (!seleccionado || !copiarDe) return;
+    setAccesoTotal(copiarDe.accesoTotal);
+    setModulos(new Set(copiarDe.modulos));
+    if (copiarAutorizador) setAutorizador(copiarDe.autorizador);
+    const r = resumen(copiarDe);
+    setAviso({ ok: true, texto: `Se copiaron los permisos de ${copiarDe.fullName} (${r.texto}${copiarAutorizador ? `${copiarDe.autorizador ? ' · autorizador' : ' · sin autorizador'}` : ''}). Revisa y pulsa "Guardar permisos" para aplicarlos a ${seleccionado.fullName}.` });
+  }
 
   const cambios = !!seleccionado && (accesoTotal !== seleccionado.accesoTotal || autorizador !== seleccionado.autorizador || modulos.size !== seleccionado.modulos.length || seleccionado.modulos.some((m) => !modulos.has(m)));
 
@@ -184,6 +200,30 @@ export function PermisosPage() {
               </div>
 
               {aviso && <p className={cn('rounded-md border px-3 py-2 text-sm font-medium', aviso.ok ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : 'border-red-200 bg-red-50 text-red-700')}>{aviso.texto}</p>}
+
+              <div className="flex flex-wrap items-end gap-2 rounded-md border border-sky-200 bg-sky-50/60 p-3">
+                <label className="flex min-w-0 flex-1 basis-64 flex-col gap-1 text-xs font-medium text-muted-foreground" htmlFor="copiar-permisos">
+                  <span className="inline-flex items-center gap-1 text-sm font-semibold text-foreground">
+                    <Copy className="size-4" /> Copiar permisos de otro usuario
+                  </span>
+                  <Combobox
+                    id="copiar-permisos"
+                    value={copiarDeId}
+                    onChange={setCopiarDeId}
+                    options={lista.filter((u) => u.id !== seleccionado.id).map((u) => ({ value: u.id, label: `${u.fullName} · C.C. ${u.documentId ?? '—'} · ${resumen(u).texto}${u.active ? '' : ' · inactivo'}` }))}
+                    placeholder="Escribe el nombre o la cédula"
+                    emptyText="Ningún usuario coincide"
+                  />
+                </label>
+                <label className="flex h-9 cursor-pointer items-center gap-1.5 text-xs" title="El autorizador firma con su PIN acciones sensibles; por defecto no se copia">
+                  <input type="checkbox" className="size-4 accent-amber-600" checked={copiarAutorizador} onChange={(e) => setCopiarAutorizador(e.target.checked)} />
+                  También autorizador
+                </label>
+                <Button type="button" variant="outline" className="h-9" onClick={copiarPermisos} disabled={!copiarDe}>
+                  <Copy className="size-4" /> Copiar
+                </Button>
+                <p className="basis-full text-xs text-muted-foreground">Reemplaza los módulos y acciones marcados aquí por los de esa persona. No se guarda hasta que pulses <b>Guardar permisos</b>.</p>
+              </div>
 
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="flex cursor-pointer items-start gap-3 rounded-md border border-border bg-muted/30 p-3">
