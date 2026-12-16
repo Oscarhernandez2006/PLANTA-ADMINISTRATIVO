@@ -161,7 +161,7 @@ export function tablaPiezasCanales(d: NivelPiezasCanales, filas = d.piezas): Tab
     resumen: resumenCeldas(d.resumen),
     columnas: [{ titulo: 'FIFO', ancho: 6 }, { titulo: 'Precinto · barcode', ancho: 16 }, { titulo: 'Turno', ancho: 7 }, { titulo: 'Especie', ancho: 10 }, { titulo: 'Bodega', ancho: 24, align: 'left' }, { titulo: 'Cava', ancho: 12 }, { titulo: 'Kg', ancho: 10, fmt: KG }, { titulo: 'Kg frío est.', ancho: 10, fmt: KG }, { titulo: 'F. sacrificio', ancho: 11 }, { titulo: 'Días', ancho: 6 }, { titulo: 'Horas en cava', ancho: 8 }, { titulo: 'Estado', ancho: 10 }, { titulo: 'Destino', ancho: 14 }, { titulo: 'Observaciones', ancho: 22, align: 'left' }, { titulo: 'Huérfana', ancho: 30, align: 'left' }, { titulo: 'Recorrido TBB', ancho: 30, align: 'left' }],
     filas: filas.map((p) => [p.fifo, p.codigo, p.turno, p.especie ?? '—', `${p.bodega.code} - ${p.bodega.nombre}`, p.cava ?? '—', p.kg, p.kgFrio, fmtFecha(p.fechaSacrificio), p.dias, p.horas, NOMBRE_TRAMO[p.tramo], p.destino ? `${p.destino}${p.comprometida ? ' (otro expendio)' : ''}` : '—', p.observaciones ?? '', p.huerfana ?? '', p.recorrido.map((r) => `TBB${r.tbb} ${soloFecha(r.fecha)}: ${r.origen} → ${r.destino}`).join(' · ')]),
-    totales: ['', `Totales · ${filas.length} piezas`, '', '', '', '', filas.reduce((s, p) => s + p.kg, 0), filas.reduce((s, p) => s + p.kgFrio, 0), '', '', '', '', '', '', '', ''],
+    totales: ['', `Totales · ${ent(filas.reduce((s, p) => s + (p.unidad ?? 1), 0))} piezas`, '', '', '', '', filas.reduce((s, p) => s + p.kg, 0), filas.reduce((s, p) => s + p.kgFrio, 0), '', '', '', '', '', '', '', ''],
     nombre: `inventario-canales-piezas-${d.orden}-${d.producto.codigo}`,
     pestana: 'Piezas',
     horizontal: true,

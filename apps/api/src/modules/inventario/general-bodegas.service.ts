@@ -219,6 +219,8 @@ export class GeneralBodegasService {
             const postaEnOrigen: Prisma.PostaReceiptItemWhereInput = {
               plantId: ctx.plantId,
               id: { in: posta },
+              deletedAt: null,
+              traslado: { is: null },
               despacho: { is: null },
               receiptOrder: { deletedAt: null, status: DispatchOrderStatus.facturado },
               OR: [{ bodegaId: origen.id }, { bodegaId: null, receiptOrder: { bodegaId: origen.id } }],

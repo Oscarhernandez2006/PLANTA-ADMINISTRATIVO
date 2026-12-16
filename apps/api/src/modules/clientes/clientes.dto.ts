@@ -8,6 +8,11 @@ const vacioANull = ({ value }: { value: unknown }) => (typeof value === 'string'
 /* 10. Proveedores / Clientes: datos del cliente como en FrigoAPP (NIT/CC, razón social, dirección,
  * teléfono, ciudad, contacto, correo, celular, estado). El código es el consecutivo interno. */
 
+export class BodegaPredeterminadaDto {
+  @IsBoolean()
+  predeterminada!: boolean;
+}
+
 class ClienteContactoDto {
   @IsOptional()
   @Transform(vacioANull)

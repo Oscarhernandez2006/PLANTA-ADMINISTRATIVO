@@ -129,8 +129,10 @@ function Formulario({ o, recargar }: { o: OrdenDCParaEditar; recargar: () => voi
   const hayCambios = Object.keys(cambios).length > 0;
   // Alistada → activo = reabrir: vuelve a la estación. Requiere la acción "reabrir" y motivo.
   const reabre = o.alistada && estado === 'activo';
+  // Alistada sin guía: cambiar la tienda redirige el despacho (la remisión sale a la nueva). Motivo obligatorio.
+  const cambiaTiendaAlistada = o.alistada && tiendaFinal !== (o.tienda?.id ?? null);
   const cambiaFecha = fecha !== o.fecha;
-  const puedeGuardar = hayCambios && !!cliente && !editar.isPending && (!reabre || (puede('reabrir') && motivo.trim().length >= 3)) && (!cambiaFecha || puede('programar'));
+  const puedeGuardar = hayCambios && !!cliente && !editar.isPending && (!reabre || (puede('reabrir') && motivo.trim().length >= 3)) && (!cambiaFecha || puede('programar')) && (!cambiaTiendaAlistada || (!!tiendaFinal && !reabre && motivo.trim().length >= 3));
   const e = ESTADOS_DC[o.estado];
   const sinGuia = o.alistada && o.remisiones.some((m) => !m.guia);
 
@@ -142,7 +144,7 @@ function Formulario({ o, recargar }: { o: OrdenDCParaEditar; recargar: () => voi
     try {
       await editar.mutateAsync({ ...cambios, motivo: motivo.trim() || undefined });
       setMotivo('');
-      setOk(reabre ? `La DC${o.dc} volvió a quedar abierta en la estación.` : 'Cambios guardados.');
+      setOk(reabre ? `La DC${o.dc} volvió a quedar abierta en la estación.` : cambiaTiendaAlistada ? `La DC${o.dc} ahora se despacha a ${tiendas.find((t) => t.id === tiendaFinal)?.nombre ?? 'la nueva tienda'}; su remisión sale con esa tienda.` : 'Cambios guardados.');
     } catch (err) {
       setError(mensajeError(err, 'No se pudieron guardar los cambios.'));
     }
@@ -264,18 +266,27 @@ function Formulario({ o, recargar }: { o: OrdenDCParaEditar; recargar: () => voi
             <Campo etiqueta="Tienda (opcional)" htmlFor="ed-tienda" className="sm:col-span-3">
               {o.puedeCambiarTienda || o.puedeCambiarCliente ? (
                 <Select id="ed-tienda" value={tiendaId} onChange={(ev) => setTiendaId(ev.target.value)} disabled={!cliente || !tiendas.length}>
-                  <option value="">{!cliente ? 'Primero elige el cliente' : tiendas.length ? 'Al cliente · las tiendas se eligen al alistar' : 'El cliente no tiene tiendas'}</option>
+                  <option value="" disabled={o.alistada}>{!cliente ? 'Primero elige el cliente' : tiendas.length ? (o.alistada ? 'Elige la nueva tienda' : 'Al cliente · las tiendas se eligen al alistar') : 'El cliente no tiene tiendas'}</option>
                   {[...tiendas].sort((a, b) => (b.ultima ?? '').localeCompare(a.ultima ?? '') || a.codigo.localeCompare(b.codigo, undefined, { numeric: true })).map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.codigo} - {t.nombre}
-                      {t.dcs ? ` · ${t.dcs} DC` : ''}
                     </option>
                   ))}
                 </Select>
               ) : (
                 <Input id="ed-tienda" readOnly tabIndex={-1} value={o.tienda ? `${o.tienda.codigo} - ${o.tienda.nombre}` : 'Al cliente'} className={bloqueado} />
               )}
-              <Bloqueo texto={o.puedeCambiarTienda || o.puedeCambiarCliente ? (o.registrado.empaques && !o.tienda ? 'Ojo: ya hay registros; fijar una tienda hace que toda la orden salga a esa tienda.' : null) : o.porque.tienda} />
+              <Bloqueo
+                texto={
+                  o.puedeCambiarTienda || o.puedeCambiarCliente
+                    ? o.alistada
+                      ? 'Ya está alistada y sin guía de transporte: puedes redirigirla a otra tienda del cliente; la remisión sale con la nueva tienda (las etiquetas impresas conservan la tienda original). Escribe el motivo abajo.'
+                      : o.registrado.empaques && !o.tienda
+                        ? 'Ojo: ya hay registros; fijar una tienda hace que toda la orden salga a esa tienda.'
+                        : null
+                    : o.porque.tienda
+                }
+              />
             </Campo>
           )}
 
@@ -323,13 +334,14 @@ function Formulario({ o, recargar }: { o: OrdenDCParaEditar; recargar: () => voi
           </Campo>
 
           {(reabre || hayCambios) && (
-            <Campo etiqueta={reabre ? 'Motivo (obligatorio para reabrir)' : 'Motivo (opcional, queda en la bitácora)'} htmlFor="ed-motivo" className="sm:col-span-3">
-              <Input id="ed-motivo" value={motivo} onChange={(ev) => setMotivo(ev.target.value)} maxLength={300} placeholder={reabre ? 'Ej.: faltó pistolear 3 canastillas / se cerró por error' : 'Ej.: cambio de camión / el cliente pidió otra fecha'} />
+            <Campo etiqueta={reabre ? 'Motivo (obligatorio para reabrir)' : cambiaTiendaAlistada ? 'Motivo (obligatorio para cambiar la tienda)' : 'Motivo (opcional, queda en la bitácora)'} htmlFor="ed-motivo" className="sm:col-span-3">
+              <Input id="ed-motivo" value={motivo} onChange={(ev) => setMotivo(ev.target.value)} maxLength={300} placeholder={reabre ? 'Ej.: faltó pistolear 3 canastillas / se cerró por error' : cambiaTiendaAlistada ? 'Ej.: el cliente pidió el despacho para otra tienda' : 'Ej.: cambio de camión / el cliente pidió otra fecha'} />
             </Campo>
           )}
 
           <div className="text-xs text-muted-foreground sm:col-span-3">
             {reabre && <p className="text-amber-800">Al guardar, la DC{o.dc} vuelve a quedar abierta en la estación, deja de contar como despachada hasta que se cierre otra vez y sus remisiones se renumeran al cerrarla.</p>}
+            {cambiaTiendaAlistada && tiendaFinal && <p className="text-amber-800">Al guardar, la DC{o.dc} sigue alistada pero se despacha a {tiendas.find((t) => t.id === tiendaFinal)?.codigo} - {tiendas.find((t) => t.id === tiendaFinal)?.nombre}: la remisión y la guía de transporte salen con esa tienda.</p>}
             {!o.alistada && tipo !== o.tipo && <p className="text-amber-800">Al guardar, la DC{o.dc} pasa a {TIPO_DESPACHO[tipo].label.toLowerCase()} y se trabaja en esa estación.</p>}
             {cambiaFecha && <p className="text-amber-800">La estación verá la orden con fecha de proceso {fmtFecha(fecha)}.</p>}
             {!hayCambios && !o.alistada && <p>Cambia lo que haga falta y guarda; o usa las acciones de abajo para cerrarla o anularla.</p>}

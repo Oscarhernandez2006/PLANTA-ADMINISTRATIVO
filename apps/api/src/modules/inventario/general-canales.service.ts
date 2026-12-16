@@ -118,11 +118,16 @@ type Tramo = 'fresca' | 'revisar' | 'antigua' | 'sinFecha';
 type Cuenta = { piezas: number; kg: number };
 
 const nombreBodega = (b: { code: number; nombre: string }) => `${b.code} - ${b.nombre}`;
-const cuenta = (xs: Canal[]): Cuenta => ({ piezas: xs.length, kg: r2(xs.reduce((s, f) => s + f.kg, 0)) });
+/** Canales equivalentes: canal completa 1, media canal 0.5 (las dos medias del animal son una pieza). */
+const equivalente = (f: Canal) => (f.pieza === 'canal' ? 1 : f.pieza ? 0.5 : /MEDIA/i.test(f.producto.nombre) ? 0.5 : 1);
+/** Piezas de inventario: cada media canal cuenta 0.5 (5 medias = 2.5 piezas). */
+const piezasDe = (xs: Canal[]) => r2(xs.reduce((s, f) => s + equivalente(f), 0));
+const cuenta = (xs: Canal[]): Cuenta => ({ piezas: piezasDe(xs), kg: r2(xs.reduce((s, f) => s + f.kg, 0)) });
+/** Misma regla en SQL: `p` = canal_pieza, `r` = canal_receipt_item. */
+const SQL_UNIDAD_PROPIA = Prisma.sql`(case p.pieza when 'canal' then 1 else 0.5 end)::float`;
+const SQL_UNIDAD_RECIBIDA = Prisma.sql`(case when r.producto_externo ilike '%MEDIA%' then 0.5 else 1 end)::float`;
 const diasDe = (f: Canal, hoy: string) => (f.fechaSacrificio ? diasEntre(dia(f.fechaSacrificio)!, hoy) : null);
 export const tramoDe = (dias: number | null): Tramo => (dias == null ? 'sinFecha' : dias <= DIAS_FRESCA ? 'fresca' : dias <= DIAS_ANTIGUA ? 'revisar' : 'antigua');
-/** Canales equivalentes: canal completa 1, media canal 0.5. */
-const equivalente = (f: Canal) => (f.pieza === 'canal' ? 1 : f.pieza ? 0.5 : /MEDIA/i.test(f.producto.nombre) ? 0.5 : 1);
 /** Kg en frío estimados: peso caliente menos la merma esperada para los días que lleva en cava. */
 const kgFrioDe = (f: Canal, curva: Curva, hoy: string) => (f.fechaSacrificio ? f.kg * (1 - esperadaDe(curva, diasFrioDe(dia(f.fechaSacrificio)!, hoy)) / 100) : f.kg * (1 - curva[curva.length - 1].esperada / 100));
 /** Destino/expendio marcado en Canal caliente que no corresponde al dueño actual ("comprometida para otro expendio"). */
@@ -147,10 +152,10 @@ function resumir(filas: Canal[], hoy: string, curva: Curva) {
   const conFecha = filas.filter((_, k) => dias[k] != null);
   const kgConFecha = conFecha.reduce((s, f) => s + f.kg, 0);
   return {
-    piezas: filas.length,
+    piezas: piezasDe(filas),
     kg: r2(filas.reduce((s, f) => s + f.kg, 0)),
     kgFrio: r2(filas.reduce((s, f) => s + kgFrioDe(f, curva, hoy), 0)),
-    canalesEq: r2(filas.reduce((s, f) => s + equivalente(f), 0)),
+    canalesEq: piezasDe(filas),
     bodegas: new Set(filas.map((f) => f.bodega.id)).size,
     tipos: agrupar((f) => f.producto.codigo).map((t) => ({ codigo: t.clave, producto: filas.find((f) => f.producto.codigo === t.clave)!.producto.nombre, piezas: t.piezas, kg: t.kg })),
     origen: { canal: cuenta(filas.filter((f) => f.tipo === 'canal')), recibida: cuenta(filas.filter((f) => f.tipo === 'recibida')) },
@@ -302,24 +307,24 @@ export class GeneralCanalesService {
     const codigoDe = Prisma.sql`case p.pieza when 'canal' then '10001' when 'cizq' then '10002' else '10003' end`;
     type Fila = { codigo: string; clase: string; piezas: number; kg: number; ultima: Date | null };
     const filas = await this.prisma.$queryRaw<Fila[]>`
-      select codigo, clase, count(*)::int piezas, sum(kg)::float kg, max(fecha) ultima from (
-        select ${codigoDe} codigo, 'entrada' clase, p.peso_kg kg, p.weighed_at fecha
+      select codigo, clase, sum(u)::float piezas, sum(kg)::float kg, max(fecha) ultima from (
+        select ${codigoDe} codigo, 'entrada' clase, ${SQL_UNIDAD_PROPIA} u, p.peso_kg kg, p.weighed_at fecha
         from canal_pieza p join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where ob.plant_id = ${ctx.plantId}::uuid and ob.deleted_at is null and ob.date >= ${desde} and ${propias}
         union all
-        select 'RC', 'entrada', r.peso_kg, coalesce(ro.cerrada_at, r.created_at)
+        select 'RC', 'entrada', ${SQL_UNIDAD_RECIBIDA}, r.peso_kg, coalesce(ro.cerrada_at, r.created_at)
         from canal_receipt_item r join canal_receipt_order ro on ro.id = r.receipt_order_id
         where ro.plant_id = ${ctx.plantId}::uuid and ro.deleted_at is null and ro.status::text = 'facturado' and ro.process_date >= ${desde} and ${recibidas}
         union all
-        select ${codigoDe}, 'proceso', i.peso_caliente_kg, i.created_at
+        select ${codigoDe}, 'proceso', ${SQL_UNIDAD_PROPIA}, i.peso_caliente_kg, i.created_at
         from dispatch_order_item i join dispatch_order od on od.id = i.dispatch_order_id join canal_pieza p on p.id = i.canal_pieza_id join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where od.plant_id = ${ctx.plantId}::uuid and od.deleted_at is null and od.process_date >= ${desde} and ${propias}
         union all
-        select ${codigoDe}, 'despacho', i.peso_caliente_kg, i.created_at
+        select ${codigoDe}, 'despacho', ${SQL_UNIDAD_PROPIA}, i.peso_caliente_kg, i.created_at
         from canal_dispatch_order_item i join canal_dispatch_order dc on dc.id = i.canal_dispatch_order_id join canal_pieza p on p.id = i.canal_pieza_id join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null and dc.tipo = 'frio' and dc.process_date >= ${desde} and ${propias}
         union all
-        select 'RC', case when r.dispatch_order_id is not null then 'proceso' else 'despacho' end, r.peso_kg, coalesce(r.despachado_at, r.created_at)
+        select 'RC', case when r.dispatch_order_id is not null then 'proceso' else 'despacho' end, ${SQL_UNIDAD_RECIBIDA}, r.peso_kg, coalesce(r.despachado_at, r.created_at)
         from canal_receipt_item r join canal_receipt_order ro on ro.id = r.receipt_order_id
         where ro.plant_id = ${ctx.plantId}::uuid and coalesce(r.dispatch_order_id, r.canal_dispatch_order_id) is not null and coalesce(r.despachado_at, r.created_at) >= ${desde}::timestamptz and ${recibidas}
       ) x group by codigo, clase`;
@@ -447,7 +452,7 @@ export class GeneralCanalesService {
     const productos = [...m.entries()]
       .map(([codigo, xs]) => {
         const r = resumir(xs, hoy, curva);
-        const rotacion = this.rotacionDe(rot, [codigo], xs.length);
+        const rotacion = this.rotacionDe(rot, [codigo], r.piezas);
         const hu = xs.filter((f) => huerfanas.has(f.id)).length;
         const avisos: Aviso[] = [];
         if (r.antiguedad.antigua.piezas) avisos.push({ texto: `${r.antiguedad.antigua.piezas} con más de ${DIAS_ANTIGUA} días`, grave: true });
@@ -457,7 +462,7 @@ export class GeneralCanalesService {
         if (hu) avisos.push({ texto: `${hu} media(s) huérfanas`, grave: false });
         if (r.comprometidas.piezas) avisos.push({ texto: `${r.comprometidas.piezas} para otro expendio`, grave: false });
         if (r.conObservaciones.piezas) avisos.push({ texto: `${r.conObservaciones.piezas} con observaciones`, grave: false });
-        return { codigo, producto: xs[0].producto.nombre, ordenes: new Set(xs.map((f) => f.orden)).size, bodegas: [...new Set(xs.map((f) => f.bodega.nombre))].sort(), porBodega: r.porBodega, unidades: xs.length, kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq, sacrificioMasAntiguo: r.sacrificioMasAntiguo, diasMasAntigua: r.edadMax, edadProm: r.edadProm, antiguedad: r.antiguedad, cavas: r.cavas, especies: r.especies, origen: r.origen, comprometidas: r.comprometidas, conObservaciones: r.conObservaciones, huerfanas: hu, rotacion, avisos };
+        return { codigo, producto: xs[0].producto.nombre, ordenes: new Set(xs.map((f) => f.orden)).size, bodegas: [...new Set(xs.map((f) => f.bodega.nombre))].sort(), porBodega: r.porBodega, unidades: r.piezas, kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq, sacrificioMasAntiguo: r.sacrificioMasAntiguo, diasMasAntigua: r.edadMax, edadProm: r.edadProm, antiguedad: r.antiguedad, cavas: r.cavas, especies: r.especies, origen: r.origen, comprometidas: r.comprometidas, conObservaciones: r.conObservaciones, huerfanas: hu, rotacion, avisos };
       })
       .sort((a, b) => orden(a.codigo, b.codigo));
     const detalle = this.porOrden(filas, hoy, curva, huerfanas);
@@ -469,10 +474,10 @@ export class GeneralCanalesService {
       productos,
       detalle,
       resumen: resumir(filas, hoy, curva),
-      rotacion: this.rotacionDe(rot, [...m.keys()], filas.length),
+      rotacion: this.rotacionDe(rot, [...m.keys()], piezasDe(filas)),
       curva,
       incidencias: { sinCava, ambiguas, huerfanas: filas.filter((f) => huerfanas.has(f.id)).length, sinEspecie: filas.filter((f) => f.tipo === 'canal' && !f.especie).length, sinFecha: filas.filter((f) => !f.fechaSacrificio).length },
-      totales: { productos: productos.length, ordenes: detalle.length, unidades: filas.length, kg: r2(filas.reduce((s, f) => s + f.kg, 0)) },
+      totales: { productos: productos.length, ordenes: detalle.length, unidades: piezasDe(filas), kg: r2(filas.reduce((s, f) => s + f.kg, 0)) },
     };
   }
 
@@ -487,13 +492,13 @@ export class GeneralCanalesService {
       const f = xs[0];
       const r = resumir(xs, hoy, curva);
       const especies = r.especies.map((e) => ({ especie: e.especie, unidades: e.piezas })).sort((a, b) => b.unidades - a.unidades || a.especie.localeCompare(b.especie, 'es'));
-      const sinEspecie = xs.filter((x) => x.tipo === 'canal' && !x.especie).length;
+      const sinEspecie = piezasDe(xs.filter((x) => x.tipo === 'canal' && !x.especie));
       return {
         orden: f.orden, tipo: f.tipo, codigo: f.producto.codigo, producto: f.producto.nombre, ordenCliente: f.ordenCliente, obId: f.obId,
         otroCliente: xs.some((x) => x.ordenCliente !== x.cliente.concepto),
         bodegas: [...new Set(xs.map((x) => x.bodega.nombre))].sort(), porBodega: r.porBodega, cavas: r.cavas.map((c) => c.cava).sort(), porCava: r.cavas,
         especies, especiesTexto: especies.map((e) => `${e.unidades} ${e.especie}`).join(' · ') + (sinEspecie ? `${especies.length ? ' · ' : ''}${sinEspecie} sin especie` : ''),
-        unidades: xs.length, kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq,
+        unidades: r.piezas, kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq,
         fechaSacrificio: r.sacrificioMasAntiguo, dias: r.sacrificioMasAntiguo ? diasEntre(r.sacrificioMasAntiguo, hoy) : null, tramo: tramoDe(r.sacrificioMasAntiguo ? diasEntre(r.sacrificioMasAntiguo, hoy) : null),
         destinos: r.destinos, comprometidas: r.comprometidas, conObservaciones: r.conObservaciones, huerfanas: xs.filter((x) => huerfanas.has(x.id)).length,
         entradaAt: xs.reduce<string | null>((a, x) => { const e = x.entradaAt?.toISOString() ?? null; return !a || (e && e < a) ? e : a; }, null),
@@ -520,9 +525,9 @@ export class GeneralCanalesService {
       producto: del[0]?.producto ?? { codigo, nombre: Object.values(PRODUCTO_PIEZA).find((p) => p.codigo === codigo)?.nombre ?? (codigo === 'RC' ? 'CANAL RECIBIDA' : '') },
       ordenes,
       resumen: resumir(del, hoy, curva),
-      rotacion: this.rotacionDe(rot, [codigo], del.length),
+      rotacion: this.rotacionDe(rot, [codigo], piezasDe(del)),
       curva,
-      totales: { ordenes: ordenes.length, unidades: del.length, kg: r2(del.reduce((s, f) => s + f.kg, 0)) },
+      totales: { ordenes: ordenes.length, unidades: piezasDe(del), kg: r2(del.reduce((s, f) => s + f.kg, 0)) },
     };
   }
 
@@ -553,11 +558,11 @@ export class GeneralCanalesService {
       .map((f) => {
         const dias = diasDe(f, hoy);
         const recorrido = tbb.filter((t) => (t.canalPiezaId ?? t.canalReceiptItemId) === f.id).map((t) => ({ tbb: t.bodegaTransfer.tbbNumber, fecha: t.bodegaTransfer.createdAt.toISOString(), origen: t.bodegaTransfer.origenBodega.nombre, destino: t.bodegaTransfer.destinoBodega.nombre })).sort((a, b) => a.fecha.localeCompare(b.fecha));
-        return { id: f.id, tipo: f.tipo, pieza: f.pieza, codigo: f.codigo, turno: f.turno, especie: f.especie, bodega: f.bodega, cava: f.cava, kg: r2(f.kg), kgFrio: r2(kgFrioDe(f, curva, hoy)), fechaSacrificio: dia(f.fechaSacrificio), dias, tramo: tramoDe(dias), entradaAt: f.entradaAt?.toISOString() ?? null, horas: f.entradaAt ? Math.round((ahora - f.entradaAt.getTime()) / 3_600_000) : null, destino: f.destino, comprometida: comprometida(f), observaciones: f.observaciones, huerfana: huerfanas.get(f.id) ?? null, recorrido, fifo: 0 };
+        return { id: f.id, tipo: f.tipo, pieza: f.pieza, unidad: equivalente(f), codigo: f.codigo, turno: f.turno, especie: f.especie, bodega: f.bodega, cava: f.cava, kg: r2(f.kg), kgFrio: r2(kgFrioDe(f, curva, hoy)), fechaSacrificio: dia(f.fechaSacrificio), dias, tramo: tramoDe(dias), entradaAt: f.entradaAt?.toISOString() ?? null, horas: f.entradaAt ? Math.round((ahora - f.entradaAt.getTime()) / 3_600_000) : null, destino: f.destino, comprometida: comprometida(f), observaciones: f.observaciones, huerfana: huerfanas.get(f.id) ?? null, recorrido, fifo: 0 };
       })
       .sort((a, b) => orden(a.codigo, b.codigo));
     [...piezas].sort((a, b) => (a.fechaSacrificio ?? '9999').localeCompare(b.fechaSacrificio ?? '9999') || (a.entradaAt ?? '').localeCompare(b.entradaAt ?? '') || orden(a.codigo, b.codigo)).forEach((p, k) => (p.fifo = k + 1));
-    return { generadoAt: new Date().toISOString(), fecha: hoy, modo, grupo, producto: del[0]?.producto ?? { codigo, nombre: '' }, orden: orden_.toUpperCase(), ordenCliente: del[0]?.ordenCliente ?? null, obId: del[0]?.obId ?? null, piezas, resumen: resumir(del, hoy, curva), cavas: CAVAS, totales: { piezas: piezas.length, kg: r2(piezas.reduce((s, p) => s + p.kg, 0)), kgFrio: r2(piezas.reduce((s, p) => s + p.kgFrio, 0)) } };
+    return { generadoAt: new Date().toISOString(), fecha: hoy, modo, grupo, producto: del[0]?.producto ?? { codigo, nombre: '' }, orden: orden_.toUpperCase(), ordenCliente: del[0]?.ordenCliente ?? null, obId: del[0]?.obId ?? null, piezas, resumen: resumir(del, hoy, curva), cavas: CAVAS, totales: { piezas: piezasDe(del), kg: r2(piezas.reduce((s, p) => s + p.kg, 0)), kgFrio: r2(piezas.reduce((s, p) => s + p.kgFrio, 0)) } };
   }
 
   /** Kardex: movimientos de canales del cliente/bodega (o de un tipo de pieza) en los últimos N días, con saldo diario reconstruido hacia atrás desde la existencia actual. */
@@ -575,39 +580,39 @@ export class GeneralCanalesService {
     const productoDe = Prisma.sql`case p.pieza when 'canal' then 'CANAL COMPLETA DE RES' when 'cizq' then 'MEDIA CANAL CON COLA DE RES' else 'MEDIA CANAL SR DE RES' end`;
     const movs = await this.prisma.$queryRaw<FilaKardex[]>`
       select * from (
-        select p.weighed_at fecha, 'entrada'::text clase, ${codigoDe} codigo, ${productoDe} producto, 1::int unidades, p.peso_kg::float kg, 'OB' || ob.reference referencia, ob.id::text ref_id, 'Turno ' || coalesce(p.turno, e.sequence) || coalesce(' · ' || p.cava, ' · sin cava') detalle
+        select p.weighed_at fecha, 'entrada'::text clase, ${codigoDe} codigo, ${productoDe} producto, ${SQL_UNIDAD_PROPIA} unidades, p.peso_kg::float kg, 'OB' || ob.reference referencia, ob.id::text ref_id, 'Turno ' || coalesce(p.turno, e.sequence) || coalesce(' · ' || p.cava, ' · sin cava') detalle
         from canal_pieza p join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where ob.plant_id = ${ctx.plantId}::uuid and ob.deleted_at is null and p.weighed_at >= ${desde}::timestamptz and ${propias}
         union all
-        select coalesce(ro.cerrada_at, r.created_at), 'recibo', 'RC', coalesce(upper(r.producto_externo), 'CANAL RECIBIDA'), 1, r.peso_kg::float, 'RC' || ro.receipt_number, ro.id::text, coalesce(r.barcode_externo, 'Ítem ' || r.codigo) || ' · CAVA ' || r.cava
+        select coalesce(ro.cerrada_at, r.created_at), 'recibo', 'RC', coalesce(upper(r.producto_externo), 'CANAL RECIBIDA'), ${SQL_UNIDAD_RECIBIDA}, r.peso_kg::float, 'RC' || ro.receipt_number, ro.id::text, coalesce(r.barcode_externo, 'Ítem ' || r.codigo) || ' · CAVA ' || r.cava
         from canal_receipt_item r join canal_receipt_order ro on ro.id = r.receipt_order_id
         where ro.plant_id = ${ctx.plantId}::uuid and ro.deleted_at is null and ro.status::text = 'facturado' and coalesce(ro.cerrada_at, r.created_at) >= ${desde}::timestamptz and ${recibidas}
         union all
-        select i.created_at, 'proceso', ${codigoDe}, ${productoDe}, 1, i.peso_caliente_kg::float, 'OD' || od.od_number, od.id::text, 'Turno ' || coalesce(p.turno, e.sequence) || ' · desde ' || i.cava_origen || coalesce(' · frío ' || i.despacho_kg || ' kg', '')
+        select i.created_at, 'proceso', ${codigoDe}, ${productoDe}, ${SQL_UNIDAD_PROPIA}, i.peso_caliente_kg::float, 'OD' || od.od_number, od.id::text, 'Turno ' || coalesce(p.turno, e.sequence) || ' · desde ' || i.cava_origen || coalesce(' · frío ' || i.despacho_kg || ' kg', '')
         from dispatch_order_item i join dispatch_order od on od.id = i.dispatch_order_id join canal_pieza p on p.id = i.canal_pieza_id join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where od.plant_id = ${ctx.plantId}::uuid and od.deleted_at is null and i.created_at >= ${desde}::timestamptz and ${propias}
         union all
-        select i.created_at, 'despacho', ${codigoDe}, ${productoDe}, 1, i.peso_caliente_kg::float, 'DC' || dc.dc_number, dc.id::text, 'Turno ' || coalesce(p.turno, e.sequence) || ' · desde ' || i.cava_origen || coalesce(' · frío ' || i.despacho_kg || ' kg', '')
+        select i.created_at, 'despacho', ${codigoDe}, ${productoDe}, ${SQL_UNIDAD_PROPIA}, i.peso_caliente_kg::float, 'DC' || dc.dc_number, dc.id::text, 'Turno ' || coalesce(p.turno, e.sequence) || ' · desde ' || i.cava_origen || coalesce(' · frío ' || i.despacho_kg || ' kg', '')
         from canal_dispatch_order_item i join canal_dispatch_order dc on dc.id = i.canal_dispatch_order_id join canal_pieza p on p.id = i.canal_pieza_id join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where dc.plant_id = ${ctx.plantId}::uuid and dc.deleted_at is null and dc.tipo = 'frio' and i.created_at >= ${desde}::timestamptz and ${propias}
         union all
-        select coalesce(r.despachado_at, r.created_at), case when r.dispatch_order_id is not null then 'proceso' else 'despacho' end, 'RC', coalesce(upper(r.producto_externo), 'CANAL RECIBIDA'), 1, r.peso_kg::float, coalesce('OD' || od.od_number, 'DC' || dc.dc_number), coalesce(od.id, dc.id)::text, coalesce(r.barcode_externo, 'Ítem ' || r.codigo) || coalesce(' · frío ' || r.despacho_kg || ' kg', '')
+        select coalesce(r.despachado_at, r.created_at), case when r.dispatch_order_id is not null then 'proceso' else 'despacho' end, 'RC', coalesce(upper(r.producto_externo), 'CANAL RECIBIDA'), ${SQL_UNIDAD_RECIBIDA}, r.peso_kg::float, coalesce('OD' || od.od_number, 'DC' || dc.dc_number), coalesce(od.id, dc.id)::text, coalesce(r.barcode_externo, 'Ítem ' || r.codigo) || coalesce(' · frío ' || r.despacho_kg || ' kg', '')
         from canal_receipt_item r join canal_receipt_order ro on ro.id = r.receipt_order_id left join dispatch_order od on od.id = r.dispatch_order_id left join canal_dispatch_order dc on dc.id = r.canal_dispatch_order_id
         where ro.plant_id = ${ctx.plantId}::uuid and coalesce(r.dispatch_order_id, r.canal_dispatch_order_id) is not null and coalesce(r.despachado_at, r.created_at) >= ${desde}::timestamptz and ${recibidas}
         union all
-        select t.created_at, 'tbb', ti.product_codigo, ti.product_nombre, count(*)::int, sum(ti.neto_kg)::float, 'TBB' || t.tbb_number, t.id::text, bo.nombre || ' → ' || bd.nombre
+        select t.created_at, 'tbb', ti.product_codigo, ti.product_nombre, sum(case when ti.product_nombre ilike '%MEDIA%' then 0.5 else 1 end)::float, sum(ti.neto_kg)::float, 'TBB' || t.tbb_number, t.id::text, bo.nombre || ' → ' || bd.nombre
         from bodega_transfer t join bodega_transfer_item ti on ti.bodega_transfer_id = t.id join bodega bo on bo.id = t.origen_bodega_id join bodega bd on bd.id = t.destino_bodega_id
         where t.plant_id = ${ctx.plantId}::uuid and t.tipo = 'canales' and t.created_at >= ${desde}::timestamptz and (t.origen_bodega_id = any(${bodegas.map((b) => b.id)}::uuid[]) or t.destino_bodega_id = any(${bodegas.map((b) => b.id)}::uuid[]))
         group by t.id, t.created_at, t.tbb_number, ti.product_codigo, ti.product_nombre, bo.nombre, bd.nombre
         union all
-        select ct.created_at, 'cava', ${codigoDe}, ${productoDe}, 1, p.peso_kg::float, 'OB' || ob.reference, ob.id::text, coalesce(ct.cava_origen, '—') || ' → ' || ct.cava_destino || ' · ' || ct.motivo
+        select ct.created_at, 'cava', ${codigoDe}, ${productoDe}, ${SQL_UNIDAD_PROPIA}, p.peso_kg::float, 'OB' || ob.reference, ob.id::text, coalesce(ct.cava_origen, '—') || ' → ' || ct.cava_destino || ' · ' || ct.motivo
         from canal_traslado ct join canal_pieza p on p.id = ct.canal_pieza_id join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         where ct.plant_id = ${ctx.plantId}::uuid and ct.created_at >= ${desde}::timestamptz and ${propias}
       ) x where (${cod}::text is null or x.codigo = ${cod})
       order by x.fecha desc`;
     const actuales = cod ? filas.filter((f) => f.producto.codigo === cod) : filas;
     let saldoKg = r2(actuales.reduce((s, f) => s + f.kg, 0));
-    let saldoPiezas = actuales.length;
+    let saldoPiezas = piezasDe(actuales);
     const porDia = new Map<string, { fecha: string; entradasKg: number; entradas: number; procesoKg: number; proceso: number; despachoKg: number; despacho: number; tbbKg: number; cava: number; movimientos: number; saldoKg: number; saldoPiezas: number }>();
     for (let k = 0; k <= n; k++) {
       const f = new Date(Date.parse(hoy) - k * 86_400_000).toISOString().slice(0, 10);
@@ -655,15 +660,15 @@ export class GeneralCanalesService {
     const fin = new Date(`${fecha}T23:59:59.999-05:00`);
     const dfecha = plantDateOnly(fecha);
     const filas = await this.prisma.$queryRaw<{ codigo: string; producto: string; piezas: number; kg: number }[]>`
-      select codigo, producto, count(*)::int piezas, sum(kg)::float kg from (
-        select case p.pieza when 'canal' then '10001' when 'cizq' then '10002' else '10003' end codigo, case p.pieza when 'canal' then 'CANAL COMPLETA DE RES' when 'cizq' then 'MEDIA CANAL CON COLA DE RES' else 'MEDIA CANAL SR DE RES' end producto, p.peso_kg kg
+      select codigo, producto, sum(u)::float piezas, sum(kg)::float kg from (
+        select case p.pieza when 'canal' then '10001' when 'cizq' then '10002' else '10003' end codigo, case p.pieza when 'canal' then 'CANAL COMPLETA DE RES' when 'cizq' then 'MEDIA CANAL CON COLA DE RES' else 'MEDIA CANAL SR DE RES' end producto, ${SQL_UNIDAD_PROPIA} u, p.peso_kg kg
         from canal_pieza p join orden_beneficio_evento e on e.id = p.orden_beneficio_evento_id join orden_beneficio ob on ob.id = e.orden_beneficio_id
         left join dispatch_order_item oi on oi.canal_pieza_id = p.id left join dispatch_order od on od.id = oi.dispatch_order_id and od.deleted_at is null
         left join canal_dispatch_order_item di on di.canal_pieza_id = p.id left join canal_dispatch_order dc on dc.id = di.canal_dispatch_order_id and dc.deleted_at is null
         where ob.plant_id = ${ctx.plantId}::uuid and ob.deleted_at is null and p.weighed_at <= ${fin} and (p.cava is not null or p.bodega is not null) and ${propias}
           and (od.id is null or od.process_date > ${dfecha}) and (dc.id is null or dc.process_date > ${dfecha})
         union all
-        select 'RC', coalesce(upper(r.producto_externo), 'CANAL RECIBIDA'), r.peso_kg
+        select 'RC', coalesce(upper(r.producto_externo), 'CANAL RECIBIDA'), ${SQL_UNIDAD_RECIBIDA}, r.peso_kg
         from canal_receipt_item r join canal_receipt_order ro on ro.id = r.receipt_order_id
         left join dispatch_order od on od.id = r.dispatch_order_id and od.deleted_at is null left join canal_dispatch_order dc on dc.id = r.canal_dispatch_order_id and dc.deleted_at is null
         where ro.plant_id = ${ctx.plantId}::uuid and ro.deleted_at is null and ro.status::text = 'facturado' and ro.process_date <= ${dfecha} and ${recibidas}
@@ -708,7 +713,7 @@ export class GeneralCanalesService {
         await tx.canalTraslado.createMany({ data: propias.map((f) => ({ plantId: ctx.plantId, piezaId: f.id, cavaOrigen: f.cava, cavaDestino: dto.cava, motivo: dto.motivo.trim(), operatorId: ctx.userId })) });
       }
       if (recibidas.length) await tx.canalReceiptItem.updateMany({ where: { id: { in: recibidas.map((f) => f.id) } }, data: { cava: Number(numeroCava) } });
-      return { piezas: mover.length, yaEstaban: yaEstan.length, kg: r2(mover.reduce((s, f) => s + f.kg, 0)), cava: dto.cava, desde: [...new Set(mover.map((f) => f.cava ?? '—'))].sort() };
+      return { piezas: piezasDe(mover), yaEstaban: piezasDe(yaEstan), kg: r2(mover.reduce((s, f) => s + f.kg, 0)), cava: dto.cava, desde: [...new Set(mover.map((f) => f.cava ?? '—'))].sort() };
     });
   }
 
@@ -755,7 +760,7 @@ export class GeneralCanalesService {
               recibidas.length ? tx.canalReceiptItem.updateMany({ where: { id: { in: recibidas }, dispatchOrderId: null, canalDispatchOrderId: null, OR: [{ bodegaId: origen.id }, { bodegaId: null, receiptOrder: { bodegaId: origen.id } }] }, data: { bodegaId: destino.id } }) : { count: 0 },
             ]);
             if (a.count + b.count !== filas.length) throw new ConflictException('Otra operación modificó las canales. Actualiza el inventario antes de reintentar.');
-            return { id: remision.id, tbb: remision.tbbNumber, creadaAt: remision.createdAt.toISOString(), piezas: filas.length, kg: r2(filas.reduce((s, f) => s + f.kg, 0)), origen: `${origen.cliente.concepto} · ${nombreBodega(origen)}`, destino: `${destino.cliente.concepto} · ${nombreBodega(destino)}`, cambiaDueno: origen.clienteId !== destino.clienteId };
+            return { id: remision.id, tbb: remision.tbbNumber, creadaAt: remision.createdAt.toISOString(), piezas: piezasDe(filas), kg: r2(filas.reduce((s, f) => s + f.kg, 0)), origen: `${origen.cliente.concepto} · ${nombreBodega(origen)}`, destino: `${destino.cliente.concepto} · ${nombreBodega(destino)}`, cambiaDueno: origen.clienteId !== destino.clienteId };
           },
           { timeout: 30_000 },
         );
@@ -764,6 +769,99 @@ export class GeneralCanalesService {
         throw err;
       }
     }
+  }
+
+  /**
+   * Las canales de una orden de beneficio, de solo lectura, para verlas sin salir del inventario:
+   * por turno, cada pieza con su peso, cava, bodega/dueño, destino y si sigue en existencia o ya
+   * salió (OD a proceso / DC despacho). Las piezas cuentan como en el inventario (media = 0.5).
+   */
+  async ordenBeneficio(ctx: AuthContext, obId: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_GENERAL_CANALES);
+    const o = await this.prisma.ordenBeneficio.findFirst({
+      where: { id: obId, plantId: ctx.plantId, deletedAt: null },
+      select: {
+        id: true, reference: true, date: true, cliente: true, canalCalienteCerradaAt: true,
+        eventos: {
+          orderBy: { sequence: 'asc' },
+          select: {
+            id: true, sequence: true, canalTipo: true, canalAnimalTipo: true, conCola: true, expendio: true,
+            canalPiezas: {
+              select: {
+                id: true, pieza: true, pesoKg: true, turno: true, bodega: true, cliente: true, cava: true, destino: true, observaciones: true, weighedAt: true,
+                despacho: { select: { despachoKg: true, createdAt: true, dispatchOrder: { select: { id: true, odNumber: true } } } },
+                despachoCanal: { select: { despachoKg: true, createdAt: true, canalDispatchOrder: { select: { id: true, dcNumber: true } } } },
+              },
+            },
+          },
+        },
+      },
+    });
+    if (!o) throw new NotFoundException('Orden de beneficio no encontrada.');
+    const hoy = plantToday();
+    const ordenPieza: Record<CanalPiezaTipo, number> = { canal: 0, cizq: 1, cder: 2 };
+    const num = (d: Prisma.Decimal | null | undefined) => (d == null ? null : Number(d));
+    const unidad = (p: { pieza: CanalPiezaTipo }) => (p.pieza === 'canal' ? 1 : 0.5);
+    const animales = o.eventos
+      .map((e) => {
+        const piezas = [...e.canalPiezas].sort((a, b) => ordenPieza[a.pieza] - ordenPieza[b.pieza]);
+        const turno = piezas.find((p) => p.turno != null)?.turno ?? e.sequence;
+        return {
+          eventoId: e.id,
+          turno,
+          especie: e.canalAnimalTipo?.toUpperCase() ?? null,
+          canalTipo: e.canalTipo,
+          conCola: e.conCola,
+          expendio: e.expendio?.trim() || null,
+          kg: r2(piezas.reduce((s, p) => s + Number(p.pesoKg), 0)),
+          piezas: piezas.map((p) => {
+            const salida = p.despacho
+              ? { clase: 'proceso' as const, orden: `OD${p.despacho.dispatchOrder.odNumber}`, at: p.despacho.createdAt.toISOString(), frioKg: num(p.despacho.despachoKg) }
+              : p.despachoCanal
+                ? { clase: 'despacho' as const, orden: `DC${p.despachoCanal.canalDispatchOrder.dcNumber}`, at: p.despachoCanal.createdAt.toISOString(), frioKg: num(p.despachoCanal.despachoKg) }
+                : null;
+            return {
+              id: p.id,
+              pieza: p.pieza,
+              producto: PRODUCTO_PIEZA[p.pieza],
+              unidad: unidad(p),
+              precinto: precintoDe(o.reference, p.turno ?? turno, e.canalTipo, p.pieza),
+              kg: r2(Number(p.pesoKg)),
+              pesadaAt: p.weighedAt.toISOString(),
+              cava: p.cava,
+              bodega: p.bodega,
+              dueno: p.cliente ?? o.cliente,
+              destino: (p.destino ?? e.expendio)?.trim() || null,
+              observaciones: p.observaciones?.trim() || null,
+              estado: salida ? salida.clase : p.cava ? ('existencia' as const) : ('sinCava' as const),
+              salida,
+            };
+          }),
+        };
+      })
+      .sort((a, b) => a.turno - b.turno);
+    const todas = animales.flatMap((a) => a.piezas);
+    const suma = (xs: typeof todas) => ({ piezas: r2(xs.reduce((s, p) => s + p.unidad, 0)), kg: r2(xs.reduce((s, p) => s + p.kg, 0)) });
+    const dias = diasEntre(dia(o.date)!, hoy);
+    return {
+      id: o.id,
+      orden: `OB${o.reference}`,
+      reference: o.reference,
+      fechaSacrificio: dia(o.date),
+      dias,
+      tramo: tramoDe(dias),
+      cliente: o.cliente,
+      cerradaCanal: !!o.canalCalienteCerradaAt,
+      animales,
+      totales: {
+        animales: animales.length,
+        ...suma(todas),
+        existencia: suma(todas.filter((p) => p.estado === 'existencia')),
+        proceso: suma(todas.filter((p) => p.estado === 'proceso')),
+        despacho: suma(todas.filter((p) => p.estado === 'despacho')),
+        sinCava: suma(todas.filter((p) => p.estado === 'sinCava')),
+      },
+    };
   }
 
   /** Resumen para el dashboard y las alertas: existencia, antiguas, sin cava, huérfanas, por cliente. */

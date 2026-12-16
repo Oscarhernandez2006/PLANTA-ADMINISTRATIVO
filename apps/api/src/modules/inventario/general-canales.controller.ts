@@ -15,6 +15,12 @@ export class GeneralCanalesController {
     return this.service.trasladar(user, dto);
   }
 
+  /** Canales de una orden de beneficio (solo lectura) para verlas desde el inventario. Va antes de `:modo/:id`. */
+  @Get('orden/:obId')
+  ordenBeneficio(@CurrentUser() user: AuthContext, @Param('obId', ParseUUIDPipe) obId: string) {
+    return this.service.ordenBeneficio(user, obId);
+  }
+
   @Get(':modo')
   grupos(@CurrentUser() user: AuthContext, @Param('modo') modo: string) {
     return this.service.grupos(user, modo);

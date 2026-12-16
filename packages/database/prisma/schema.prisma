@@ -275,6 +275,9 @@ model Bodega {
   clienteId String   @map("cliente_id") @db.Uuid
   nombre    String
   active    Boolean  @default(true)
+  // La que sale escogida en Canal caliente y en el etiquetado; a lo sumo una por cliente
+  // (índice único parcial bodega_predeterminada_cliente_key, en la migración).
+  predeterminada Boolean @default(false)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
@@ -418,6 +421,9 @@ model PesoCamion {
   salida          Decimal?         @db.Decimal(12, 2)
   netoKg          Decimal?         @map("neto_kg") @db.Decimal(12, 2)
   pesoPromedioKg  Decimal?         @map("peso_promedio_kg") @db.Decimal(12, 2)
+  // Cuándo se tomó el peso de báscula de entrada y el de salida (fecha y hora de ingreso / salida del camión).
+  entradaAt       DateTime?        @map("entrada_at") @db.Timestamptz(6)
+  salidaAt        DateTime?        @map("salida_at") @db.Timestamptz(6)
   status          PesoCamionStatus @default(abierta)
   // Estado de la guía en Peso en Pie: se abre con el camión y se cierra aparte.
   pieStatus       PesoCamionStatus @default(abierta) @map("pie_status")
@@ -814,6 +820,8 @@ model TransferOrderItem {
   // Re-acondicionamiento: etiqueta o canastilla de Acondicionamiento que vuelve a proceso.
   acondEtiquetaId   String? @unique @map("acond_etiqueta_id") @db.Uuid
   acondCanastillaId String? @unique @map("acond_canastilla_id") @db.Uuid
+  // Producto recibido en posta (cargado de FrigoAPP) que pasa a proceso.
+  postaItemId       String? @unique @map("posta_item_id") @db.Uuid
   codigo          String
   productId       String   @map("product_id") @db.Uuid
   unds            Int
@@ -832,6 +840,7 @@ model TransferOrderItem {
   canastilla    RotuladoCanastilla? @relation(fields: [canastillaId], references: [id])
   acondEtiqueta   AcondicionamientoEtiqueta?   @relation(fields: [acondEtiquetaId], references: [id])
   acondCanastilla AcondicionamientoCanastilla? @relation(fields: [acondCanastillaId], references: [id])
+  postaItem       PostaReceiptItem?            @relation(fields: [postaItemId], references: [id])
   product       Product             @relation(fields: [productId], references: [id])
   createdBy     AppUser             @relation("transferItemCreatedBy", fields: [createdById], references: [id])
 
@@ -1372,6 +1381,10 @@ model PostaReceiptItem {
   fechaVencimiento DateTime? @map("fecha_vencimiento") @db.Date
   // Ubicación actual tras un TBB; nula conserva la bodega de su recibo.
   bodegaId         String?   @map("bodega_id") @db.Uuid
+  // Eliminado del inventario (no se borra el registro): quién, cuándo y por qué.
+  deletedAt         DateTime? @map("deleted_at") @db.Timestamptz(6)
+  deletedById       String?   @map("deleted_by") @db.Uuid
+  motivoEliminacion String?   @map("motivo_eliminacion")
   createdById      String    @map("created_by") @db.Uuid
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
@@ -1381,6 +1394,7 @@ model PostaReceiptItem {
   bodega       Bodega?              @relation(fields: [bodegaId], references: [id])
   createdBy    AppUser              @relation("postaReceiptItemCreatedBy", fields: [createdById], references: [id])
   despacho     DispatchProductItem?
+  traslado     TransferOrderItem?
   transfers    BodegaTransferItem[]
 
   @@index([receiptOrderId])

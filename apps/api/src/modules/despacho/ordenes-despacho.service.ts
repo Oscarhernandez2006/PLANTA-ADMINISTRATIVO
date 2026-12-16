@@ -775,7 +775,8 @@ export class OrdenesDespachoService {
       fechasPermitidas,
       puedeCambiarCliente: !alistada && registros === 0 && o._count.pickings === 0,
       // La tienda se puede fijar aunque haya registros mientras no haya pre-órdenes (en posta al cliente las tiendas van por pre-orden).
-      puedeCambiarTienda: !alistada && o.tipo === 'posta' && o._count.pickings === 0,
+      // Ya alistada, se cambia mientras su remisión no tenga guía de transporte (el despacho se redirige a otra tienda).
+      puedeCambiarTienda: o.tipo === 'posta' && o._count.pickings === 0 && (!alistada || guiasVivas === 0),
       puedeCambiarFecha: !alistada,
       puedeCambiarPunto: !alistada && o.tipo !== 'posta',
       puedeCambiarEstado: !alistada,
@@ -794,7 +795,7 @@ export class OrdenesDespachoService {
     const [det, cand, r] = await Promise.all([this.detalle(ctx, id, MODULO_DESPACHO_EDITAR), this.candidatos(ctx, MODULO_DESPACHO_EDITAR), this.reglas(ctx, id)]);
     const porque: Record<string, string | null> = {
       cliente: r.puedeCambiarCliente ? null : r.alistada ? 'La orden ya está alistada.' : `La estación ya registró ${r.registros} ${det.tipo === 'posta' ? 'empaques' : 'canales'}${r.o._count.pickings ? ` y ${r.o._count.pickings} pre-órdenes` : ''}.`,
-      tienda: r.puedeCambiarTienda ? null : r.alistada ? 'La orden ya está alistada.' : det.tipo !== 'posta' ? 'Solo el despacho posta va a una tienda.' : 'La orden alista por pre-órdenes (tiendas).',
+      tienda: r.puedeCambiarTienda ? null : det.tipo !== 'posta' ? 'Solo el despacho posta va a una tienda.' : r.o._count.pickings ? 'La orden alista por pre-órdenes (tiendas).' : 'La remisión ya tiene guía de transporte: elimínala en Guías de transporte para cambiar la tienda.',
       fecha: r.puedeCambiarFecha ? null : 'La orden ya está alistada.',
       punto: r.puedeCambiarPunto ? null : det.tipo === 'posta' ? 'El despacho posta va al cliente o a una tienda.' : 'La orden ya está alistada: el punto de envío quedó en la remisión.',
       estado: r.puedeCambiarEstado ? null : r.puedeReabrir ? null : `${r.guiasVivas === 1 ? 'Su remisión ya tiene' : `${r.guiasVivas} remisiones ya tienen`} guía de transporte: elimínala en Guías de transporte para reabrir.`,
@@ -827,7 +828,8 @@ export class OrdenesDespachoService {
    * Guarda Editar información 2.0. Tipo y cliente solo sin registros; tienda (posta) mientras no
    * haya pre-órdenes; fecha de proceso ayer/hoy/mañana y punto de envío (canales) mientras no esté
    * alistada; estado activo/inactivo mientras no esté alistada. Una alistada se **reabre** (estado
-   * activo, permiso `reabrir`, motivo obligatorio) si ninguna remisión tiene guía. Todo queda en
+   * activo, permiso `reabrir`, motivo obligatorio) si ninguna remisión tiene guía; mientras no
+   * tenga guía, a una alistada posta también se le cambia la tienda (motivo obligatorio). Todo queda en
    * la bitácora de la orden.
    */
   async editar(ctx: AuthContext, id: string, dto: EditarOrdenDespachoDto) {
@@ -837,6 +839,23 @@ export class OrdenesDespachoService {
     const motivo = dto.motivo?.trim() || null;
     if (r.alistada) {
       const soloEstado = dto.tipo == null && dto.clienteId == null && dto.tiendaId === undefined && dto.processDate == null && dto.puntoEnvioId === undefined;
+      const soloTienda = dto.tipo == null && dto.clienteId == null && dto.tiendaId !== undefined && dto.processDate == null && dto.puntoEnvioId === undefined && (dto.status == null || dto.status === o.status);
+      // Alistada sin guía: se redirige el despacho a otra tienda del cliente (la remisión sale con la nueva).
+      if (soloTienda) {
+        if (!r.puedeCambiarTienda) throw new BadRequestException(o.tipo !== 'posta' ? 'Solo el despacho posta va a una tienda.' : r.guiasVivas ? `La remisión de la DC${o.dcNumber} ya tiene guía de transporte: elimínala en Guías de transporte para cambiar la tienda.` : `La DC${o.dcNumber} alista por pre-órdenes (tiendas).`);
+        if (!dto.tiendaId) throw new BadRequestException(`La DC${o.dcNumber} ya está alistada a una tienda: elige la nueva tienda (para despacharla al cliente hay que reabrirla).`);
+        if (dto.tiendaId === o.tiendaId) return this.paraEditar(ctx, id);
+        if (!motivo || motivo.length < 3) throw new BadRequestException('Escribe el motivo del cambio de tienda (queda en la bitácora).');
+        const [antes, nueva] = await Promise.all([
+          o.tiendaId ? this.prisma.clienteTienda.findUnique({ where: { id: o.tiendaId }, select: { codigo: true, nombre: true } }) : null,
+          this.tiendaDe(o.tipo, o.clienteId, dto.tiendaId).then((tid) => this.prisma.clienteTienda.findUnique({ where: { id: tid! }, select: { id: true, codigo: true, nombre: true } })),
+        ]);
+        await this.prisma.$transaction(async (tx) => {
+          await tx.canalDispatchOrder.update({ where: { id: o.id }, data: { tiendaId: nueva!.id, puntoEnvioId: null } });
+          await anotarOP(tx, 'despacho', o.id, ctx.userId, 'editada', `DC${o.dcNumber} (alistada, sin guía): tienda ${antes ? `${antes.codigo} - ${antes.nombre}` : 'al cliente'} → ${nueva!.codigo} - ${nueva!.nombre}.`, motivo);
+        });
+        return this.paraEditar(ctx, id);
+      }
       if (dto.status !== 'activo' || !soloEstado) throw new BadRequestException(`La DC${o.dcNumber} ya está alistada (cerrada desde la estación): solo se puede volver a abrir.`);
       if (r.guiasVivas) throw new BadRequestException(`La DC${o.dcNumber} ya tiene guía de transporte asociada; elimínala en Guías de transporte antes de reabrir la orden.`);
       await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'reabrir');

@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CrearClienteDto, CrearPuntoEnvioDto, CrearTiendaDto, EditarClienteDto, EditarPuntoEnvioDto, EditarTiendaDto } from './clientes.dto';
+import { BodegaPredeterminadaDto, CrearClienteDto, CrearPuntoEnvioDto, CrearTiendaDto, EditarClienteDto, EditarPuntoEnvioDto, EditarTiendaDto } from './clientes.dto';
 import { ClientesService } from './clientes.service';
 
 /** Configuración → 10. Proveedores / Clientes: clientes, tiendas y puntos de envío. */
@@ -66,6 +66,12 @@ export class ClientesController {
   @Get(':id')
   ficha(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.ficha(user, id);
+  }
+
+  /** Marca o desmarca la bodega predeterminada del cliente (sale escogida en Canal caliente y el etiquetado). */
+  @Patch(':id/bodegas/:bodegaId/predeterminada')
+  bodegaPredeterminada(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('bodegaId', ParseUUIDPipe) bodegaId: string, @Body() dto: BodegaPredeterminadaDto) {
+    return this.service.bodegaPredeterminada(user, id, bodegaId, dto.predeterminada);
   }
 
   @Post()
