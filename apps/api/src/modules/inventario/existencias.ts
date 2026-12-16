@@ -69,7 +69,7 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
     prisma.rotuladoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...rotuladoLibre }, select: { ...sel, productionOrder: { select: { opNumber: true, cliente: { select: { concepto: true } } } } } }),
     prisma.acondicionamientoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...acondLibre }, select: { ...sel, conditioningOrder: { select: { ocNumber: true, cliente: { select: { concepto: true } } } } } }),
     prisma.postaReceiptItem.findMany({
-      where: { plantId: ctx.plantId, receiptOrder: reciboEnInventario, ...enBodegaRecibo, despacho: { is: null } },
+      where: { plantId: ctx.plantId, deletedAt: null, traslado: { is: null }, receiptOrder: reciboEnInventario, ...enBodegaRecibo, despacho: { is: null } },
       select: {
         id: true, codigo: true, netoKg: true, piezas: true, lote: true, fechaSacrificio: true, fechaVencimiento: true,
         product: { select: { id: true, codigo: true, nombre: true, categoria: true } },

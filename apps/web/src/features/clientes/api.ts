@@ -66,7 +66,7 @@ export interface PuntoDeCliente {
 export interface ClienteFicha extends ClienteBase {
   tiendas: TiendaDeCliente[];
   puntosEnvio: PuntoDeCliente[];
-  bodegas: { id: string; code: number; nombre: string; active: boolean }[];
+  bodegas: { id: string; code: number; nombre: string; active: boolean; predeterminada?: boolean }[];
   movimientos: Movimientos;
   eliminable: boolean;
 }
@@ -104,6 +104,15 @@ export interface ResultadoEliminar {
   accion: 'eliminado' | 'inactivado';
   concepto: string;
   movimientos: Movimientos;
+}
+
+/** Marca o desmarca la bodega predeterminada del cliente (sale escogida en Canal caliente y el etiquetado). */
+export function useBodegaPredeterminada(clienteId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ bodegaId, predeterminada }: { bodegaId: string; predeterminada: boolean }) => (await api.patch(`${BASE}/${clienteId}/bodegas/${bodegaId}/predeterminada`, { predeterminada })).data,
+    onSuccess: () => invalidar(qc),
+  });
 }
 
 export function useEliminarCliente() {

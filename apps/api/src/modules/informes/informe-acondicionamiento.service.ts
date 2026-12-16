@@ -242,6 +242,7 @@ export class InformeAcondicionamientoService {
       this.prisma.$queryRaw<{ fecha: Date }[]>`
         select distinct re.fecha_sacrificio fecha from transfer_order_item i left join rotulado_etiqueta re on re.id = i.etiqueta_id where i.transfer_order_id = ${otId}::uuid and re.fecha_sacrificio is not null
         union select distinct re.fecha_sacrificio from transfer_order_item i join rotulado_etiqueta re on re.canastilla_id = i.canastilla_id where i.transfer_order_id = ${otId}::uuid and i.canastilla_id is not null
+        union select distinct p.fecha_sacrificio from transfer_order_item i join posta_receipt_item p on p.id = i.posta_item_id where i.transfer_order_id = ${otId}::uuid and p.fecha_sacrificio is not null
         union select distinct e.fecha_sacrificio from acondicionamiento_etiqueta e where e.conditioning_order_id = ${oc.id}::uuid and e.deleted_at is null
         order by 1`,
       this.prisma.$queryRaw<Record<string, unknown>[]>`
@@ -308,6 +309,10 @@ export class InformeAcondicionamientoService {
         from transfer_order_item i
         left join acondicionamiento_canastilla k on k.id = i.acond_canastilla_id left join acondicionamiento_etiqueta e on e.id = i.acond_etiqueta_id
         join conditioning_order oc2 on oc2.id = coalesce(k.conditioning_order_id, e.conditioning_order_id)
+        where i.transfer_order_id = ${otId}::uuid group by 1, 2
+        union all
+        select 'RP', ro.receipt_number, count(*)::int, coalesce(sum(i.neto_kg), 0)::float
+        from transfer_order_item i join posta_receipt_item p on p.id = i.posta_item_id join posta_receipt_order ro on ro.id = p.receipt_order_id
         where i.transfer_order_id = ${otId}::uuid group by 1, 2
         order by 1, 2`,
     ]);

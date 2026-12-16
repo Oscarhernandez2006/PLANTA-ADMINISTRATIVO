@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Building2, LoaderCircle, MapPinned, Plus, SquarePen, Store, Trash2, Warehouse } from 'lucide-react';
+import { ArrowLeft, Building2, LoaderCircle, MapPinned, Plus, SquarePen, Star, Store, Trash2, Warehouse } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { ConfirmarDialog } from '@/components/ui/confirmar-dialog';
@@ -9,7 +9,7 @@ import { fmtEntero } from '@/features/dashboard/formato';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { botonIcono } from '@/features/ordenes-beneficio/campos';
 import { RUTA_BODEGAS } from '@/features/inventario/BodegasPage';
-import { fmtFechaCorta, RUTA_CLIENTES, useClienteFicha, useEliminarCliente, useEliminarPuntoEnvio, useEliminarTienda, type PuntoDeCliente, type TiendaDeCliente } from './api';
+import { fmtFechaCorta, RUTA_CLIENTES, useBodegaPredeterminada, useClienteFicha, useEliminarCliente, useEliminarPuntoEnvio, useEliminarTienda, type PuntoDeCliente, type TiendaDeCliente } from './api';
 import { ClienteDialog } from './ClienteDialog';
 import { Aviso, CabeceraClientes, CELDA_VACIA, Dato, Estado } from './comunes';
 import { PuntoEnvioDialog } from './PuntoEnvioDialog';
@@ -26,6 +26,8 @@ export function ClienteDetallePage() {
   const eliminar = useEliminarCliente();
   const eliminarTienda = useEliminarTienda();
   const eliminarPunto = useEliminarPuntoEnvio();
+  const predeterminar = useBodegaPredeterminada(id ?? '');
+  const [errorBodega, setErrorBodega] = useState<string | null>(null);
   const [editando, setEditando] = useState(false);
   const [eliminando, setEliminando] = useState(false);
   const [tiendaNueva, setTiendaNueva] = useState(false);
@@ -289,15 +291,40 @@ export function ClienteDetallePage() {
           {c.bodegas.length === 0 ? (
             <p className="px-4 pb-4 text-sm text-muted-foreground">Sin bodegas. Se crean en Inventario → Bodegas.</p>
           ) : (
-            <ul className="divide-y divide-border text-sm">
-              {c.bodegas.map((b) => (
-                <li key={b.id} className={cn('flex items-center gap-3 px-4 py-1.5', !b.active && 'text-muted-foreground')}>
-                  <span className="font-semibold tabular-nums">{String(b.code).padStart(3, '0')}</span>
-                  <span className="flex-1 truncate font-medium">{b.nombre}</span>
-                  <Estado activo={b.active} f />
-                </li>
-              ))}
-            </ul>
+            <>
+              <p className="px-4 pb-2 text-xs text-muted-foreground">
+                Toca la <Star className="inline size-3.5 -translate-y-px" /> para marcar la bodega <b>predeterminada</b>: sale escogida en Canal caliente y en el etiquetado de desposte y acondicionamiento.
+              </p>
+              <ul className="divide-y divide-border text-sm">
+                {c.bodegas.map((b) => (
+                  <li key={b.id} className={cn('flex items-center gap-3 px-4 py-1.5', !b.active && 'text-muted-foreground', b.predeterminada && 'bg-amber-50/70')}>
+                    <button
+                      type="button"
+                      disabled={!b.active || predeterminar.isPending}
+                      onClick={() => {
+                        setErrorBodega(null);
+                        predeterminar.mutate({ bodegaId: b.id, predeterminada: !b.predeterminada }, { onError: (err) => setErrorBodega(mensajeError(err, 'No se pudo cambiar la bodega predeterminada.')) });
+                      }}
+                      title={!b.active ? 'Una bodega inactiva no puede ser la predeterminada' : b.predeterminada ? 'Quitar como predeterminada' : 'Marcar como predeterminada'}
+                      aria-label={b.predeterminada ? `Quitar ${b.nombre} como predeterminada` : `Marcar ${b.nombre} como predeterminada`}
+                      aria-pressed={!!b.predeterminada}
+                      className={cn(botonIcono, 'size-7 disabled:opacity-40', b.predeterminada ? 'text-amber-500' : 'text-muted-foreground')}
+                    >
+                      <Star className={cn('size-4', b.predeterminada && 'fill-amber-400')} />
+                    </button>
+                    <span className="font-semibold tabular-nums">{String(b.code).padStart(3, '0')}</span>
+                    <span className="flex-1 truncate font-medium">{b.nombre}</span>
+                    {b.predeterminada && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-900">Predeterminada</span>}
+                    <Estado activo={b.active} f />
+                  </li>
+                ))}
+              </ul>
+              {errorBodega && (
+                <p role="alert" className="px-4 py-2 text-sm text-destructive">
+                  {errorBodega}
+                </p>
+              )}
+            </>
           )}
         </Card>
 

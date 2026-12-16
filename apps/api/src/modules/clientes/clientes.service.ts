@@ -72,12 +72,28 @@ export class ClientesService {
         ...clienteSelect,
         tiendas: { orderBy: { codigo: 'asc' }, select: { id: true, codigo: true, nombre: true, direccion: true, ciudad: true, active: true } },
         puntosEnvio: { orderBy: { razonSocial: 'asc' }, select: { id: true, razonSocial: true, nit: true, telefono: true, direccion: true, municipio: true, departamento: true, active: true } },
-        bodegas: { orderBy: { code: 'asc' }, select: { id: true, code: true, nombre: true, active: true } },
+        bodegas: { orderBy: { code: 'asc' }, select: { id: true, code: true, nombre: true, active: true, predeterminada: true } },
       },
     });
     if (!c) throw new NotFoundException('Cliente no encontrado.');
     const mov = await this.movimientos(c);
     return { ...c, creadaAt: c.createdAt.toISOString(), actualizadaAt: c.updatedAt.toISOString(), movimientos: mov, eliminable: mov.total === 0 };
+  }
+
+  /**
+   * Marca (o desmarca) la bodega predeterminada del cliente: la que sale escogida en Canal
+   * caliente y en el etiquetado de desposte y acondicionamiento. A lo sumo una por cliente y activa.
+   */
+  async bodegaPredeterminada(ctx: AuthContext, clienteId: string, bodegaId: string, predeterminada: boolean) {
+    await asegurarModulo(this.prisma, ctx, MODULO_CLIENTES);
+    const b = await this.prisma.bodega.findFirst({ where: { id: bodegaId, clienteId }, select: { id: true, active: true } });
+    if (!b) throw new NotFoundException('La bodega no es de este cliente.');
+    if (predeterminada && !b.active) throw new BadRequestException('Una bodega inactiva no puede ser la predeterminada.');
+    await this.prisma.$transaction(async (tx) => {
+      await tx.bodega.updateMany({ where: { clienteId, predeterminada: true, ...(predeterminada ? { id: { not: bodegaId } } : {}) }, data: { predeterminada: false } });
+      if (predeterminada) await tx.bodega.update({ where: { id: bodegaId }, data: { predeterminada: true } });
+    });
+    return this.prisma.bodega.findMany({ where: { clienteId }, orderBy: { code: 'asc' }, select: { id: true, code: true, nombre: true, active: true, predeterminada: true } });
   }
 
   private contacto(dto: Partial<Record<(typeof CONTACTO)[number], string | null | undefined>>) {

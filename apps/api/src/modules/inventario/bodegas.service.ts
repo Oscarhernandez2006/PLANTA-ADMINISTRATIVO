@@ -134,7 +134,7 @@ export class BodegasService {
           });
           canales = upd.count;
         }
-        const bodega = await tx.bodega.update({ where: { id }, data: { ...(nombre ? { nombre } : {}), ...(dto.active !== undefined ? { active: dto.active } : {}) }, select: bodegaSelect });
+        const bodega = await tx.bodega.update({ where: { id }, data: { ...(nombre ? { nombre } : {}), ...(dto.active !== undefined ? { active: dto.active } : {}), ...(dto.active === false ? { predeterminada: false } : {}) }, select: bodegaSelect });
         return { bodega, canales };
       });
       return { ...this.dto(r.bodega), canalesRenombradas: r.canales };

@@ -100,6 +100,7 @@ export class GeneralProductosService {
         union all select p.product_id, i.neto_kg, i.unds, i.created_at from dispatch_product_item i join posta_receipt_item p on p.id = i.posta_item_id join canal_dispatch_order dc on dc.id = i.canal_dispatch_order_id and dc.deleted_at is null where dc.cliente_id = ${clienteId}::uuid
         union all select c.product_id, i.neto_kg, i.unds, i.created_at from transfer_order_item i join rotulado_canastilla c on c.id = i.canastilla_id join transfer_order ot on ot.id = i.transfer_order_id and ot.deleted_at is null where ot.cliente_id = ${clienteId}::uuid
         union all select c.product_id, i.neto_kg, i.unds, i.created_at from transfer_order_item i join acondicionamiento_canastilla c on c.id = i.acond_canastilla_id join transfer_order ot on ot.id = i.transfer_order_id and ot.deleted_at is null where ot.cliente_id = ${clienteId}::uuid
+        union all select p.product_id, i.neto_kg, i.unds, i.created_at from transfer_order_item i join posta_receipt_item p on p.id = i.posta_item_id join transfer_order ot on ot.id = i.transfer_order_id and ot.deleted_at is null where ot.cliente_id = ${clienteId}::uuid
       ), ent as (
         select c.product_id, c.cerrada_at at from rotulado_canastilla c join production_order op on op.id = c.production_order_id where op.cliente_id = ${clienteId}::uuid and c.cerrada_at is not null
         union all select c.product_id, c.cerrada_at from acondicionamiento_canastilla c join conditioning_order oc on oc.id = c.conditioning_order_id where oc.cliente_id = ${clienteId}::uuid and c.cerrada_at is not null
@@ -431,7 +432,9 @@ export class GeneralProductosService {
       select pr.codigo, pr.nombre, coalesce(sum(p.piezas), 0)::int, coalesce(sum(p.neto_kg), 0)::float
       from posta_receipt_item p join posta_receipt_order ro on ro.id = p.receipt_order_id join product pr on pr.id = p.product_id
       where ro.cliente_id = ${clienteId}::uuid and p.plant_id = ${ctx.plantId}::uuid and ro.deleted_at is null and ro.status = 'facturado' and ro.process_date <= ${plantDateOnly(fecha)}
+        and (p.deleted_at is null or p.deleted_at > ${corte})
         and not exists (select 1 from dispatch_product_item d where d.posta_item_id = p.id and d.created_at <= ${corte})
+        and not exists (select 1 from transfer_order_item t where t.posta_item_id = p.id and t.created_at <= ${corte})
       group by pr.codigo, pr.nombre`;
     return this.porProductoDe(cliente, fecha, filas.map((f) => ({ codigo: f.codigo, nombre: f.nombre, unidades: Number(f.unidades), kg: Number(f.kg) })));
   }
