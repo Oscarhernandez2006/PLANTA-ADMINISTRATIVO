@@ -528,7 +528,7 @@ function FilaOS({ f }: { f: FilaSacrificio }) {
   const estado = ESTADO[f.estado] ?? { texto: f.estado, clase: 'bg-muted text-muted-foreground' };
   const incompleta = f.sacrificados < f.animales;
   return (
-    <tr className="text-center tabular-nums hover:bg-accent/60 [&>td]:px-2 [&>td]:py-2 [&>td]:align-middle">
+    <tr className="text-center tabular-nums hover:bg-accent/60 [&>td]:h-14 [&>td]:px-2 [&>td]:py-2 [&>td]:align-middle">
       <td className="font-semibold">
         <Link to={`/recibo-materia-prima/informe-sacrificio/${f.ob}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
           OB{f.ob}
@@ -541,11 +541,8 @@ function FilaOS({ f }: { f: FilaSacrificio }) {
       <td className="whitespace-normal text-xs">{f.guias.length ? f.guias.map((g) => <div key={g}>{g}</div>) : '—'}</td>
       <td className="whitespace-nowrap">
         {fmtEntero(f.animales)}
-        {f.machos + f.hembras > 0 && (
-          <div className="text-[10px] text-muted-foreground">
-            {f.machos} M · {f.hembras} H
-          </div>
-        )}
+        {/* La línea va siempre (vacía si no hay sexo) para que todas las filas midan lo mismo. */}
+        <div className="text-[10px] leading-tight text-muted-foreground">{f.machos + f.hembras > 0 ? `${f.machos} M · ${f.hembras} H` : '\u00a0'}</div>
       </td>
       <td className={cn('whitespace-nowrap', incompleta && 'text-[oklch(0.45_0.12_70)]')} title={incompleta ? `${f.animales - f.sacrificados} sin sacrificar` : undefined}>
         {fmtEntero(f.sacrificados)}
