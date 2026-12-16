@@ -310,7 +310,6 @@ export function RegistrarDCPage() {
                       {tiendasFiltradas.map((t) => (
                         <option key={t.id} value={t.id}>
                           {nombreTienda(t)}
-                          {t.dcs ? ` · ${t.dcs} DC` : ''}
                         </option>
                       ))}
                     </Select>
