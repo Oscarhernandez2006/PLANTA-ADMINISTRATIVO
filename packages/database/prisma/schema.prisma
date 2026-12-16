@@ -418,6 +418,9 @@ model PesoCamion {
   salida          Decimal?         @db.Decimal(12, 2)
   netoKg          Decimal?         @map("neto_kg") @db.Decimal(12, 2)
   pesoPromedioKg  Decimal?         @map("peso_promedio_kg") @db.Decimal(12, 2)
+  // Cuándo se tomó el peso de báscula de entrada y el de salida (fecha y hora de ingreso / salida del camión).
+  entradaAt       DateTime?        @map("entrada_at") @db.Timestamptz(6)
+  salidaAt        DateTime?        @map("salida_at") @db.Timestamptz(6)
   status          PesoCamionStatus @default(abierta)
   // Estado de la guía en Peso en Pie: se abre con el camión y se cierra aparte.
   pieStatus       PesoCamionStatus @default(abierta) @map("pie_status")
@@ -518,6 +521,7 @@ model CanalDispatchOrder {
   canalesRecibidas CanalReceiptItem[]
   pickings         Picking[]
   arrumes          Arrume[]
+  pedidoSigcom      PedidoSigcom?
 
   @@unique([plantId, dcNumber])
   @@index([plantId, tipo, status])
@@ -2493,6 +2497,52 @@ model DashboardSnapshot {
 
   @@unique([plantId, fecha])
   @@map("dashboard_snapshot")
+}
+
+// Pedido de canales de SIGCOM: copia local que sincroniza la API de Operativo (lee SIGCOM cada
+// minuto). En Operativo se vincula a una orden de despacho de canales (DC); al cerrarla la DC
+// se reportan a SIGCOM los kg reales, las canales y la remisión. Estados de SIGCOM: synced (en
+// Siesa), in_dispatch (DC vinculada), dispatched, invoiced, cancelled.
+model PedidoSigcom {
+  id                   String    @id @db.Uuid
+  companyId            String    @map("company_id")
+  companyName          String?   @map("company_name")
+  orderNumber          Int       @map("order_number")
+  status               String
+  dispatchDate         DateTime  @map("dispatch_date") @db.Date
+  clientCode           String    @map("client_code")
+  clientName           String    @map("client_name")
+  clientCity           String?   @map("client_city")
+  clientAddress        String?   @map("client_address")
+  sellerName           String?   @map("seller_name")
+  // Líneas: [{ itemRef, itemName, kgPerCanal, canales, kg }]
+  items                Json      @default("[]")
+  totalKg              Decimal   @default(0) @map("total_kg") @db.Decimal(14, 3)
+  totalCanales         Int       @default(0) @map("total_canales")
+  siesaDocumentId      String?   @map("siesa_document_id")
+  siesaEstado          Int?      @map("siesa_estado")
+  siesaEstadoDesc      String?   @map("siesa_estado_desc")
+  siesaDespachado      Boolean   @default(false) @map("siesa_despachado")
+  siesaFacturado       Boolean   @default(false) @map("siesa_facturado")
+  // DC que SIGCOM tiene registrada (para saber si falta avisarle la vinculación).
+  sigcomDcNumber       Int?      @map("sigcom_dc_number")
+  realKg               Decimal?  @map("real_kg") @db.Decimal(14, 3)
+  realCanales          Int?      @map("real_canales")
+  sigcomUpdatedAt      DateTime  @map("sigcom_updated_at") @db.Timestamptz(6)
+  canalDispatchOrderId String?   @unique @map("canal_dispatch_order_id") @db.Uuid
+  vinculadoAt          DateTime? @map("vinculado_at") @db.Timestamptz(6)
+  vinculadoById        String?   @map("vinculado_by") @db.Uuid
+  despachoEnviadoAt    DateTime? @map("despacho_enviado_at") @db.Timestamptz(6)
+  ultimoError          String?   @map("ultimo_error")
+  ultimoIntentoAt      DateTime? @map("ultimo_intento_at") @db.Timestamptz(6)
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  canalDispatchOrder CanalDispatchOrder? @relation(fields: [canalDispatchOrderId], references: [id])
+
+  @@index([status])
+  @@index([dispatchDate])
+  @@map("pedido_sigcom")
 }
 
 // Cargue de existencias de canales (02. Recibo de materia prima): ingreso al inventario de canales
