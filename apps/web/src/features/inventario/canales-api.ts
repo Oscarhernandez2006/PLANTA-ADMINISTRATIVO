@@ -228,6 +228,8 @@ export interface PiezaCanal {
   id: string;
   tipo: OrigenCanal;
   pieza: PiezaTipo | null;
+  /** Cuánto suma a la existencia: canal completa 1, media canal 0.5. */
+  unidad: number;
   codigo: string;
   turno: number | null;
   especie: string | null;

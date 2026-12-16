@@ -10,7 +10,6 @@ import { VisorPdf, type DocumentoPdf } from '@/components/ui/visor-pdf';
 import { cn } from '@/lib/utils';
 import { usePuede } from '@/lib/permisos';
 import { useAuth } from '@/features/auth/auth-context';
-import { fmtEntero } from '@/features/dashboard/formato';
 import type { HojaSacrificio } from '@/features/informes/sacrificio-excel';
 import { VistaHoja } from '@/features/informes/VistaHoja';
 import { mensajeError } from '@/features/ordenes-beneficio/api';
@@ -58,6 +57,10 @@ import { generarTablaExcel, generarTablaPdf, type TablaExport } from './inventar
 
 const kg1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const kgT = (n: number) => `${kg1.format(n)} kg`;
+/** Piezas de canal: la media canal cuenta 0.5, así que puede llevar un decimal (2.5 pzas). */
+const pzas = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
+const fmtEntero = (n: number) => pzas.format(n);
+const sumaPiezas = (xs: PiezaCanal[]) => xs.reduce((s, p) => s + (p.unidad ?? 1), 0);
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 const soloFecha = (iso: string | null) => (iso ? fmtFecha(iso.slice(0, 10)) : '—');
 const pad = (k: number, n: number) => String(k).padStart(Math.max(2, String(n).length), '0');
@@ -866,10 +869,10 @@ function Piezas({ d, filas, puedeEditar, onHecho }: { d: NivelPiezasCanales; fil
           <span className="ml-auto flex gap-2">
             <Button type="button" size="sm" variant="outline" disabled={!elegidas.length} onClick={() => setDialogo('cava')}>
               <Snowflake className="size-4" />
-              Cambiar de cava {elegidas.length ? `(${elegidas.length})` : ''}
+              Cambiar de cava {elegidas.length ? `(${fmtEntero(sumaPiezas(elegidas))})` : ''}
             </Button>
             <Button type="button" size="sm" disabled={!elegidas.length} onClick={() => setDialogo('traslado')}>
-              Trasladar {elegidas.length ? `(${elegidas.length} · ${kgT(elegidas.reduce((s, p) => s + p.kg, 0))})` : ''}
+              Trasladar {elegidas.length ? `(${fmtEntero(sumaPiezas(elegidas))} · ${kgT(elegidas.reduce((s, p) => s + p.kg, 0))})` : ''}
             </Button>
           </span>
         </div>
@@ -966,7 +969,7 @@ function Piezas({ d, filas, puedeEditar, onHecho }: { d: NivelPiezasCanales; fil
           <tfoot className={tfoot}>
             <tr>
               <td colSpan={puedeEditar ? 6 : 5} className="text-right">
-                Totales · {fmtEntero(filas.length)} piezas
+                Totales · {fmtEntero(sumaPiezas(filas))} piezas
               </td>
               <td className="text-right tabular-nums text-sm">{kg1.format(filas.reduce((s, p) => s + p.kg, 0))}</td>
               <td className="text-right tabular-nums">{kg1.format(filas.reduce((s, p) => s + p.kgFrio, 0))}</td>
@@ -1073,7 +1076,7 @@ function TrasladoDialog({ abierto, d, elegidas, onCerrar, onHecho }: { abierto: 
         <Input id="tc-obs" value={observaciones} onChange={(e) => setObservaciones(e.target.value)} autoComplete="off" />
       </Campo>
       <p className="text-xs text-muted-foreground sm:col-span-2">
-        Se trasladan {fmtEntero(elegidas.length)} pieza(s) · {kgT(elegidas.reduce((s, p) => s + p.kg, 0))}
+        Se trasladan {fmtEntero(sumaPiezas(elegidas))} pieza(s) · {kgT(elegidas.reduce((s, p) => s + p.kg, 0))}
         {origenes.size > 1 ? ` en ${origenes.size} remisiones` : ''}
         {destino ? ` a ${destino.cliente} - ${destino.code} ${destino.nombre}${destino.clienteId !== d.grupo.cliente.id ? ' · cambian de dueño' : ''}.` : '.'}
       </p>
@@ -1121,7 +1124,7 @@ function CambioCavaDialog({ abierto, d, elegidas, onCerrar, onHecho }: { abierto
         <Input id="cc-orden" readOnly tabIndex={-1} value={d.orden} className={cn(bloqueado, 'font-semibold text-primary')} />
       </Campo>
       <Campo etiqueta="Piezas" htmlFor="cc-piezas">
-        <Input id="cc-piezas" readOnly tabIndex={-1} value={`${elegidas.length} · ${kgT(elegidas.reduce((s, p) => s + p.kg, 0))} · desde ${desde.join(', ')}`} className={bloqueado} />
+        <Input id="cc-piezas" readOnly tabIndex={-1} value={`${fmtEntero(sumaPiezas(elegidas))} · ${kgT(elegidas.reduce((s, p) => s + p.kg, 0))} · desde ${desde.join(', ')}`} className={bloqueado} />
       </Campo>
       <Campo etiqueta="Cava destino" htmlFor="cc-cava">
         <Select id="cc-cava" value={cava} onChange={(e) => setCava(e.target.value)}>

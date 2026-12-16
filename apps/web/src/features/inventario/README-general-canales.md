@@ -10,6 +10,11 @@ cuenta si ya salió a proceso (OD) o a despacho (DC).
 
 ## Lo que ya está hecho
 
+**Conteo de piezas:** la media canal cuenta **0,5 pieza** (las dos medias de un animal son una
+pieza): 5 medias = 2,5 piezas. Aplica a todos los conteos del módulo (tarjetas, tipos, órdenes,
+cavas, especies, rotación, kardex, a una fecha, comparación) y a las canales recibidas cuyo
+producto dice MEDIA.
+
 **1 · Resumen que filtra, en los cuatro niveles y ambos modos** — `resumir()` devuelve piezas, kg,
 kg frío estimado, canales equivalentes (media = 0,5), por tipo de pieza, beneficio / recibidas,
 **antigüedad** (fresca ≤ 3 d · revisar 4–7 · antigua > 7 · sin fecha), edad prom./máx., por
