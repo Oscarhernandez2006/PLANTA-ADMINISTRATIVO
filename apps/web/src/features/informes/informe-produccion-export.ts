@@ -22,13 +22,11 @@ const hora = (iso: string | null | undefined) => (iso ? new Date(iso).toLocaleTi
 const duracion = (min: number | null | undefined) => (min == null ? '—' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, '0')}`);
 /** Campos 2.0 (solo el desposte los trae). */
 const dos = (r: InformeProduccion) => !!r.estadoReal;
-const hayEsperadas = (r: InformeProduccion) => r.produccion.some((p) => p.esperadas != null);
 const hayHist = (r: InformeProduccion) => r.produccion.some((p) => p.historico?.rnd != null);
 const rendimientoTexto = (r: InformeProduccion) => `${r.totales.mermaPct == null ? '—' : `${num(100 + r.totales.mermaPct, 2)} %`}${r.comparativo?.rnd != null ? ` (prom. cliente ${num(r.comparativo.rnd, 2)} % en ${r.comparativo.ops} OP)` : ''}`;
 const tiempoTexto = (r: InformeProduccion) => `${duracion(r.tiempos?.duracionMin)} · ${r.tiempos?.kgHora ? num(r.tiempos.kgHora, 0) : '—'} kg/h · ${r.personal?.length ?? 0} estaciones`;
-const undsTexto = (p: InformeProduccion['produccion'][number]) => (p.esperadas != null ? `${p.unds} / ${p.esperadas}` : String(p.unds));
 const rndTexto = (p: InformeProduccion['produccion'][number]) => (p.historico?.rnd != null ? `${num(p.rnd, 2)} · ${num(p.historico.rnd, 2)}` : num(p.rnd, 2));
-const LEYENDA = 'Canastillas = canastillas cerradas; UNDS = unidades etiquetadas (empaques al vacío o canastillas a granel); RND = kg del producto sobre los kg que entraron a sala; MERMA = kg etiquetados - kg de entrada.';
+const LEYENDA = 'Canastillas = canastillas cerradas; UND = unidades etiquetadas (empaques al vacío o canastillas a granel); RND = kg del producto sobre los kg que entraron a sala; MERMA = kg etiquetados - kg de entrada.';
 
 export async function generarInformeProduccionPdf(r: InformeProduccion, operario: string) {
   const { doc, inicioY, base, lbl, cabecera, pie } = await iniciarPdf();
@@ -65,10 +63,10 @@ export async function generarInformeProduccionPdf(r: InformeProduccion, operario
     ...base,
     startY: finalY(doc) + 3,
     headStyles: cabecera,
-    head: [[{ content: `ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, colSpan: 7 }], ['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', hayEsperadas(r) ? 'UNDS / ESP.' : 'UNDS', 'CANT.(kg)', hayHist(r) ? 'RND(%) · PROM' : 'RND(%)']],
-    columnStyles: { 0: { cellWidth: 12 }, 1: { cellWidth: 20 }, 3: { cellWidth: 24 }, 4: { cellWidth: hayEsperadas(r) ? 24 : 18 }, 5: { cellWidth: 26, halign: 'right' }, 6: { cellWidth: hayHist(r) ? 30 : 22 } },
+    head: [[{ content: `ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, colSpan: 7 }], ['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', 'UND', 'CANT.(kg)', hayHist(r) ? 'RND(%) · PROM' : 'RND(%)']],
+    columnStyles: { 0: { cellWidth: 12 }, 1: { cellWidth: 20 }, 3: { cellWidth: 24 }, 4: { cellWidth: 18 }, 5: { cellWidth: 26, halign: 'right' }, 6: { cellWidth: hayHist(r) ? 30 : 22 } },
     body: [
-      ...r.produccion.map((p, i) => [pad2(i + 1), p.codigo, p.producto, String(p.canastillas), undsTexto(p), num(p.kg, 2), rndTexto(p)]),
+      ...r.produccion.map((p, i) => [pad2(i + 1), p.codigo, p.producto, String(p.canastillas), String(p.unds), num(p.kg, 2), rndTexto(p)]),
       [
         { content: 'TOTALES', colSpan: 3, styles: { ...negrita, halign: 'right' as const } },
         { content: String(t.canastillas), styles: negrita },
@@ -132,8 +130,8 @@ export function hojaInformeProduccion(r: InformeProduccion, operario: string): H
   vacia();
   const t = r.totales;
   fila(lbl(`ORDEN DE PRODUCCIÓN (PESAJE Y ETIQUETADO) No. ${lote(r)}`, { span: n }));
-  fila(...['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', hayEsperadas(r) ? 'UNDS / ESPERADAS' : 'UNDS', 'CANT.(kg)', hayHist(r) ? 'RND(%) · PROM' : 'RND(%)'].map((h) => lbl(h)));
-  r.produccion.forEach((p, i) => fila({ valor: pad2(i + 1) }, { valor: p.codigo }, { valor: p.producto }, { valor: p.canastillas }, p.esperadas != null ? { valor: undsTexto(p) } : { valor: p.unds }, { valor: p.kg, fmt: '#,##0.00' }, p.historico?.rnd != null ? { valor: rndTexto(p) } : { valor: p.rnd, fmt: '0.00' }));
+  fila(...['No.', 'CODIGO', 'PRODUCTO', 'CANASTILLAS', 'UND', 'CANT.(kg)', hayHist(r) ? 'RND(%) · PROM' : 'RND(%)'].map((h) => lbl(h)));
+  r.produccion.forEach((p, i) => fila({ valor: pad2(i + 1) }, { valor: p.codigo }, { valor: p.producto }, { valor: p.canastillas }, { valor: p.unds }, { valor: p.kg, fmt: '#,##0.00' }, p.historico?.rnd != null ? { valor: rndTexto(p) } : { valor: p.rnd, fmt: '0.00' }));
   fila({ valor: 'TOTALES', span: 3, bold: true, align: 'right' }, { valor: t.canastillas, bold: true }, { valor: t.unds, bold: true }, { valor: t.kg, fmt: '#,##0.00', bold: true }, { valor: `MERMA\n${mermaTexto(r)}`, bold: true });
   fila(lbl('OBSERVACIONES', { span: n }));
   fila({ valor: '', span: n, align: 'left', alto: 40 });
