@@ -151,7 +151,7 @@ export interface CrearOPInput {
   status: 'activo' | 'inactivo';
   proceso?: 'inyectado' | 'porcionado';
   fechaSacrificio?: string | null;
-  /** Hoy (vacía) o mañana (turno nocturno). */
+  /** Hoy por defecto; acondicionamiento admite fechas posteriores. */
   processDate?: string | null;
   motivo?: string;
   /** El usuario ya confirmó los avisos (otra orden del cliente el mismo día). */
@@ -235,7 +235,7 @@ export interface OrdenParaEditar extends FichaOrdenProduccion {
   fechaSacrificioCalculada: string | null;
   fechasSacrificioCalculadas: string[];
   fechaProcesoMin: string;
-  fechaProcesoMax: string;
+  fechaProcesoMax: string | null;
   puedeAnular: boolean;
   permisos: { cerrar: boolean; reabrir: boolean; anular: boolean; editar: boolean };
   /** Sin movimientos: se puede cambiar servicio, OD (desposte) o cliente (acondicionamiento). */
@@ -263,7 +263,7 @@ export interface EditarOrdenInput {
   proceso?: 'inyectado' | 'porcionado';
   otStatus?: EstadoTraslado;
   fechaSacrificio?: string | null;
-  /** Fecha de proceso (±1 día de la de registro). */
+  /** Fecha de proceso según los límites del servicio. */
   processDate?: string;
   /** Acondicionamiento: poner la OT en el tipo de la OC. */
   alinearOT?: boolean;

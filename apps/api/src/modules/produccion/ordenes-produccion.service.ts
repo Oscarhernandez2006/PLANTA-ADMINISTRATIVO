@@ -313,12 +313,16 @@ export class OrdenesProduccionService {
     };
   }
 
-  /** Reglas de Registrar 2.0 antes de crear: fecha de proceso (hoy / mañana), fecha de sacrificio, registrar cerrada, confirmación de avisos; luego bitácora. */
+  /** Reglas de registro, confirmación de avisos y bitácora. */
   private async crearValidada(ctx: AuthContext, dto: CrearOrdenProduccionDto) {
     const hoy = plantToday();
     const manana = new Date(Date.parse(hoy) + 86_400_000).toISOString().slice(0, 10);
     const proceso = dto.processDate || hoy;
-    if (proceso !== hoy && proceso !== manana) throw new BadRequestException('La fecha de proceso solo puede ser hoy o mañana (turno nocturno).');
+    if (dto.servicio === 'acondicionamiento' ? proceso < hoy : proceso !== hoy && proceso !== manana) {
+      throw new BadRequestException(dto.servicio === 'acondicionamiento'
+        ? 'La fecha de proceso no puede ser anterior a hoy.'
+        : 'La fecha de proceso solo puede ser hoy o mañana (turno nocturno).');
+    }
     if (dto.fechaSacrificio && dto.fechaSacrificio > hoy) throw new BadRequestException('La fecha de sacrificio no puede ser futura.');
     if (dto.status === 'inactivo') await asegurarAccion(this.prisma, ctx, MODULO_REGISTRAR_OP, 'cerrar');
     const clienteId = dto.clienteId ?? (dto.trasladoId ? (await this.prisma.dispatchOrder.findFirst({ where: { id: dto.trasladoId, plantId: ctx.plantId }, select: { clienteId: true } }))?.clienteId : undefined);
@@ -480,9 +484,9 @@ export class OrdenesProduccionService {
       diasAbierta,
       fechaSacrificioCalculada: calculadas[0] ?? null,
       fechasSacrificioCalculadas: calculadas,
-      /** Rango permitido para la fecha de proceso: ±1 día de la de registro. */
+      /** Desposte conserva el límite superior de un día desde el registro. */
       fechaProcesoMin: d(new Date(Date.parse(ficha.fechaRegistro) - 86_400_000)),
-      fechaProcesoMax: d(new Date(Date.parse(ficha.fechaRegistro) + 86_400_000)),
+      fechaProcesoMax: ficha.servicio === 'desposte' ? d(new Date(Date.parse(ficha.fechaRegistro) + 86_400_000)) : null,
       puedeAnular: mov.etiquetas === 0 && ficha.estado === 'activo',
       permisos: { cerrar: puede('cerrar'), reabrir: puede('reabrir'), anular: puede('anular'), editar: puede('editar') },
       ...opciones,
@@ -564,10 +568,14 @@ export class OrdenesProduccionService {
     }
   }
 
-  /** Fecha de proceso: ±1 día de la de registro; con etiquetas exige el permiso `editar` y motivo. */
-  private async validarFechaProceso(ctx: AuthContext, nueva: string, registro: Date, etiquetas: number, dto: EditarOrdenProduccionDto) {
-    const dif = Math.abs(Date.parse(nueva) - Date.parse(d(registro))) / 86_400_000;
-    if (dif > 1) throw new BadRequestException(`La fecha de proceso solo puede moverse un día antes o después de la de registro (${d(registro)}).`);
+  /** Con etiquetas, cambiar la fecha exige el permiso `editar` y motivo. */
+  private async validarFechaProceso(ctx: AuthContext, nueva: string, registro: Date, etiquetas: number, dto: EditarOrdenProduccionDto, servicio: ServicioOP) {
+    const dif = (Date.parse(nueva) - Date.parse(d(registro))) / 86_400_000;
+    if (dif < -1 || (servicio === 'desposte' && dif > 1)) {
+      throw new BadRequestException(servicio === 'desposte'
+        ? `La fecha de proceso solo puede moverse un día antes o después de la de registro (${d(registro)}).`
+        : `La fecha de proceso no puede ser anterior al día previo al registro (${d(registro)}).`);
+    }
     if (etiquetas) {
       await asegurarAccion(this.prisma, ctx, MODULO_EDITAR_OP, 'editar');
       if (!dto.motivo?.trim()) throw new BadRequestException('La orden ya tiene etiquetas: escribe el motivo para cambiar la fecha de proceso.');
@@ -578,7 +586,7 @@ export class OrdenesProduccionService {
    * Guarda los cambios de Editar información 2.0:
    *  - estado: cerrar (= estación: facturado, con etiquetas y sin canastillas abiertas; permiso `cerrar`) o
    *    reabrir (permiso `reabrir`, motivo, confirmación si ya salieron canastillas);
-   *  - fecha de proceso (±1 día; con etiquetas permiso `editar` + motivo) y fecha de sacrificio;
+   *  - fecha de proceso (con etiquetas permiso `editar` + motivo) y fecha de sacrificio;
    *  - tipo (acondicionamiento), alinear la OT al tipo de la OC, OT propia si la OT es compartida;
    *  - OD (desposte) o cliente (acondicionamiento): solo sin movimientos;
    *  - estado de la OT / OD: cerrarla o reabrirla;
@@ -613,7 +621,7 @@ export class OrdenesProduccionService {
         cambios.push(`sacrificio → ${dto.fechaSacrificio || 'automática'}`);
       }
       if (dto.processDate && dto.processDate !== d(op.processDate)) {
-        await this.validarFechaProceso(ctx, dto.processDate, op.registrationDate, mov.etiquetas, dto);
+        await this.validarFechaProceso(ctx, dto.processDate, op.registrationDate, mov.etiquetas, dto, 'desposte');
         data.processDate = plantDateOnly(dto.processDate);
         cambios.push(`proceso ${d(op.processDate)} → ${dto.processDate}`);
       }
@@ -661,7 +669,7 @@ export class OrdenesProduccionService {
     const quiereCerrar = dto.status && this.cerradaDe(dto.status) && !this.cerradaDe(oc.status);
     const quiereReabrir = dto.status === 'activo' && this.cerradaDe(oc.status);
     if (quiereReabrir) await this.validarReapertura(ctx, nombre, mov, dto);
-    if (dto.processDate && dto.processDate !== d(oc.processDate)) await this.validarFechaProceso(ctx, dto.processDate, oc.registrationDate, mov.etiquetas, dto);
+    if (dto.processDate && dto.processDate !== d(oc.processDate)) await this.validarFechaProceso(ctx, dto.processDate, oc.registrationDate, mov.etiquetas, dto, 'acondicionamiento');
     await this.prisma.$transaction(async (tx) => {
       const dataOC: Record<string, unknown> = {};
       const dataOT: Record<string, unknown> = {};
