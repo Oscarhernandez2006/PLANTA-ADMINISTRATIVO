@@ -18,7 +18,7 @@ import { SERVICIOS, nombreOrden } from './ListarOrdenesPage';
  *    anula la orden y abre la del otro servicio con los mismos datos.
  *  - Estado: cerrar con las reglas de la estación (etiquetas, canastillas abiertas) y permiso `cerrar`;
  *    reabrir con permiso `reabrir`, motivo y confirmación si ya salieron canastillas.
- *  - Fecha de proceso (±1 día de la de registro; con etiquetas permiso `editar` + motivo) y fecha de
+ *  - Fecha de proceso (con etiquetas permiso `editar` + motivo) y fecha de
  *    sacrificio manual junto a la calculada.
  *  - Acondicionamiento: tipo de la OC y su OT, estado de la OT, alinear la OT al tipo de la OC, OT
  *    propia si la OT es compartida.
@@ -251,9 +251,9 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
           </Campo>
 
           <Campo etiqueta="Fec. de proceso" htmlFor="ed-fecha-proceso">
-            <Input id="ed-fecha-proceso" type="date" value={fechaProceso} min={o.fechaProcesoMin} max={o.fechaProcesoMax} disabled={cambiaServicio} onChange={(e) => setFechaProceso(e.target.value || o.fecha)} title={`Entre ${fmtFecha(o.fechaProcesoMin)} y ${fmtFecha(o.fechaProcesoMax)} (±1 día de la fecha de registro ${fmtFecha(o.fechaRegistro)})`} />
+            <Input id="ed-fecha-proceso" type="date" value={fechaProceso} min={o.fechaProcesoMin} max={o.fechaProcesoMax ?? undefined} disabled={cambiaServicio} onChange={(e) => setFechaProceso(e.target.value || o.fecha)} title={o.fechaProcesoMax ? `Entre ${fmtFecha(o.fechaProcesoMin)} y ${fmtFecha(o.fechaProcesoMax)}` : `Desde ${fmtFecha(o.fechaProcesoMin)}, incluidas fechas futuras`} />
             <p className="mt-1 text-xs text-muted-foreground">
-              Registrada el {fmtFecha(o.fechaRegistro)} · se puede mover un día (turno nocturno).{cambiaFechaProceso && m.etiquetas > 0 && (P.editar ? ' Con etiquetas: requiere motivo.' : ' Con etiquetas requiere el permiso "editar".')}
+              Registrada el {fmtFecha(o.fechaRegistro)} · {o.fechaProcesoMax ? 'se puede mover un día (turno nocturno).' : 'se puede programar para una fecha posterior.'}{cambiaFechaProceso && m.etiquetas > 0 && (P.editar ? ' Con etiquetas: requiere motivo.' : ' Con etiquetas requiere el permiso "editar".')}
             </p>
           </Campo>
           <Campo etiqueta="Fec. de sacrificio" htmlFor="ed-fecha-sac">

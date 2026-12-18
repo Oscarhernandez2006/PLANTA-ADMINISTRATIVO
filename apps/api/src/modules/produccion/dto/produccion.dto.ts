@@ -11,8 +11,7 @@ export class AsignarTiendaDto {
   cantidad!: number;
 }
 
-/** 04.2 Registrar: abre una OP (desposte, desde una OD de Canal Fría) o una OC (acondicionamiento: crea la OT del cliente y la OC ligada).
- * La fecha de proceso siempre es la de hoy (calendario) y no se cambia después. */
+/** 04.2 Registrar: abre una OP de desposte o una OC de acondicionamiento con su OT. */
 export class CrearOrdenProduccionDto {
   @IsIn(['desposte', 'acondicionamiento'], { message: 'El proceso debe ser desposte o acondicionamiento.' })
   servicio!: 'desposte' | 'acondicionamiento';
@@ -41,7 +40,7 @@ export class CrearOrdenProduccionDto {
   @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
   fechaSacrificio?: string | null;
 
-  /** Fecha de proceso (YYYY-MM-DD): hoy o mañana (turno nocturno). Vacía = hoy. */
+  /** Fecha de proceso: hoy o mañana en desposte; desde hoy en acondicionamiento. Vacía = hoy. */
   @IsOptional()
   @ValidateIf((_, v) => v !== null && v !== '')
   @IsDateString({}, { message: 'La fecha de proceso no es válida.' })
@@ -71,7 +70,7 @@ export class CrearLoteOrdenesDto {
 
 /**
  * 04.5 Editar información. Servicio y cliente solo cambian sin movimientos; el estado siempre;
- * la fecha de proceso nunca (es la del día en que se creó).
+ * la fecha de proceso conserva las restricciones propias de cada servicio.
  * En acondicionamiento también se abre/cierra la OT (cerrada = la OC sale en Operativo).
  */
 export class EditarOrdenProduccionDto {
@@ -108,7 +107,7 @@ export class EditarOrdenProduccionDto {
   @IsDateString({}, { message: 'La fecha de sacrificio no es válida.' })
   fechaSacrificio?: string | null;
 
-  /** Fecha de proceso (YYYY-MM-DD), a lo sumo un día antes o después de la de registro. */
+  /** Fecha de proceso: desde un día antes del registro; desposte admite hasta un día después. */
   @IsOptional()
   @IsDateString({}, { message: 'La fecha de proceso no es válida.' })
   processDate?: string;

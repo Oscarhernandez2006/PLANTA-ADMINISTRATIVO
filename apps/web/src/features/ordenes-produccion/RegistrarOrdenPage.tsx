@@ -22,7 +22,7 @@ import { generarOrdenProduccionPdf, textoWhatsAppOrden } from './orden-produccio
  *    OP ligada a ella; o se liga a una OD abierta del cliente que aún no tenga OP.
  *  - Acondicionamiento: cliente + tipo → se abre la OT (Traslado Porcionado / Inyectado) y la OC.
  *  - 2.0: panel de contexto del cliente (canales en cava, postas, órdenes de hoy, últimas), avisos antes
- *    de guardar (con confirmación cuando ya hay orden del cliente ese día), fecha de proceso hoy/mañana
+ *    de guardar (con confirmación cuando ya hay orden del cliente ese día), fecha de proceso
  *    (turno nocturno), registrar cerrada solo con permiso, motivo en bitácora, repetir la última, modo
  *    lote y, al guardar, ficha/informe/editar, PDF de la orden y texto para WhatsApp. */
 
@@ -64,6 +64,7 @@ interface FilaLote {
   clienteId: string;
   proceso: Proceso;
   fechaProceso: FechaProceso;
+  fechaProgramada: string;
 }
 
 export function RegistrarOrdenProduccionPage() {
@@ -79,6 +80,7 @@ export function RegistrarOrdenProduccionPage() {
   const [estado, setEstado] = useState<Estado>('activo');
   const [proceso, setProceso] = useState<Proceso>('porcionado');
   const [fechaProceso, setFechaProceso] = useState<FechaProceso>('hoy');
+  const [fechaProgramada, setFechaProgramada] = useState('');
   // Fecha de sacrificio fijada a mano (YYYY-MM-DD); vacía = la estación la calcula al etiquetar.
   const [fechaSacrificio, setFechaSacrificio] = useState('');
   // Desposte: '' = abrir OD nueva (T); un id = ligar a esa OD abierta del cliente.
@@ -147,7 +149,7 @@ export function RegistrarOrdenProduccionPage() {
     status: estado,
     proceso: esDesposte ? undefined : proceso,
     fechaSacrificio: fechaSacrificio || null,
-    processDate: fechaProceso === 'manana' ? fechaProcesoIso : null,
+    processDate: esDesposte ? (fechaProceso === 'manana' ? fechaProcesoIso : null) : fechaProgramada || null,
     motivo: motivo.trim() || undefined,
     confirmado,
   });
@@ -169,6 +171,7 @@ export function RegistrarOrdenProduccionPage() {
       setMotivo('');
       setEstado('activo');
       setFechaProceso('hoy');
+      setFechaProgramada('');
     } catch (err) {
       const data = (err as { response?: { data?: { confirmar?: boolean } } })?.response?.data;
       if (data?.confirmar) setConfirmar(mensajeError(err, 'Confirma para continuar.'));
@@ -184,7 +187,7 @@ export function RegistrarOrdenProduccionPage() {
   };
 
   /* Modo lote. */
-  const agregarFila = () => setFilasLote((xs) => [...xs, { key: Date.now() + xs.length, servicio, clienteId: '', proceso: 'porcionado', fechaProceso: 'hoy' }]);
+  const agregarFila = () => setFilasLote((xs) => [...xs, { key: Date.now() + xs.length, servicio, clienteId: '', proceso: 'porcionado', fechaProceso: 'hoy', fechaProgramada: '' }]);
   const editarFila = (key: number, patch: Partial<FilaLote>) => setFilasLote((xs) => xs.map((f) => (f.key === key ? { ...f, ...patch } : f)));
   const quitarFila = (key: number) => setFilasLote((xs) => xs.filter((f) => f.key !== key));
   const guardarLote = async () => {
@@ -199,7 +202,7 @@ export function RegistrarOrdenProduccionPage() {
           clienteId: f.clienteId,
           status: 'activo' as const,
           proceso: f.servicio === 'acondicionamiento' ? f.proceso : undefined,
-          processDate: f.fechaProceso === 'manana' && hoy ? sumarDia(hoy) : null,
+          processDate: f.servicio === 'acondicionamiento' ? f.fechaProgramada || null : f.fechaProceso === 'manana' && hoy ? sumarDia(hoy) : null,
           // En lote no se pregunta orden por orden: se confirma de antemano.
           confirmado: true,
         })),
@@ -301,10 +304,14 @@ export function RegistrarOrdenProduccionPage() {
                 </Select>
               </Campo>
               <Campo etiqueta="Fecha de proceso" htmlFor={`lote-fec-${f.key}`}>
-                <Select id={`lote-fec-${f.key}`} value={f.fechaProceso} onChange={(e) => editarFila(f.key, { fechaProceso: e.target.value as FechaProceso })}>
-                  <option value="hoy">Hoy{hoy ? ` · ${fmtFecha(hoy)}` : ''}</option>
-                  <option value="manana">Mañana{hoy ? ` · ${fmtFecha(sumarDia(hoy))}` : ''}</option>
-                </Select>
+                {f.servicio === 'acondicionamiento' ? (
+                  <Input id={`lote-fec-${f.key}`} type="date" min={hoy || undefined} value={f.fechaProgramada || hoy} onChange={(e) => editarFila(f.key, { fechaProgramada: e.target.value })} />
+                ) : (
+                  <Select id={`lote-fec-${f.key}`} value={f.fechaProceso} onChange={(e) => editarFila(f.key, { fechaProceso: e.target.value as FechaProceso })}>
+                    <option value="hoy">Hoy{hoy ? ` · ${fmtFecha(hoy)}` : ''}</option>
+                    <option value="manana">Mañana{hoy ? ` · ${fmtFecha(sumarDia(hoy))}` : ''}</option>
+                  </Select>
+                )}
               </Campo>
               <button type="button" onClick={() => quitarFila(f.key)} title="Quitar fila" className={cn(botonIcono, 'mb-0.5 text-destructive')}>
                 <Trash2 className="size-4" />
@@ -345,11 +352,17 @@ export function RegistrarOrdenProduccionPage() {
             </Campo>
 
             <Campo etiqueta="Fec. de proceso" htmlFor="op-fecha-proceso">
-              <Select id="op-fecha-proceso" value={fechaProceso} onChange={(e) => setFechaProceso(e.target.value as FechaProceso)}>
-                <option value="hoy">Hoy{hoy ? ` · ${fmtFecha(hoy)}` : ''}</option>
-                <option value="manana">Mañana{hoy ? ` · ${fmtFecha(sumarDia(hoy))}` : ''} · turno nocturno</option>
-              </Select>
-              {fechaProceso === 'manana' && <p className="mt-1 text-xs text-muted-foreground">Para el turno que arranca en la noche y etiqueta de madrugada: la orden queda con la fecha de mañana.</p>}
+              {esDesposte ? (
+                <>
+                  <Select id="op-fecha-proceso" value={fechaProceso} onChange={(e) => setFechaProceso(e.target.value as FechaProceso)}>
+                    <option value="hoy">Hoy{hoy ? ` · ${fmtFecha(hoy)}` : ''}</option>
+                    <option value="manana">Mañana{hoy ? ` · ${fmtFecha(sumarDia(hoy))}` : ''} · turno nocturno</option>
+                  </Select>
+                  {fechaProceso === 'manana' && <p className="mt-1 text-xs text-muted-foreground">Para el turno que arranca en la noche y etiqueta de madrugada: la orden queda con la fecha de mañana.</p>}
+                </>
+              ) : (
+                <Input id="op-fecha-proceso" type="date" min={hoy || undefined} value={fechaProgramada || hoy} onChange={(e) => setFechaProgramada(e.target.value)} />
+              )}
             </Campo>
             <Campo etiqueta="Fec. de sacrificio" htmlFor="op-fecha-sacrificio">
               <div className="flex gap-1">
