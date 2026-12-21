@@ -282,6 +282,40 @@ export function useCrearLoteOB() {
   });
 }
 
+/** Animal de Peso en Pie aún sin orden, para repartirlo a mano. */
+export interface AnimalLibre {
+  pieId: string;
+  /** Número de pesaje en Peso en Pie (1, 2, 3… de la báscula). */
+  pesaje: number;
+  bpReference: number;
+  animalNo: string | null;
+  tipo: string | null;
+  corral: string | null;
+  pesoKg: number | null;
+}
+
+export function useAnimalesGuia(guia: string | null) {
+  return useQuery({
+    queryKey: ['ordenes-beneficio', 'guia-animales', guia],
+    /** `prefijo` (AASS) y `base` (animales de la semana hasta hoy) dan el código semanal: prefijo + (base + n). */
+    queryFn: async () => (await api.get<{ prefijo: string; base: number; animales: AnimalLibre[] }>('/ordenes-beneficio/guia-animales', { params: { guia } })).data,
+    enabled: !!guia,
+  });
+}
+
+/** Abre varias órdenes de una guía con los animales escogidos para cada una (todo o nada). */
+export function useRepartirOB() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: { cliente: string; guia: string; status: OrdenBeneficioStatus; ordenes: { pieIds: string[] }[] }) =>
+      (await api.post<{ creadas: OrdenBeneficioCreada[]; restantes: number }>('/ordenes-beneficio/repartir', input)).data,
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['ordenes-beneficio'] });
+      void qc.invalidateQueries({ queryKey: ['informes'] });
+    },
+  });
+}
+
 export function useEliminarOB() {
   const qc = useQueryClient();
   return useMutation({

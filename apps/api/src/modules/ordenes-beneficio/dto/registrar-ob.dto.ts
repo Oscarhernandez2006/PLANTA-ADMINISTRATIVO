@@ -34,6 +34,37 @@ export class CrearLoteDto {
   ordenes!: ItemLoteDto[];
 }
 
+/** Una de las órdenes del reparto: los animales (Peso en Pie) escogidos para ella. */
+export class ParteRepartoDto {
+  @IsArray()
+  @ArrayNotEmpty({ message: 'Cada orden debe llevar al menos un animal.' })
+  @ArrayMaxSize(500)
+  @IsUUID('4', { each: true, message: 'Animal inválido.' })
+  pieIds!: string[];
+}
+
+/** Reparte los animales de una guía en varias órdenes, escogiendo cuáles van en cada una. */
+export class RepartirGuiaDto {
+  @IsString()
+  @Length(1, 200, { message: 'Cliente requerido.' })
+  cliente!: string;
+
+  @IsString()
+  @Length(1, 60, { message: 'Guía requerida.' })
+  guia!: string;
+
+  @IsOptional()
+  @IsEnum(OrdenBeneficioStatus, { message: 'Estado inválido.' })
+  status?: OrdenBeneficioStatus;
+
+  @IsArray()
+  @ArrayNotEmpty({ message: 'Arma al menos una orden.' })
+  @ArrayMaxSize(30, { message: 'Máximo 30 órdenes por reparto.' })
+  @ValidateNested({ each: true })
+  @Type(() => ParteRepartoDto)
+  ordenes!: ParteRepartoDto[];
+}
+
 export class EliminarOrdenDto {
   @IsString()
   @Length(3, 300, { message: 'Escribe el motivo (mínimo 3 letras).' })

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, ArrowDown, ArrowUp, CalendarDays, CheckSquare, CircleX, Clock, FileText, History, Inbox, Info, Layers, LoaderCircle, Pencil, Printer, Save, Scissors, Square, Trash2, Truck, X } from 'lucide-react';
+import { AlertTriangle, ArrowDown, ArrowUp, CalendarDays, CircleX, FileText, History, Info, LoaderCircle, Pencil, Printer, Save, Trash2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
@@ -10,56 +10,46 @@ import { cn } from '@/lib/utils';
 import { usePuede } from '@/lib/permisos';
 import { useAuth } from '@/features/auth/auth-context';
 import { fmtEntero } from '@/features/dashboard/formato';
-import { mensajeError, useBitacoraOB, useCandidatosOB, useCrearLoteOB, useCrearOB, useEliminarOB, useOrdenesDia, usePlanearOB, useSiguienteOB, type ClienteCandidato, type OrdenBeneficioCreada, type OrdenBeneficioStatus, type OrdenDia } from './api';
+import { mensajeError, useBitacoraOB, useCandidatosOB, useCrearOB, useEliminarOB, useOrdenesDia, usePlanearOB, useSiguienteOB, type ClienteCandidato, type OrdenBeneficioCreada, type OrdenBeneficioStatus, type OrdenDia } from './api';
 import { bloqueado, botonIcono, Campo, ESTADOS_OB, fmtFecha } from './campos';
 import { datosDesdeCreada, datosDesdeDia, generarOrdenIngresoPdf, type DatosOrdenIngreso } from './orden-ingreso-pdf';
 import { avisosGuia, type GuiaConCliente } from './avisos-guia';
+import { GuardarOrdenDialog } from './GuardarOrdenDialog';
 
-/* 02.1 Registrar 2.0: la misma orden de ingreso de FrigoAPP, pero con la bandeja de guías que
- * esperan orden (con todo lo que se sabe de cada una), apertura de varias de una vez o partida en
- * lotes, avisos antes de guardar, el panel de las órdenes del día con su avance por estación, la
+/* 02.1 Registrar 2.0: la misma orden de ingreso de FrigoAPP, pero con apertura partida en lotes o repartiendo
+ * la guía escogiendo los animales de cada orden, avisos antes de guardar, el panel de las órdenes del día con su avance por estación, la
  * planeación del sacrificio (posición y corral de salida que ve el Box), eliminación de órdenes sin
  * sacrificar con motivo, bitácora y la orden de ingreso en PDF. */
 
 const MODULO = '/recibo-materia-prima/registrar';
-const LOTE_KEY = 'sigpro.registrar-ob.tamano-lote';
 const kg = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
 const n1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const hora = (iso: string | null) => (iso ? new Date(iso).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }) : '—');
 const fechaHora = (iso: string) => new Date(iso).toLocaleString('es-CO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' });
-const horasDesde = (iso: string | null) => (iso ? (Date.now() - new Date(iso).getTime()) / 3_600_000 : null);
-const textoEspera = (h: number | null) => (h == null ? '—' : h < 1 ? `${Math.round(h * 60)} min` : h < 48 ? `${h.toFixed(h < 10 ? 1 : 0)} h` : `${Math.floor(h / 24)} días`);
-const claseEspera = (h: number | null) => (h == null ? 'text-muted-foreground' : h >= 24 ? 'text-red-700' : h >= 4 ? 'text-amber-700' : 'text-emerald-700');
-const CHIP = 'rounded-full border px-2.5 py-0.5 text-xs font-medium transition-colors';
-const chipActivo = (on: boolean) => cn(CHIP, on ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground');
 
 export function RegistrarOrdenPage() {
   const candidatos = useCandidatosOB();
   const siguiente = useSiguienteOB();
   const dia = useOrdenesDia();
   const crear = useCrearOB();
-  const crearLote = useCrearLoteOB();
   const { user } = useAuth();
   const puede = usePuede(MODULO);
   const hoy = siguiente.data?.fecha ?? '';
   const operario = user?.fullName ?? '';
 
-  // Bandeja: todas las guías con animales disponibles, aplanadas.
+  // Guías con animales disponibles (para los avisos y la orden de ingreso), aplanadas.
   const guias = useMemo<GuiaConCliente[]>(() => (candidatos.data ?? []).flatMap((c: ClienteCandidato) => c.guias.map((g) => ({ ...g, cliente: c.cliente, tarifa: c.tarifa, clave: `${c.cliente}|${g.guia}` }))).sort((a, b) => (a.pesadoDesde ?? '').localeCompare(b.pesadoDesde ?? '')), [candidatos.data]);
-  const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
-  useEffect(() => setSeleccion((s) => new Set([...s].filter((k) => guias.some((g) => g.clave === k)))), [guias]);
 
   // Formulario (misma pantalla de FrigoAPP).
   const [cliente, setCliente] = useState('');
   const [guia, setGuia] = useState('');
   const [cantidad, setCantidad] = useState('');
   const [estado, setEstado] = useState<OrdenBeneficioStatus>('activo');
-  const [tamanoLote, setTamanoLote] = useState(() => Number(localStorage.getItem(LOTE_KEY)) || 15);
-  const [partir, setPartir] = useState(false);
+  // Al guardar: preguntar si va en una orden o se divide (repartiendo los animales a mano).
+  const [preguntar, setPreguntar] = useState(false);
   const [creadas, setCreadas] = useState<OrdenBeneficioCreada[]>([]);
   const [error, setError] = useState<string | null>(null);
   const clienteRef = useRef<HTMLDivElement>(null);
-  useEffect(() => localStorage.setItem(LOTE_KEY, String(tamanoLote)), [tamanoLote]);
 
   const clienteSel = useMemo(() => candidatos.data?.find((c) => c.cliente === cliente) ?? null, [candidatos.data, cliente]);
   const guiaSel = useMemo(() => guias.find((g) => g.cliente === cliente && g.guia === guia) ?? null, [guias, cliente, guia]);
@@ -69,81 +59,49 @@ export function RegistrarOrdenPage() {
   }, [clienteSel]);
   useEffect(() => {
     if (guiaSel) setCantidad(String(guiaSel.disponibles));
-    setPartir(false);
   }, [guiaSel]);
 
   const n = Number(cantidad);
   const cantidadValida = guiaSel != null && Number.isInteger(n) && n >= 1 && n <= guiaSel.disponibles;
-  const partes = useMemo(() => {
-    if (!guiaSel || !cantidadValida || !partir || tamanoLote < 1) return [];
-    const out: number[] = [];
-    let resto = n;
-    while (resto > 0) {
-      out.push(Math.min(tamanoLote, resto));
-      resto -= tamanoLote;
-    }
-    return out;
-  }, [guiaSel, cantidadValida, partir, tamanoLote, n]);
-  const guardando = crear.isPending || crearLote.isPending;
+  const guardando = crear.isPending;
   const puedeGuardar = !!clienteSel && !!guiaSel && cantidadValida && !guardando;
   const avisos = useMemo(() => (guiaSel ? avisosGuia(guiaSel, n, hoy) : []), [guiaSel, n, hoy]);
   const estimado = guiaSel?.rendimientoProveedor && guiaSel.pesoPromedioKg && cantidadValida ? Math.round(guiaSel.pesoPromedioKg * n * (guiaSel.rendimientoProveedor / 100)) : null;
 
-  const elegirGuia = (g: GuiaConCliente) => {
-    setCliente(g.cliente);
-    setGuia(g.guia);
-    setError(null);
-  };
   const limpiar = () => {
     setCliente('');
     setGuia('');
     setCantidad('');
     setEstado('activo');
-    setPartir(false);
+    setPreguntar(false);
   };
 
-  const guardar = async (e?: React.FormEvent) => {
+  /** Guardar: con 2 o más animales disponibles pregunta si va en una orden o se divide. */
+  const guardar = (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!puedeGuardar || !guiaSel) return;
     setError(null);
+    if (guiaSel.disponibles >= 2) setPreguntar(true);
+    else void crearUna();
+  };
+
+  const crearUna = async () => {
+    if (!guiaSel) return;
     try {
-      if (partes.length > 1) {
-        const r = await crearLote.mutateAsync(partes.map((animalCount) => ({ cliente, guia: guiaSel.guia, animalCount, status: estado })));
-        setCreadas(r.creadas);
-        if (r.errores.length) setError(r.errores.map((x) => x.mensaje).join(' · '));
-      } else {
-        const r = await crear.mutateAsync({ cliente, guia: guiaSel.guia, animalCount: n, status: estado });
-        setCreadas([r]);
-      }
-      limpiar();
-      setTimeout(() => clienteRef.current?.querySelector<HTMLElement>('input,button')?.focus(), 0);
+      const r = await crear.mutateAsync({ cliente, guia: guiaSel.guia, animalCount: n, status: estado });
+      terminar([r]);
     } catch (err) {
+      setPreguntar(false);
       setError(mensajeError(err, 'No se pudo registrar la orden.'));
     }
   };
 
-  // Abrir varias guías de la bandeja de una vez (en el orden en que se marcaron).
-  const seleccionadas = useMemo(() => [...seleccion].map((k) => guias.find((g) => g.clave === k)).filter((g): g is GuiaConCliente => !!g), [seleccion, guias]);
-  const abrirSeleccion = async () => {
-    if (!seleccionadas.length || guardando) return;
+  const terminar = (c: OrdenBeneficioCreada[]) => {
+    setCreadas(c);
     setError(null);
-    try {
-      const r = await crearLote.mutateAsync(seleccionadas.map((g) => ({ cliente: g.cliente, guia: g.guia, status: estado })));
-      setCreadas(r.creadas);
-      if (r.errores.length) setError(r.errores.map((x) => `${x.guia}: ${x.mensaje}`).join(' · '));
-      setSeleccion(new Set());
-      limpiar();
-    } catch (err) {
-      setError(mensajeError(err, 'No se pudieron abrir las órdenes.'));
-    }
+    limpiar();
+    setTimeout(() => clienteRef.current?.querySelector<HTMLElement>('input,button')?.focus(), 0);
   };
-  const alternar = (clave: string) =>
-    setSeleccion((s) => {
-      const nx = new Set(s);
-      if (nx.has(clave)) nx.delete(clave);
-      else nx.add(clave);
-      return nx;
-    });
 
   // Orden de ingreso en PDF (de las recién creadas o de una del día).
   const [documento, setDocumento] = useState<(DocumentoPdf & { titulo: string }) | null>(null);
@@ -166,7 +124,7 @@ export function RegistrarOrdenPage() {
       setGenerando(false);
     }
   };
-  // Las guías de las órdenes recién creadas ya no están en la bandeja: se guardan al crear.
+  // Las guías de las órdenes recién creadas ya no están entre las disponibles: se guardan al crear.
   const guiasCreadasRef = useRef<Map<string, GuiaConCliente>>(new Map());
   useEffect(() => {
     for (const g of guias) guiasCreadasRef.current.set(g.clave, g);
@@ -177,6 +135,21 @@ export function RegistrarOrdenPage() {
   return (
     <div className="flex flex-col gap-5">
       <VisorPdf documento={documento} cargando={generando} titulo={documento?.titulo ?? 'Generando…'} onCerrar={cerrarDocumento} />
+      {preguntar && guiaSel && (
+        <GuardarOrdenDialog
+          key={guiaSel.clave}
+          cliente={cliente}
+          guia={guiaSel.guia}
+          estado={estado}
+          disponibles={guiaSel.disponibles}
+          cantidad={n}
+          siguienteOB={siguiente.data?.siguiente ?? null}
+          guardandoUna={crear.isPending}
+          onUna={() => void crearUna()}
+          onCreadas={terminar}
+          onCerrar={() => setPreguntar(false)}
+        />
+      )}
       <header className="flex items-center gap-3">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted/60 text-foreground/80">
           <Pencil className="size-6" />
@@ -190,98 +163,12 @@ export function RegistrarOrdenPage() {
         </Link>
       </header>
 
-      <div className="grid gap-5 xl:grid-cols-5">
-        {/* Bandeja */}
-        <Card className="flex flex-col overflow-hidden xl:col-span-2">
-          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
-            <Inbox className="size-4 text-primary" />
-            <h2 className="text-sm font-semibold">Guías esperando orden</h2>
-            <span className="text-xs text-muted-foreground">
-              {guias.length} {guias.length === 1 ? 'guía' : 'guías'} · {fmtEntero(guias.reduce((s, g) => s + g.disponibles, 0))} animales
-            </span>
-            {guias.length > 1 && (
-              <button type="button" className="ml-auto text-xs font-medium text-primary hover:underline" onClick={() => setSeleccion(seleccion.size === guias.length ? new Set() : new Set(guias.map((g) => g.clave)))}>
-                {seleccion.size === guias.length ? 'Quitar selección' : 'Marcar todas'}
-              </button>
-            )}
-          </div>
-          <div className="scrollbar-app max-h-[34rem] flex-1 overflow-y-auto">
-            {candidatos.isLoading ? (
-              <div className="flex h-32 items-center justify-center text-muted-foreground">
-                <LoaderCircle className="size-5 animate-spin" />
-              </div>
-            ) : sinCandidatos ? (
-              <div className="flex flex-col items-center gap-2 px-4 py-10 text-center text-sm text-muted-foreground">
-                <Inbox className="size-7" />
-                Ninguna guía cerrada en Peso en Pie tiene animales sin orden. Cuando la báscula cierre una guía, aparece aquí sola.
-              </div>
-            ) : (
-              <ul className="divide-y divide-border">
-                {guias.map((g) => {
-                  const marcada = seleccion.has(g.clave);
-                  const activa = guiaSel?.clave === g.clave;
-                  const espera = horasDesde(g.pesadoHasta ?? g.pesadoDesde);
-                  return (
-                    <li key={g.clave} className={cn('flex gap-3 px-3 py-3 transition-colors hover:bg-accent/50', activa && 'bg-primary/5')}>
-                      <button type="button" onClick={() => alternar(g.clave)} title={marcada ? 'Quitar de la tanda' : 'Marcar para abrir en tanda'} className="mt-0.5 shrink-0 text-muted-foreground hover:text-primary">
-                        {marcada ? <CheckSquare className="size-5 text-primary" /> : <Square className="size-5" />}
-                      </button>
-                      <button type="button" onClick={() => elegirGuia(g)} className="min-w-0 flex-1 text-left">
-                        <div className="flex flex-wrap items-baseline gap-x-2">
-                          <span className="font-semibold">{g.cliente}</span>
-                          <span className="text-xs tabular-nums text-muted-foreground">{g.guia}</span>
-                          <span className={cn('ml-auto inline-flex items-center gap-1 text-xs font-semibold tabular-nums', claseEspera(espera))} title={`Pesada ${g.pesadoDesde ? fechaHora(g.pesadoDesde) : '—'}${g.pesadoHasta && g.pesadoHasta !== g.pesadoDesde ? ` – ${hora(g.pesadoHasta)}` : ''}`}>
-                            <Clock className="size-3" /> {textoEspera(espera)}
-                          </span>
-                        </div>
-                        <div className="text-sm">
-                          {g.proveedor ?? '—'}
-                          <span className="text-muted-foreground"> · {g.procedencia ?? '—'}</span>
-                        </div>
-                        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-muted-foreground">
-                          <span>
-                            <b className="text-foreground">{g.disponibles}</b> {g.disponibles === 1 ? 'animal' : 'animales'}
-                            {g.disponibles < g.animalesEnPie && ` de ${g.animalesEnPie}`}
-                          </span>
-                          <span>{g.tipos.map((t) => `${t.cantidad} ${t.tipo.toLowerCase()}`).join(' · ') || '—'}</span>
-                          <span>
-                            <b className="text-foreground">{kg.format(g.kgLibres)}</b> kg · prom. {g.pesoPromedioKg == null ? '—' : n1.format(g.pesoPromedioKg)}
-                          </span>
-                          {g.corrales.length > 0 && <span>corral {g.corrales.join(', ')}</span>}
-                          {g.placa && (
-                            <span className="inline-flex items-center gap-1">
-                              <Truck className="size-3" /> {g.placa}
-                            </span>
-                          )}
-                          {g.tipoPesaje !== 'individual' && <span className="rounded bg-amber-50 px-1.5 text-amber-800">por lote</span>}
-                          {g.rendimientoProveedor != null && <span title={`${fmtEntero(g.resesProveedor)} reses del proveedor en los últimos 120 días`}>rend. esperado {g.rendimientoProveedor.toFixed(1)} %</span>}
-                        </div>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-          {seleccionadas.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 border-t border-border bg-primary/5 px-4 py-3 text-sm">
-              <Layers className="size-4 text-primary" />
-              <span>
-                <b>{seleccionadas.length}</b> {seleccionadas.length === 1 ? 'guía marcada' : 'guías marcadas'} · {fmtEntero(seleccionadas.reduce((s, g) => s + g.disponibles, 0))} animales
-              </span>
-              <Button type="button" size="sm" className="ml-auto" onClick={() => void abrirSeleccion()} disabled={guardando}>
-                {crearLote.isPending ? <LoaderCircle className="animate-spin" /> : <Save />}
-                Abrir {seleccionadas.length} {seleccionadas.length === 1 ? 'orden' : 'órdenes'}
-              </Button>
-            </div>
-          )}
-        </Card>
-
+      <div>
         {/* Formulario */}
-        <form onSubmit={guardar} className="flex flex-col gap-4 xl:col-span-3">
+        <form onSubmit={guardar} className="flex flex-col gap-4">
           <Card className="grid gap-4 p-4 sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] sm:p-5">
             <Campo etiqueta="OB No." htmlFor="ob-numero">
-              <Input id="ob-numero" readOnly tabIndex={-1} value={siguiente.data ? (partes.length > 1 ? `OB${siguiente.data.siguiente} – OB${siguiente.data.siguiente + partes.length - 1}` : `OB${siguiente.data.siguiente}`) : ''} className={cn(bloqueado, 'font-semibold text-primary')} />
+              <Input id="ob-numero" readOnly tabIndex={-1} value={siguiente.data ? `OB${siguiente.data.siguiente}` : ''} className={cn(bloqueado, 'font-semibold text-primary')} />
             </Campo>
             <Campo etiqueta="Proceso" htmlFor="ob-proceso">
               <Input id="ob-proceso" readOnly tabIndex={-1} value="Sacrificio" className={bloqueado} />
@@ -302,7 +189,7 @@ export function RegistrarOrdenPage() {
                     setError(null);
                   }}
                   options={(candidatos.data ?? []).map((c) => ({ value: c.cliente, label: `${c.cliente} · ${c.totalDisponibles} ${c.totalDisponibles === 1 ? 'animal' : 'animales'} por asignar` }))}
-                  placeholder={candidatos.isLoading ? 'Cargando clientes…' : sinCandidatos ? 'Ningún cliente tiene animales pesados sin orden' : 'Escribe para buscar o toca una guía de la bandeja'}
+                  placeholder={candidatos.isLoading ? 'Cargando clientes…' : sinCandidatos ? 'Ningún cliente tiene animales pesados sin orden' : 'Escribe para buscar el cliente'}
                   emptyText="Ningún cliente coincide"
                 />
               </Campo>
@@ -348,22 +235,6 @@ export function RegistrarOrdenPage() {
                     </span>
                   )}
                 </div>
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                  <button type="button" onClick={() => setPartir((p) => !p)} className={chipActivo(partir)} disabled={!cantidadValida || n <= 1}>
-                    <Scissors className="mr-1 inline size-3" />
-                    Partir en lotes
-                  </button>
-                  {partir && (
-                    <>
-                      <span className="text-muted-foreground">de</span>
-                      <Input type="number" min={1} max={999} value={tamanoLote} onChange={(e) => setTamanoLote(Math.max(1, Number(e.target.value) || 1))} className="h-7 w-16 text-center" />
-                      <span className="text-muted-foreground">animales →</span>
-                      <span className="font-semibold tabular-nums">
-                        {partes.length} {partes.length === 1 ? 'orden' : 'órdenes'}: {partes.join(' + ')}
-                      </span>
-                    </>
-                  )}
-                </div>
                 {avisos.length > 0 && (
                   <ul className="mt-2 space-y-1 text-xs">
                     {avisos.map((a) => (
@@ -384,11 +255,10 @@ export function RegistrarOrdenPage() {
           </Card>
 
           <div className="flex items-center justify-center gap-3">
-            <Button type="submit" size="lg" disabled={!puedeGuardar} title={partes.length > 1 ? `Abrir ${partes.length} órdenes (Enter)` : 'Guardar orden (Enter)'} className="h-14 w-14 p-0 [&_svg]:size-7">
+            <Button type="submit" size="lg" disabled={!puedeGuardar} title="Guardar orden (Enter)" className="h-14 w-14 p-0 [&_svg]:size-7">
               {guardando ? <LoaderCircle className="animate-spin" /> : <Save />}
               <span className="sr-only">Guardar orden</span>
             </Button>
-            {partes.length > 1 && <span className="text-sm text-muted-foreground">Se abrirán {partes.length} órdenes seguidas</span>}
           </div>
 
           {creadas.length > 0 && (

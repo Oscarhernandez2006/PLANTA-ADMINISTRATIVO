@@ -6,9 +6,10 @@ import { asegurarAccion } from '../../common/auth/acciones';
 import { asegurarModulo } from '../../common/auth/modulos';
 import { jornadaDe, plantDateOnly, plantToday } from '../../common/plant-date';
 import { CrearOrdenBeneficioDto, EditarOrdenBeneficioDto } from './dto/orden-beneficio.dto';
+import type { RepartirGuiaDto } from './dto/registrar-ob.dto';
 import { anotar } from './bitacora';
 import { resumirOrdenes } from './resumen-ob';
-import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
+import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, semanaIso, turnoDiario } from '../../common/turno-semanal';
 import { MODULO_MOVER_ANIMALES } from './mover-animales.service';
 import { MODULO_EDITAR_CANAL_CALIENTE } from '../edicion/canal-caliente-edicion.service';
 
@@ -55,6 +56,19 @@ export interface ClienteCandidato {
 }
 
 const esFecha = (v?: string): v is string => /^\d{4}-\d{2}-\d{2}$/.test(v ?? '');
+
+/** [1,2,3,5,7,8] → "1–3, 5, 7–8" (números de pesaje en la bitácora). */
+export function resumirNumeros(ns: number[]) {
+  const xs = [...new Set(ns)].sort((a, b) => a - b);
+  const tramos: string[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    let j = i;
+    while (j + 1 < xs.length && xs[j + 1] === xs[j] + 1) j++;
+    tramos.push(j > i ? `${xs[i]}–${xs[j]}` : String(xs[i]));
+    i = j;
+  }
+  return tramos.join(', ');
+}
 
 /** Mismo normalizado que el sync del histórico: la tarifa de "AGROPECUARIA SANTACRUZ SAS" sirve para "AGROPECUARIA SANTACRUZ". */
 export function nombreTarifa(s: string) {
@@ -221,28 +235,119 @@ export class OrdenesBeneficioService {
       const cantidad = dto.animalCount ?? libres.length;
       if (cantidad > libres.length) throw new BadRequestException(`Solo quedan ${libres.length} animales disponibles en la guía ${guia}.`);
       const elegidos = libres.slice(0, cantidad);
-
-      const agg = await tx.ordenBeneficio.aggregate({ _max: { reference: true }, where: { plantId: ctx.plantId } });
-      const orden = await tx.ordenBeneficio.create({
-        data: {
-          plantId: ctx.plantId,
-          reference: (agg._max.reference ?? 0) + 1,
-          date: plantDateOnly(fecha),
-          cliente,
-          guias: [guia],
-          animalCount: elegidos.length,
-          status: dto.status ?? OrdenBeneficioStatus.activo,
-          subproductoDestino: SubproductoDestino.empresa,
-          cabezasPatas: false,
-          createdById: ctx.userId,
-          pcReference: camion.reference,
-          bpReference: animalesPie[0]?.bpReference ?? null,
-        },
-      });
-      await this.amarrar(tx, orden.id, elegidos);
-      await anotar(tx, orden.id, ctx.userId, 'creada', `Abierta para ${cliente} con ${elegidos.length} animales de la guía ${guia}${libres.length > elegidos.length ? ` (quedan ${libres.length - elegidos.length} en la guía)` : ''}`);
-      return { id: orden.id, reference: orden.reference, date: fecha, cliente, guias: [guia], animalCount: elegidos.length, status: orden.status, disponiblesRestantes: libres.length - elegidos.length };
+      return this.abrir(tx, ctx, { cliente, guia, status: dto.status, fecha, pcReference: camion.reference, bpReference: animalesPie[0]?.bpReference ?? null, elegidos, restantes: libres.length - elegidos.length });
     });
+  }
+
+  /**
+   * Animales de la guía que aún no tienen orden, en orden de pesaje (para repartirlos a mano), con
+   * lo necesario para calcular su código semanal (AASSTTTT): el prefijo de la semana de hoy y cuántos
+   * animales llevan las órdenes de la semana hasta hoy (las nuevas van después de ellas).
+   */
+  async animalesLibres(ctx: AuthContext, guia: string) {
+    await asegurarModulo(this.prisma, ctx, MODULO_REGISTRAR_OB);
+    const g = guia?.trim();
+    if (!g) throw new BadRequestException('Indica la guía.');
+    const hoy = plantDateOnly(jornadaDe());
+    const { lunes } = semanaIso(hoy);
+    const [rows, semana] = await Promise.all([
+      this.prisma.pesoEnPie.findMany({
+        where: { plantId: ctx.plantId, guia: g, deletedAt: null, ordenBeneficioId: null },
+        select: { id: true, reference: true, bpReference: true, animalNo: true, tipoAnimal: true, corral: true, pesoTotalKg: true },
+        orderBy: { reference: 'asc' },
+      }),
+      this.prisma.ordenBeneficio.aggregate({ where: { plantId: ctx.plantId, deletedAt: null, date: { gte: lunes, lte: hoy } }, _sum: { animalCount: true } }),
+    ]);
+    return {
+      prefijo: codigoAnimal(hoy, 0).slice(0, 4),
+      base: semana._sum.animalCount ?? 0,
+      animales: rows.map((r) => ({
+        pieId: r.id,
+        pesaje: r.reference,
+        bpReference: r.bpReference,
+        animalNo: r.animalNo?.trim() || null,
+        tipo: r.tipoAnimal?.trim().toUpperCase() || null,
+        corral: r.corral?.trim() || null,
+        pesoKg: r.pesoTotalKg == null ? null : Number(r.pesoTotalKg),
+      })),
+    };
+  }
+
+  /**
+   * Reparte animales escogidos de una guía en varias órdenes (p. ej. 21 → 7 + 7 + 7 por número de
+   * pesaje). Todo o nada: si un animal ya no está libre o se repite, no se crea ninguna. Los que no
+   * se asignan quedan libres en la guía. Consecutivos seguidos, en el orden de las partes.
+   */
+  async repartir(ctx: AuthContext, dto: RepartirGuiaDto) {
+    await asegurarModulo(this.prisma, ctx, MODULO_REGISTRAR_OB);
+    const cliente = dto.cliente.trim();
+    const guia = dto.guia.trim();
+    const fecha = jornadaDe();
+    const vistos = new Set<string>();
+    for (const parte of dto.ordenes) {
+      for (const id of parte.pieIds) {
+        if (vistos.has(id)) throw new BadRequestException('Un animal quedó en dos órdenes: cada animal va en una sola.');
+        vistos.add(id);
+      }
+    }
+    return this.prisma.$transaction(async (tx) => {
+      await this.bloquear(tx, ctx);
+      const camion = await this.camionDe(tx, ctx, cliente, guia);
+      const { animalesPie, libres } = await this.animalesDeGuia(tx, ctx, guia);
+      const libresIds = new Set(libres.map((a) => a.id));
+      const ajenos = [...vistos].filter((id) => !libresIds.has(id));
+      if (ajenos.length) throw new BadRequestException(`${ajenos.length === 1 ? 'Uno de los animales escogidos ya no está libre' : `${ajenos.length} de los animales escogidos ya no están libres`} en la guía ${guia} (otra persona los asignó o no son de esta guía). Recarga y vuelve a repartir.`);
+      let restantes = libres.length;
+      const creadas = [];
+      for (const parte of dto.ordenes) {
+        const ids = new Set(parte.pieIds);
+        // Dentro de la orden se numeran en el orden de pesaje.
+        const elegidos = libres.filter((a) => ids.has(a.id));
+        restantes -= elegidos.length;
+        creadas.push(
+          await this.abrir(tx, ctx, {
+            cliente,
+            guia,
+            status: dto.status,
+            fecha,
+            pcReference: camion.reference,
+            bpReference: animalesPie[0]?.bpReference ?? null,
+            elegidos,
+            restantes,
+            detalle: `pesajes ${resumirNumeros(elegidos.map((a) => a.reference))}`,
+          }),
+        );
+      }
+      return { creadas, restantes };
+    }, { timeout: 60000 });
+  }
+
+  /** Crea la orden con el siguiente consecutivo, amarra sus animales y deja la bitácora. */
+  private async abrir(
+    tx: Prisma.TransactionClient,
+    ctx: AuthContext,
+    p: { cliente: string; guia: string; status?: OrdenBeneficioStatus; fecha: string; pcReference: number; bpReference: number | null; elegidos: { id: string }[]; restantes: number; detalle?: string },
+  ) {
+    const agg = await tx.ordenBeneficio.aggregate({ _max: { reference: true }, where: { plantId: ctx.plantId } });
+    const orden = await tx.ordenBeneficio.create({
+      data: {
+        plantId: ctx.plantId,
+        reference: (agg._max.reference ?? 0) + 1,
+        date: plantDateOnly(p.fecha),
+        cliente: p.cliente,
+        guias: [p.guia],
+        animalCount: p.elegidos.length,
+        status: p.status ?? OrdenBeneficioStatus.activo,
+        subproductoDestino: SubproductoDestino.empresa,
+        cabezasPatas: false,
+        createdById: ctx.userId,
+        pcReference: p.pcReference,
+        bpReference: p.bpReference,
+      },
+    });
+    await this.amarrar(tx, orden.id, p.elegidos);
+    await anotar(tx, orden.id, ctx.userId, 'creada', `Abierta para ${p.cliente} con ${p.elegidos.length} ${p.elegidos.length === 1 ? 'animal' : 'animales'} de la guía ${p.guia}${p.detalle ? ` (${p.detalle})` : ''}${p.restantes > 0 ? ` (quedan ${p.restantes} en la guía)` : ''}`);
+    return { id: orden.id, reference: orden.reference, date: p.fecha, cliente: p.cliente, guias: [p.guia], animalCount: p.elegidos.length, status: orden.status, disponiblesRestantes: p.restantes };
   }
 
   /** Órdenes de beneficio por rango de fecha de proceso (más recientes primero) con su avance por estación, para Editar, Mover animales o Editar canal caliente. */
