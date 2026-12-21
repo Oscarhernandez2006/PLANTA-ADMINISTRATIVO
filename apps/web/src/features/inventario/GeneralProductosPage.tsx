@@ -656,7 +656,8 @@ function Ordenes({ d, filas }: { d: NivelOrdenes; filas: NivelOrdenes['ordenes']
             <th className="text-right">Cant. (kg)</th>
             <th className="text-right">Canast.</th>
             <th>Fec. sacrificio</th>
-            <th>Fec. producción</th>
+            <th>Fec. proceso</th>
+            <th>Fec. empaque / recibo</th>
             <th>Fec. vencimiento</th>
             <th className="text-right">Días</th>
             <th className="text-right">Edad</th>
@@ -694,6 +695,7 @@ function Ordenes({ d, filas }: { d: NivelOrdenes; filas: NivelOrdenes['ordenes']
               <td className="text-right font-semibold">{kg2.format(o.kg)}</td>
               <td className="text-right">{fmtEntero(o.canastillas)}</td>
               <td>{o.fechaSacrificio ? fmtFecha(o.fechaSacrificio) : '—'}</td>
+              <td>{o.fechaProceso ? fmtFecha(o.fechaProceso) : '—'}</td>
               <td>{o.fechaProduccion ? fmtFecha(o.fechaProduccion) : '—'}</td>
               <td>{o.fechaVencimiento ? fmtFecha(o.fechaVencimiento) : '—'}</td>
               <td className={cn('text-right', o.dias != null && o.dias < 0 && 'font-semibold text-red-700')}>{o.dias ?? '—'}</td>
@@ -714,7 +716,7 @@ function Ordenes({ d, filas }: { d: NivelOrdenes; filas: NivelOrdenes['ordenes']
             <td className="text-right tabular-nums">{fmtEntero(filas.reduce((s, o) => s + o.unidades, 0))}</td>
             <td className="text-right tabular-nums text-sm">{kg2.format(filas.reduce((s, o) => s + o.kg, 0))}</td>
             <td className="text-right tabular-nums">{fmtEntero(filas.reduce((s, o) => s + o.canastillas, 0))}</td>
-            <td colSpan={6} />
+            <td colSpan={7} />
           </tr>
         </tfoot>
       </table>

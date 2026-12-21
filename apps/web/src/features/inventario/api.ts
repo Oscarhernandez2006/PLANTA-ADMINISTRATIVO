@@ -138,6 +138,7 @@ export interface OrdenInv {
   kg: number;
   canastillas: number;
   fechaSacrificio: string | null;
+  fechaProceso: string | null;
   fechaProduccion: string | null;
   fechaVencimiento: string | null;
   dias: number | null;
@@ -182,6 +183,7 @@ export interface EmpaqueInv {
   unidades: number;
   kg: number;
   fechaSacrificio: string | null;
+  fechaProceso: string | null;
   fechaProduccion: string | null;
   fechaVencimiento: string | null;
   dias: number | null;
@@ -281,6 +283,7 @@ export interface FilaOrdenBodega {
   unidades: number;
   kg: number;
   fechaSacrificio: string | null;
+  fechaProceso: string | null;
   fechaProduccion: string | null;
   fechaVencimiento: string | null;
   dias: number | null;

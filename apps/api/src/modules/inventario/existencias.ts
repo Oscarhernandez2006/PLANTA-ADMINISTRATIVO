@@ -27,6 +27,7 @@ export interface Existencia {
   ordenCliente: string;
   ref: string | null;
   fechaSacrificio: Date | null;
+  fechaProceso: Date | null;
   fechaProduccion: Date | null;
   fechaVencimiento: Date | null;
   /** Cuándo entró al inventario: cierre de la canastilla (o fecha de proceso del recibo en posta). */
@@ -66,8 +67,8 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
     canastilla: { select: { id: true, numero: true, codigo: true, cerradaAt: true } },
   } as const;
   const [etiquetas, acond, posta] = await Promise.all([
-    prisma.rotuladoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...rotuladoLibre }, select: { ...sel, productionOrder: { select: { opNumber: true, cliente: { select: { concepto: true } } } } } }),
-    prisma.acondicionamientoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...acondLibre }, select: { ...sel, conditioningOrder: { select: { ocNumber: true, cliente: { select: { concepto: true } } } } } }),
+    prisma.rotuladoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...rotuladoLibre }, select: { ...sel, productionOrder: { select: { opNumber: true, processDate: true, cliente: { select: { concepto: true } } } } } }),
+    prisma.acondicionamientoEtiqueta.findMany({ where: { plantId: ctx.plantId, deletedAt: null, ...enBodega, ...acondLibre }, select: { ...sel, conditioningOrder: { select: { ocNumber: true, processDate: true, cliente: { select: { concepto: true } } } } } }),
     prisma.postaReceiptItem.findMany({
       where: { plantId: ctx.plantId, deletedAt: null, traslado: { is: null }, receiptOrder: reciboEnInventario, ...enBodegaRecibo, despacho: { is: null } },
       select: {
@@ -82,18 +83,18 @@ export async function existenciasProductos(prisma: PrismaService, ctx: AuthConte
   const filas: Existencia[] = [];
   for (const e of etiquetas) {
     if (!e.bodega) continue;
-    filas.push({ id: e.id, tipo: 'desposte', codigo: e.codigo, canastillaId: e.canastilla?.id ?? null, canastilla: canastillaDe(e.canastilla), cliente: e.bodega.cliente, bodega: e.bodega, producto: e.product, orden: `OP${e.productionOrder.opNumber}`, ordenCliente: e.productionOrder.cliente.concepto, ref: e.ref, fechaSacrificio: e.fechaSacrificio, fechaProduccion: e.fechaEmpaque, fechaVencimiento: e.fechaVencimiento, entradaAt: e.canastilla?.cerradaAt ?? null, unidades: 1, kg: Number(e.netoKg) });
+    filas.push({ id: e.id, tipo: 'desposte', codigo: e.codigo, canastillaId: e.canastilla?.id ?? null, canastilla: canastillaDe(e.canastilla), cliente: e.bodega.cliente, bodega: e.bodega, producto: e.product, orden: `OP${e.productionOrder.opNumber}`, ordenCliente: e.productionOrder.cliente.concepto, ref: e.ref, fechaSacrificio: e.fechaSacrificio, fechaProceso: e.productionOrder.processDate, fechaProduccion: e.fechaEmpaque, fechaVencimiento: e.fechaVencimiento, entradaAt: e.canastilla?.cerradaAt ?? null, unidades: 1, kg: Number(e.netoKg) });
   }
   for (const e of acond) {
     if (!e.bodega) continue;
-    filas.push({ id: e.id, tipo: 'acondicionamiento', codigo: e.codigo, canastillaId: e.canastilla?.id ?? null, canastilla: canastillaDe(e.canastilla), cliente: e.bodega.cliente, bodega: e.bodega, producto: e.product, orden: `OC${e.conditioningOrder.ocNumber}`, ordenCliente: e.conditioningOrder.cliente.concepto, ref: e.ref, fechaSacrificio: e.fechaSacrificio, fechaProduccion: e.fechaEmpaque, fechaVencimiento: e.fechaVencimiento, entradaAt: e.canastilla?.cerradaAt ?? null, unidades: 1, kg: Number(e.netoKg) });
+    filas.push({ id: e.id, tipo: 'acondicionamiento', codigo: e.codigo, canastillaId: e.canastilla?.id ?? null, canastilla: canastillaDe(e.canastilla), cliente: e.bodega.cliente, bodega: e.bodega, producto: e.product, orden: `OC${e.conditioningOrder.ocNumber}`, ordenCliente: e.conditioningOrder.cliente.concepto, ref: e.ref, fechaSacrificio: e.fechaSacrificio, fechaProceso: e.conditioningOrder.processDate, fechaProduccion: e.fechaEmpaque, fechaVencimiento: e.fechaVencimiento, entradaAt: e.canastilla?.cerradaAt ?? null, unidades: 1, kg: Number(e.netoKg) });
   }
   for (const p of posta) {
     const bodega = p.bodega ?? p.receiptOrder.bodega;
     if (!bodega) continue;
     // Cada registro del recibo es una "canastilla" (rótulo FrigoAPP o RPn-NN): se traslada entre bodegas por sí solo.
     const rotulo = p.lote || `RP${p.receiptOrder.receiptNumber}-${String(p.codigo).padStart(2, '0')}`;
-    filas.push({ id: p.id, tipo: 'posta', codigo: String(p.codigo), canastillaId: p.id, canastilla: rotulo, cliente: bodega.cliente, bodega, producto: p.product, orden: `RP${p.receiptOrder.receiptNumber}`, ordenCliente: p.receiptOrder.cliente.concepto, ref: p.lote, fechaSacrificio: p.fechaSacrificio, fechaProduccion: p.receiptOrder.processDate, fechaVencimiento: p.fechaVencimiento, entradaAt: p.receiptOrder.processDate, unidades: p.piezas, kg: Number(p.netoKg) });
+    filas.push({ id: p.id, tipo: 'posta', codigo: String(p.codigo), canastillaId: p.id, canastilla: rotulo, cliente: bodega.cliente, bodega, producto: p.product, orden: `RP${p.receiptOrder.receiptNumber}`, ordenCliente: p.receiptOrder.cliente.concepto, ref: p.lote, fechaSacrificio: p.fechaSacrificio, fechaProceso: p.receiptOrder.processDate, fechaProduccion: p.receiptOrder.processDate, fechaVencimiento: p.fechaVencimiento, entradaAt: p.receiptOrder.processDate, unidades: p.piezas, kg: Number(p.netoKg) });
   }
   // El dueño ve el producto con su PLU y nombre propios.
   const ver = await vistaPorCliente(prisma, filas.map((f) => ({ clienteId: f.cliente.id, productId: f.producto.id })));
