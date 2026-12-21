@@ -39,7 +39,7 @@ export async function generarInventarioProductoPdf(r: NivelOrdenes, operario: st
     showHead: 'everyPage',
     head: [[{ content: 'INVENTARIO', colSpan: 8 }], ['No.', 'CLIENTE', 'FEC. PROCESO', 'N. ORDEN', 'PIEZAS', 'FEC. SACRIFICIO', 'FEC. VENCIMIENTO', 'CANT. (kg)']],
     columnStyles: { 0: { cellWidth: 10 }, 1: { halign: 'left' }, 2: { cellWidth: 22 }, 3: { cellWidth: 20, fontStyle: 'bold' }, 4: { cellWidth: 16 }, 5: { cellWidth: 26 }, 6: { cellWidth: 28 }, 7: { cellWidth: 22, halign: 'right' } },
-    body: r.ordenes.map((o, k) => [pad(k + 1, n), r.cliente.concepto, fmtFecha(o.fechaProduccion), o.orden, String(o.unidades), fmtFecha(o.fechaSacrificio), fmtFecha(o.fechaVencimiento), num(o.kg, 2)]),
+    body: r.ordenes.map((o, k) => [pad(k + 1, n), r.cliente.concepto, fmtFecha(o.fechaProceso), o.orden, String(o.unidades), fmtFecha(o.fechaSacrificio), fmtFecha(o.fechaVencimiento), num(o.kg, 2)]),
   });
   autoTable(doc, {
     ...base,
@@ -74,7 +74,7 @@ export function hojaInventarioProducto(r: NivelOrdenes, operario: string): HojaS
   fila(lbl('INVENTARIO', { span: cols }));
   fila(lbl('No.'), lbl('CLIENTE'), lbl('FEC. PROCESO'), lbl('N. ORDEN'), lbl('PIEZAS'), lbl('FEC. SACRIFICIO'), lbl('FEC. VENCIMIENTO'), lbl('CANT. (kg)'));
   const n = r.ordenes.length;
-  r.ordenes.forEach((o, k) => fila({ valor: pad(k + 1, n) }, { valor: r.cliente.concepto, align: 'left' }, { valor: fmtFecha(o.fechaProduccion) }, { valor: o.orden, bold: true }, { valor: o.unidades }, { valor: fmtFecha(o.fechaSacrificio) }, { valor: fmtFecha(o.fechaVencimiento) }, { valor: o.kg, fmt: '#,##0.00' }));
+  r.ordenes.forEach((o, k) => fila({ valor: pad(k + 1, n) }, { valor: r.cliente.concepto, align: 'left' }, { valor: fmtFecha(o.fechaProceso) }, { valor: o.orden, bold: true }, { valor: o.unidades }, { valor: fmtFecha(o.fechaSacrificio) }, { valor: fmtFecha(o.fechaVencimiento) }, { valor: o.kg, fmt: '#,##0.00' }));
   vacia();
   fila(lbl('TOTALES', { span: cols }));
   fila(lbl('ÓRDENES', { span: 2 }), lbl('PIEZAS', { span: 3 }), lbl('TOTAL (kg)', { span: 3 }));

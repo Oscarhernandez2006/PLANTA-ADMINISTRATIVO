@@ -59,6 +59,7 @@ interface FilaOrden {
   unidades: number;
   kg: number;
   fechaSacrificio: string | null;
+  fechaProceso: string | null;
   fechaProduccion: string | null;
   fechaVencimiento: string | null;
   dias: number | null;
@@ -79,12 +80,13 @@ export class GeneralBodegasService {
     const m = new Map<string, FilaOrden & { canastillaId: string | null; canastilla: string | null; etiquetas: number }>();
     for (const f of filas) {
       const k = `${f.producto.codigo}|${f.orden}${conCanastilla ? `|${f.canastillaId ?? ''}` : ''}`;
-      const o = m.get(k) ?? { codigo: f.producto.codigo, producto: f.producto.nombre, orden: f.orden, tipo: f.tipo, ref: f.ref, ordenCliente: f.ordenCliente, unidades: 0, kg: 0, fechaSacrificio: null, fechaProduccion: null, fechaVencimiento: null, dias: null, canastillaId: f.canastillaId, canastilla: f.canastilla, etiquetas: 0 };
+      const o = m.get(k) ?? { codigo: f.producto.codigo, producto: f.producto.nombre, orden: f.orden, tipo: f.tipo, ref: f.ref, ordenCliente: f.ordenCliente, unidades: 0, kg: 0, fechaSacrificio: null, fechaProceso: null, fechaProduccion: null, fechaVencimiento: null, dias: null, canastillaId: f.canastillaId, canastilla: f.canastilla, etiquetas: 0 };
       o.unidades += f.unidades;
       o.kg += f.kg;
       o.etiquetas += 1;
       if (!o.ref && f.ref) o.ref = f.ref;
       o.fechaSacrificio = masAntigua(o.fechaSacrificio, dia(f.fechaSacrificio));
+      o.fechaProceso = masAntigua(o.fechaProceso, dia(f.fechaProceso));
       o.fechaProduccion = masAntigua(o.fechaProduccion, dia(f.fechaProduccion));
       o.fechaVencimiento = masAntigua(o.fechaVencimiento, dia(f.fechaVencimiento));
       m.set(k, o);

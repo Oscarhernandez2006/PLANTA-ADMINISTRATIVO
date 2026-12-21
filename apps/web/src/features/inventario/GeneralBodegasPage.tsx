@@ -331,7 +331,8 @@ function Ordenes({ d }: { d: NonNullable<ReturnType<typeof useInvOrdenesBodega>[
             <th className="text-right">Piezas</th>
             <th className="text-right">Cant. (kg)</th>
             <th>Fec. sacrificio</th>
-            <th>Fec. producción</th>
+            <th>Fec. proceso</th>
+            <th>Fec. empaque / recibo</th>
             <th>Fec. vencimiento</th>
             <th className="text-right">Días</th>
             <th>Estado</th>
@@ -357,6 +358,7 @@ function Ordenes({ d }: { d: NonNullable<ReturnType<typeof useInvOrdenesBodega>[
                 <td className="text-right">{fmtEntero(o.unidades)}</td>
                 <td className="text-right font-semibold">{kg2.format(o.kg)}</td>
                 <td>{o.fechaSacrificio ? fmtFecha(o.fechaSacrificio) : '—'}</td>
+                <td>{o.fechaProceso ? fmtFecha(o.fechaProceso) : '—'}</td>
                 <td>{o.fechaProduccion ? fmtFecha(o.fechaProduccion) : '—'}</td>
                 <td>{o.fechaVencimiento ? fmtFecha(o.fechaVencimiento) : '—'}</td>
                 <td className={cn('text-right', o.dias != null && o.dias < 0 && 'font-semibold text-red-700')}>{o.dias ?? '—'}</td>
@@ -374,7 +376,7 @@ function Ordenes({ d }: { d: NonNullable<ReturnType<typeof useInvOrdenesBodega>[
             </td>
             <td className="text-right tabular-nums">{fmtEntero(d.totales.unidades)}</td>
             <td className="text-right tabular-nums text-sm">{kg2.format(d.totales.kg)}</td>
-            <td colSpan={5} />
+            <td colSpan={6} />
           </tr>
         </tfoot>
       </table>
