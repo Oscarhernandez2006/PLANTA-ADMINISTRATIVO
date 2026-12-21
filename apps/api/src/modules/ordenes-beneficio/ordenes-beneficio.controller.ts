@@ -3,7 +3,7 @@ import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CrearOrdenBeneficioDto, EditarOrdenBeneficioDto, MoverAnimalesDto } from './dto/orden-beneficio.dto';
-import { CrearLoteDto, EliminarOrdenDto, PlanearDto } from './dto/registrar-ob.dto';
+import { CrearLoteDto, EliminarOrdenDto, PlanearDto, RepartirGuiaDto } from './dto/registrar-ob.dto';
 import { MoverAnimalesService } from './mover-animales.service';
 import { RegistrarObService } from './registrar-ob.service';
 import { OrdenesBeneficioService } from './ordenes-beneficio.service';
@@ -27,6 +27,18 @@ export class OrdenesBeneficioController {
   @Get('candidatos')
   candidatos(@CurrentUser() user: AuthContext) {
     return this.service.candidatos(user);
+  }
+
+  /** Animales libres de una guía (en orden de pesaje) para repartirlos en órdenes. */
+  @Get('guia-animales')
+  animalesLibres(@CurrentUser() user: AuthContext, @Query('guia') guia: string) {
+    return this.service.animalesLibres(user, guia);
+  }
+
+  /** Abre varias órdenes de una guía con los animales escogidos para cada una (todo o nada). */
+  @Post('repartir')
+  repartir(@CurrentUser() user: AuthContext, @Body() dto: RepartirGuiaDto) {
+    return this.service.repartir(user, dto);
   }
 
   /** Próximo consecutivo OB y fecha de planta. */
