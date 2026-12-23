@@ -2,6 +2,7 @@ import {
   ArrowLeftRight,
   Beef,
   Boxes,
+  Calculator,
   Factory,
   FileSignature,
   FileText,
@@ -102,6 +103,9 @@ const inventario: NavItem[] = [
   { codigo: '08B.5', to: '/inventario/punteo-lote/editar', label: 'Punteo por lote · Editar información', icon: SquarePen, disponible: true },
 ];
 
+/** 08C. Liquidaciones: liquidación de la compra del ganado propio a partir de las órdenes de beneficio. */
+const liquidaciones: NavItem[] = [{ codigo: '08C', to: '/liquidaciones', label: 'Liquidaciones', icon: Calculator, disponible: true }];
+
 /**
  * Panel de configuración (la tuerca): va aparte del menú de módulos, con los módulos de FrigoAPP
  * que se van a migrar y su numeración. Los que aún no existen en SIGPRO Web se ven atenuados
@@ -131,6 +135,7 @@ export const navGroups: NavGroup[] = [
   { title: '07B. Logística', items: logistica },
   { title: '08A. Despacho', items: despacho },
   { title: '08B. Inventario', items: inventario },
+  { title: '08C. Liquidaciones', items: liquidaciones },
   { title: 'Configuración', items: configuracionItems },
 ];
 
@@ -141,6 +146,8 @@ export interface MenuGrupo {
   icon: React.ComponentType<{ className?: string }>;
   /** Submódulos del grupo. Deben ser rutas de `navGroups` para que apliquen los permisos. */
   items: NavItem[];
+  /** Grupo de un solo módulo: al tocarlo abre la vista enseguida, sin pasar por la lista de submódulos. */
+  directo?: boolean;
 }
 
 /**
@@ -155,4 +162,5 @@ export const menuPrincipal: MenuGrupo[] = [
   { codigo: '07B', title: 'Logística', icon: Boxes, items: logistica },
   { codigo: '08A', title: 'Despacho', icon: Truck, items: despacho },
   { codigo: '08B', title: 'Inventario', icon: Warehouse, items: inventario },
+  { codigo: '08C', title: 'Liquidaciones', icon: Calculator, items: liquidaciones, directo: true },
 ];

@@ -96,7 +96,7 @@ function CajonModulos({ abierto, cerrar }: { abierto: boolean; cerrar: () => voi
   const { user } = useAuth();
   const ref = useCerrarFuera<HTMLElement>(abierto, cerrar);
   const [codigoActivo, setCodigoActivo] = useState<string | null>(null);
-  const grupos = menuPrincipal.map((g) => ({ ...g, items: g.items.filter((i) => tieneModulo(user, i.to)) }));
+  const grupos = menuPrincipal.map((g) => ({ ...g, items: g.items.filter((i) => tieneModulo(user, i.to)) })).filter((g) => !g.directo || g.items.length > 0);
   const grupoActivo = grupos.find((g) => g.codigo === codigoActivo) ?? null;
 
   // Al cerrar el cajón, volver a la lista de grupos (después de la animación de salida).
@@ -134,7 +134,7 @@ function CajonModulos({ abierto, cerrar }: { abierto: boolean; cerrar: () => voi
             <ul className="py-1">
               {grupos.map((g) => (
                 <li key={g.codigo}>
-                  <FilaGrupo grupo={g} onAbrir={() => setCodigoActivo(g.codigo)} />
+                  <FilaGrupo grupo={g} onAbrir={() => (g.directo ? cerrar() : setCodigoActivo(g.codigo))} />
                 </li>
               ))}
             </ul>
@@ -179,19 +179,32 @@ function EncabezadoCajon({ titulo, onCerrar, onVolver }: { titulo: string; onCer
   );
 }
 
-/** Fila de grupo: icono, número, nombre y chevron que lleva a la vista de sus submódulos. */
+/** Fila de grupo: icono, número, nombre y chevron que lleva a la vista de sus submódulos. Un grupo
+ * `directo` es un enlace a su único módulo (abre la vista enseguida). */
 function FilaGrupo({ grupo, onAbrir }: { grupo: MenuGrupo; onAbrir: () => void }) {
   const Icono = grupo.icon;
+  const clase = 'flex h-12 w-full items-center gap-3 px-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring';
+  const nombre = (
+    <span className="min-w-0 flex-1 truncate text-[0.8rem] font-medium uppercase tracking-wide">
+      <span className="tabular-nums">{grupo.codigo}.</span> {grupo.title}
+    </span>
+  );
+  if (grupo.directo && grupo.items[0]) {
+    return (
+      <NavLink to={grupo.items[0].to} onClick={onAbrir} className={({ isActive }) => cn(clase, isActive ? 'bg-primary text-primary-foreground' : 'text-foreground/85 hover:bg-accent')}>
+        {({ isActive }) => (
+          <>
+            <Icono className={cn('size-6 shrink-0', !isActive && 'text-foreground/70')} />
+            {nombre}
+          </>
+        )}
+      </NavLink>
+    );
+  }
   return (
-    <button
-      type="button"
-      onClick={onAbrir}
-      className="flex h-12 w-full items-center gap-3 px-4 text-left transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-    >
+    <button type="button" onClick={onAbrir} className={cn(clase, 'text-foreground/85 hover:bg-accent')}>
       <Icono className="size-6 shrink-0 text-foreground/70" />
-      <span className="min-w-0 flex-1 truncate text-[0.8rem] font-medium uppercase tracking-wide text-foreground/85">
-        <span className="tabular-nums">{grupo.codigo}.</span> {grupo.title}
-      </span>
+      {nombre}
       <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
     </button>
   );
