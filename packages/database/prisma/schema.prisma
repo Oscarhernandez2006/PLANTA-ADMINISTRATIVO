@@ -1978,6 +1978,7 @@ model OrdenBeneficio {
   eventos     OrdenBeneficioEvento[]
   animales    PesoEnPie[]
   costoGanado CostoGanado?
+  liquidacion LiquidacionGanadoLote?
   bitacora    OrdenBeneficioBitacora[]
 
   @@unique([plantId, reference])
@@ -2536,4 +2537,107 @@ model CargueExistencia {
   @@unique([plantId, ceNumber])
   @@index([plantId, createdAt])
   @@map("cargue_existencia")
+}
+
+// Liquidación de ganado (Inventario → Liquidaciones): liquida la compra de varias órdenes de
+// beneficio propias del mismo proveedor (compra + gastos − recuperaciones). Estados: pendiente
+// (editable), liquidado (bloqueado, con el resumen congelado) y siesa (cargado al ERP, final).
+model LiquidacionGanado {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  plantId            String                  @map("plant_id") @db.Uuid
+  numero             Int
+  proveedor          String
+  estado             LiquidacionGanadoEstado @default(pendiente)
+  // Tarifas de la liquidación (salen de la configuración al crearla; se pueden ajustar).
+  sacrificioAnimal   Decimal                 @map("sacrificio_animal") @db.Decimal(14, 2)
+  retomaAnimal       Decimal                 @map("retoma_animal") @db.Decimal(14, 2)
+  pielKg             Decimal                 @map("piel_kg") @db.Decimal(14, 2)
+  grasaKgAnimal      Decimal                 @map("grasa_kg_animal") @db.Decimal(10, 2)
+  grasaPrecioKg      Decimal                 @map("grasa_precio_kg") @db.Decimal(14, 2)
+  viscerasAnimal     Decimal                 @map("visceras_animal") @db.Decimal(14, 2)
+  aceptaFrioEstimado Boolean                 @default(false) @map("acepta_frio_estimado")
+  observaciones      String?
+  // Resultado congelado al liquidar (lo que se envía a SIESA y se muestra después).
+  resumen            Json?
+  liquidadaAt        DateTime?               @map("liquidada_at") @db.Timestamptz(6)
+  liquidadaById      String?                 @map("liquidada_by") @db.Uuid
+  siesaDocumento     String?                 @map("siesa_documento")
+  siesaError         String?                 @map("siesa_error")
+  siesaIntentoAt     DateTime?               @map("siesa_intento_at") @db.Timestamptz(6)
+  siesaAt            DateTime?               @map("siesa_at") @db.Timestamptz(6)
+  siesaById          String?                 @map("siesa_by") @db.Uuid
+  createdById        String                  @map("created_by") @db.Uuid
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt          DateTime?               @map("deleted_at") @db.Timestamptz(6)
+  deletedById        String?                 @map("deleted_by") @db.Uuid
+  motivoEliminacion  String?                 @map("motivo_eliminacion")
+
+  lotes    LiquidacionGanadoLote[]
+  bitacora LiquidacionGanadoBitacora[]
+
+  @@unique([plantId, numero])
+  @@index([plantId, estado])
+  @@map("liquidacion_ganado")
+}
+
+enum LiquidacionGanadoEstado {
+  pendiente
+  liquidado
+  siesa
+}
+
+// Orden de beneficio dentro de una liquidación (una OB solo en una liquidación): base de compra,
+// peso en finca digitado, precio negociado por kg y gastos del lote.
+model LiquidacionGanadoLote {
+  id               String   @id @default(uuid()) @db.Uuid
+  liquidacionId    String   @map("liquidacion_id") @db.Uuid
+  ordenBeneficioId String   @unique @map("orden_beneficio_id") @db.Uuid
+  // finca | planta | caliente | fria
+  base             String   @default("finca")
+  pesoFincaKg      Decimal? @map("peso_finca_kg") @db.Decimal(12, 2)
+  precioKg         Decimal? @map("precio_kg") @db.Decimal(14, 2)
+  flete            Decimal  @default(0) @db.Decimal(14, 2)
+  comision         Decimal  @default(0) @db.Decimal(14, 2)
+  otros            Decimal  @default(0) @db.Decimal(14, 2)
+
+  liquidacion    LiquidacionGanado @relation(fields: [liquidacionId], references: [id], onDelete: Cascade)
+  ordenBeneficio OrdenBeneficio    @relation(fields: [ordenBeneficioId], references: [id])
+
+  @@index([liquidacionId])
+  @@map("liquidacion_ganado_lote")
+}
+
+model LiquidacionGanadoBitacora {
+  id            String   @id @default(uuid()) @db.Uuid
+  liquidacionId String   @map("liquidacion_id") @db.Uuid
+  accion        String
+  detalle       String
+  motivo        String?
+  userId        String   @map("user_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  liquidacion LiquidacionGanado @relation(fields: [liquidacionId], references: [id], onDelete: Cascade)
+
+  @@index([liquidacionId, createdAt])
+  @@map("liquidacion_ganado_bitacora")
+}
+
+// Configuración de Liquidaciones por planta: clientes propios (sus OB se liquidan), base de compra
+// por defecto, tarifas por defecto de gastos y recuperaciones, y la merma para estimar el frío.
+model LiquidacionGanadoConfig {
+  plantId          String   @id @map("plant_id") @db.Uuid
+  clientesPropios  String[] @default(["AGROPECUARIA SANTACRUZ", "CARNES SANTACRUZ"]) @map("clientes_propios")
+  baseDefecto      String   @default("finca") @map("base_defecto")
+  sacrificioAnimal Decimal  @default(70679) @map("sacrificio_animal") @db.Decimal(14, 2)
+  retomaAnimal     Decimal  @default(30000) @map("retoma_animal") @db.Decimal(14, 2)
+  pielKg           Decimal  @default(500) @map("piel_kg") @db.Decimal(14, 2)
+  grasaKgAnimal    Decimal  @default(7) @map("grasa_kg_animal") @db.Decimal(10, 2)
+  grasaPrecioKg    Decimal  @default(500) @map("grasa_precio_kg") @db.Decimal(14, 2)
+  viscerasAnimal   Decimal  @default(180000) @map("visceras_animal") @db.Decimal(14, 2)
+  mermaFrioPct     Decimal  @default(2) @map("merma_frio_pct") @db.Decimal(5, 2)
+  updatedById      String?  @map("updated_by") @db.Uuid
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("liquidacion_ganado_config")
 }

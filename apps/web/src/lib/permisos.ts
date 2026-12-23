@@ -24,7 +24,7 @@ export function tieneModulo(user: UsuarioPermisos | null | undefined, modulo: st
   return !!user.accesoTotal || (user.modulos ?? []).includes(modulo);
 }
 
-export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 'reabrir' | 'reimprimir' | 'lote' | 'programar';
+export type Accion = 'editar' | 'eliminar' | 'deshacer' | 'cerrar' | 'anular' | 'reabrir' | 'reimprimir' | 'lote' | 'programar' | 'siesa';
 
 /**
  * Acciones de cada módulo (Configuración → Permisos). Tener el módulo da todas sus acciones;
@@ -54,6 +54,13 @@ export const ACCIONES_MODULO: Record<string, { accion: Accion; label: string }[]
   ],
   '/inventario/general-productos': [{ accion: 'editar', label: 'Trasladar canastillas entre bodegas' }],
   '/inventario/general-canales': [{ accion: 'editar', label: 'Trasladar canales entre bodegas' }],
+  '/liquidaciones': [
+    { accion: 'editar', label: 'Crear liquidaciones, digitar pesos, precios y tarifas, y cambiar la configuración' },
+    { accion: 'cerrar', label: 'Liquidar (congelar el resultado)' },
+    { accion: 'reabrir', label: 'Reabrir liquidaciones liquidadas' },
+    { accion: 'siesa', label: 'Cargar liquidaciones a SIESA' },
+    { accion: 'eliminar', label: 'Eliminar liquidaciones pendientes' },
+  ],
   '/recibo-materia-prima/consolidado-historico': [{ accion: 'editar', label: 'Corregir lotes del histórico (con historial)' }],
   '/recibo-materia-prima/registrar': [{ accion: 'eliminar', label: 'Eliminar órdenes sin animales sacrificados' }],
   '/recibo-materia-prima/editar': [{ accion: 'reabrir', label: 'Reabrir en Box órdenes ya procesadas' }],

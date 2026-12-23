@@ -36,6 +36,8 @@ import { GeneralProductosPage } from './features/inventario/GeneralProductosPage
 import { GeneralBodegasPage } from './features/inventario/GeneralBodegasPage';
 import { GeneralCanalesBodegaPage, GeneralCanalesClientePage } from './features/inventario/GeneralCanalesPage';
 import { BodegasPage } from './features/inventario/BodegasPage';
+import { LiquidacionesPage } from './features/liquidaciones/LiquidacionesPage';
+import { LiquidacionPage } from './features/liquidaciones/LiquidacionPage';
 import { UsuariosPage } from './features/configuracion/UsuariosPage';
 import { PermisosPage } from './features/configuracion/PermisosPage';
 import { CategoriasPage } from './features/configuracion/CategoriasPage';
@@ -118,6 +120,8 @@ const router = createBrowserRouter([
       { path: 'inventario/general-productos/bodegas/:bodegaId/:codigo', element: <GeneralBodegasPage /> },
       { path: 'inventario/general-productos/bodegas/:bodegaId/:codigo/:orden', element: <GeneralBodegasPage /> },
       { path: 'inventario/general-canales', element: <Navigate to="/inventario/general-canales/cliente" replace /> },
+      { path: 'liquidaciones', element: <LiquidacionesPage /> },
+      { path: 'liquidaciones/:id', element: <LiquidacionPage /> },
       { path: 'inventario/general-canales/cliente', element: <GeneralCanalesClientePage /> },
       { path: 'inventario/general-canales/cliente/:id', element: <GeneralCanalesClientePage /> },
       { path: 'inventario/general-canales/cliente/:id/:codigo', element: <GeneralCanalesClientePage /> },

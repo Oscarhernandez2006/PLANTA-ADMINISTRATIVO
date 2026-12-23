@@ -15,6 +15,7 @@ import { EmbalajeModule } from './modules/embalaje/embalaje.module';
 import { DespachoModule } from './modules/despacho/despacho.module';
 import { CargueExistenciasModule } from './modules/cargue-existencias/cargue-existencias.module';
 import { InventarioModule } from './modules/inventario/inventario.module';
+import { LiquidacionesModule } from './modules/liquidaciones/liquidaciones.module';
 import { ClientesModule } from './modules/clientes/clientes.module';
 import { CategoriasModule } from './modules/categorias/categorias.controller';
 import { ProductosModule } from './modules/categorias/productos.controller';
@@ -47,6 +48,8 @@ import { ClienteProductoModule } from './modules/categorias/cliente-producto.con
     DespachoModule,
     CargueExistenciasModule,
     InventarioModule,
+    // 08C. Liquidaciones de ganado.
+    LiquidacionesModule,
     ClientesModule,
     CategoriasModule,
     ProductosModule,

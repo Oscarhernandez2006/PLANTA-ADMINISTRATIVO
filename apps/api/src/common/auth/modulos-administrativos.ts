@@ -44,6 +44,8 @@ export const MODULOS_ADMINISTRATIVOS = [
   '/inventario/punteo-lote/listar',
   '/inventario/punteo-lote/registrar',
   '/inventario/punteo-lote/editar',
+  // 08C. Liquidaciones
+  '/liquidaciones',
   // Configuración
   '/configuracion/usuarios',
   '/configuracion/permisos',
