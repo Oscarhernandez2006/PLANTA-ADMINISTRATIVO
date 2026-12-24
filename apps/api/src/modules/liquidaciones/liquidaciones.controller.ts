@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, 
 import { CurrentUser } from '../../common/auth/current-user.decorator';
 import type { AuthContext } from '../../common/auth/auth-context';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { AgregarOrdenesDto, ConfigDto, CrearLiquidacionDto, EditarLiquidacionDto, MotivoDto, SiesaDto } from './dto';
+import { AgregarOrdenesDto, ConfigDto, ConfigProveedorDto, CrearLiquidacionDto, EditarLiquidacionDto, MotivoDto, SiesaDto } from './dto';
 import { LiquidacionesService } from './liquidaciones.service';
 
 /** 08C. Liquidaciones: liquidación de la compra del ganado propio por órdenes de beneficio. */
@@ -26,6 +26,21 @@ export class LiquidacionesController {
     return this.service.guardarConfig(user, dto);
   }
 
+  @Get('config/proveedores')
+  configProveedores(@CurrentUser() user: AuthContext) {
+    return this.service.configProveedores(user);
+  }
+
+  @Get('config/proveedor')
+  verConfigProveedor(@CurrentUser() user: AuthContext, @Query('nombre') nombre: string) {
+    return this.service.verConfigProveedor(user, nombre);
+  }
+
+  @Put('config/proveedor')
+  guardarConfigProveedor(@CurrentUser() user: AuthContext, @Body() dto: ConfigProveedorDto) {
+    return this.service.guardarConfigProveedor(user, dto);
+  }
+
   @Get()
   listar(@CurrentUser() user: AuthContext, @Query('estado') estado?: string) {
     return this.service.listar(user, estado || undefined);
@@ -39,6 +54,11 @@ export class LiquidacionesController {
   @Get(':id')
   detalle(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.detalle(user, id);
+  }
+
+  @Get(':id/canal')
+  hojaCanal(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.hojaCanal(user, id);
   }
 
   @Patch(':id')

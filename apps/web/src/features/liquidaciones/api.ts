@@ -85,7 +85,22 @@ export interface Liquidacion {
   ultimoPrecio: { precioKg: number; base: string; codigo: string; fecha: string | null } | null;
   lotes: LoteVista[];
   totales: TotalesLiquidacion;
+  /** A dónde fue cada media canal (por evento/animal), siempre con lo actual. */
+  destinos: Record<string, Destino[]>;
+  /** Datos para SIESA de la hoja CANAL; nitProveedorMaestro es el del maestro de proveedores. */
+  datosSiesa: { facturaProveedor: string | null; nitProveedor: string | null; nitFlete: string | null; nitComisionista: string | null; nitProveedorMaestro: string | null };
   bitacora: { id: string; accion: string; detalle: string; motivo: string | null; usuario: string; fecha: string }[];
+}
+
+/** Destino de una media canal (o canal entera): desposte (OD → OP), despacho a cliente (DC) o en inventario. */
+export interface Destino {
+  pieza: string;
+  tipo: 'desposte' | 'frio' | 'caliente' | 'posta' | 'inventario';
+  documento: string | null;
+  cliente: string | null;
+  tienda: string | null;
+  ops: string[];
+  bodega?: string | null;
 }
 
 export interface ConfigLiquidacion extends Tarifas {
@@ -101,6 +116,10 @@ export interface CambiosLiquidacion {
   lotes?: { id: string; base?: BaseCompra; pesoFincaKg?: number | null; precioKg?: number | null; flete?: number; comision?: number; otros?: number }[];
   aceptaFrioEstimado?: boolean;
   observaciones?: string | null;
+  facturaProveedor?: string | null;
+  nitProveedor?: string | null;
+  nitFlete?: string | null;
+  nitComisionista?: string | null;
 }
 
 export const useBandeja = (desde: string, hasta: string) =>
@@ -150,7 +169,37 @@ export function useGuardarConfig() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (c: Partial<Omit<ConfigLiquidacion, 'actualizadaAt' | 'siesaConfigurado'>>) => (await api.put<ConfigLiquidacion>(`${BASE}/config`, c)).data,
-    onSuccess: (c) => qc.setQueryData(['liquidaciones', 'config'], c),
+    onSuccess: (c) => {
+      qc.setQueryData(['liquidaciones', 'config'], c);
+      void qc.invalidateQueries({ queryKey: ['liquidaciones', 'config-proveedor'] });
+    },
+  });
+}
+
+/** Lo que un proveedor tiene distinto del estándar (null = usa el estándar). */
+export type PropiosProveedor = { baseDefecto: BaseCompra | null } & { [K in keyof Tarifas]: number | null };
+export interface ConfigProveedor {
+  proveedor: string;
+  estandar: { baseDefecto: BaseCompra } & Tarifas;
+  propios: PropiosProveedor;
+  efectivo: { baseDefecto: BaseCompra } & Tarifas;
+  actualizadaAt: string | null;
+}
+
+export const useConfigProveedores = () =>
+  useQuery({ queryKey: ['liquidaciones', 'config-proveedores'], queryFn: async () => (await api.get<({ clave: string; nombre: string; actualizadaAt: string } & PropiosProveedor)[]>(`${BASE}/config/proveedores`)).data, staleTime: 60_000 });
+
+export const useConfigProveedor = (nombre: string | null) =>
+  useQuery({ queryKey: ['liquidaciones', 'config-proveedor', nombre], enabled: !!nombre, queryFn: async () => (await api.get<ConfigProveedor>(`${BASE}/config/proveedor`, { params: { nombre } })).data });
+
+export function useGuardarConfigProveedor() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (c: { proveedor: string } & Partial<PropiosProveedor>) => (await api.put<ConfigProveedor>(`${BASE}/config/proveedor`, c)).data,
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['liquidaciones', 'config-proveedores'] });
+      void qc.invalidateQueries({ queryKey: ['liquidaciones', 'config-proveedor'] });
+    },
   });
 }
 

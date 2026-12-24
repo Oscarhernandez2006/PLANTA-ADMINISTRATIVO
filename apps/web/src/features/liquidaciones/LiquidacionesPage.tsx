@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, Calculator, CalendarDays, Check, CircleAlert, CloudUpload, Hourglass, LoaderCircle, RefreshCw, Search, Settings2, Sparkles, X } from 'lucide-react';
+import { ArrowRight, Calculator, CalendarDays, Check, CircleAlert, CloudUpload, Hourglass, LoaderCircle, RefreshCw, RotateCcw, Search, Settings2, SlidersHorizontal, Sparkles, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input, Select } from '@/components/ui/input';
@@ -11,7 +11,7 @@ import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { botonIcono, Campo, fmtFecha } from '@/features/ordenes-beneficio/campos';
 import { BASES, NOMBRE_BASE, type BaseCompra } from './calculo';
 import { NumeroInput } from './NumeroInput';
-import { ESTADOS, fmtKg, fmtPesos, RUTA_LIQUIDACIONES, useBandeja, useConfigLiquidacion, useCrearLiquidacion, useGuardarConfig, useLiquidaciones, type ConfigLiquidacion, type EstadoLiquidacion, type FilaLiquidacion, type OrdenBandeja } from './api';
+import { ESTADOS, fmtKg, fmtPesos, RUTA_LIQUIDACIONES, useBandeja, useConfigLiquidacion, useConfigProveedor, useConfigProveedores, useCrearLiquidacion, useGuardarConfig, useGuardarConfigProveedor, useLiquidaciones, type ConfigLiquidacion, type EstadoLiquidacion, type FilaLiquidacion, type OrdenBandeja, type PropiosProveedor } from './api';
 
 /* 08C. Liquidaciones (2.0). Arriba, cómo va todo; luego dos vistas:
  *  - Por liquidar: una tarjeta por proveedor con sus órdenes de beneficio propias ya cerradas en
@@ -66,6 +66,7 @@ export function LiquidacionesPage() {
   const bandeja = useBandeja(desde, hasta);
   const lista = useLiquidaciones('');
   const [nueva, setNueva] = useState<Grupo | null>(null);
+  const [configProveedor, setConfigProveedor] = useState<string | null>(null);
 
   const filas = lista.data?.liquidaciones ?? [];
   const mes = hoy().slice(0, 7);
@@ -78,6 +79,7 @@ export function LiquidacionesPage() {
     <div className="flex flex-col gap-5">
       <ConfigDialog abierto={configAbierta} onCerrar={() => setConfigAbierta(false)} />
       {nueva && <NuevaLiquidacionDialog grupo={nueva} onCerrar={() => setNueva(null)} />}
+      {configProveedor && <ConfigProveedorDialog proveedor={configProveedor} onCerrar={() => setConfigProveedor(null)} />}
 
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
@@ -118,7 +120,7 @@ export function LiquidacionesPage() {
         </div>
       </div>
 
-      {vista === 'bandeja' ? <Bandeja desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} consulta={bandeja} onLiquidar={setNueva} /> : <Tablero filas={filas} cargando={lista.isLoading} error={lista.isError} />}
+      {vista === 'bandeja' ? <Bandeja desde={desde} hasta={hasta} setDesde={setDesde} setHasta={setHasta} consulta={bandeja} onLiquidar={setNueva} onConfigurar={setConfigProveedor} /> : <Tablero filas={filas} cargando={lista.isLoading} error={lista.isError} />}
     </div>
   );
 }
@@ -138,8 +140,10 @@ function Indicador({ icono, tono, titulo, valor, detalle, onClick }: { icono: Re
 
 /* ───────────────────────── Por liquidar ───────────────────────── */
 
-function Bandeja({ desde, hasta, setDesde, setHasta, consulta, onLiquidar }: { desde: string; hasta: string; setDesde: (v: string) => void; setHasta: (v: string) => void; consulta: ReturnType<typeof useBandeja>; onLiquidar: (g: Grupo) => void }) {
+function Bandeja({ desde, hasta, setDesde, setHasta, consulta, onLiquidar, onConfigurar }: { desde: string; hasta: string; setDesde: (v: string) => void; setHasta: (v: string) => void; consulta: ReturnType<typeof useBandeja>; onLiquidar: (g: Grupo) => void; onConfigurar: (proveedor: string) => void }) {
   const puede = usePuede(RUTA_LIQUIDACIONES);
+  const propias = useConfigProveedores();
+  const conPropias = new Set((propias.data ?? []).map((p) => p.clave));
   const [buscar, setBuscar] = useState('');
   const { data, isLoading, isError } = consulta;
 
@@ -192,7 +196,7 @@ function Bandeja({ desde, hasta, setDesde, setHasta, consulta, onLiquidar }: { d
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {grupos.map((g) => (
-            <TarjetaProveedor key={g.clave} g={g} puedeLiquidar={puede('editar')} onLiquidar={() => onLiquidar(g)} />
+            <TarjetaProveedor key={g.clave} g={g} puedeLiquidar={puede('editar')} propia={conPropias.has(g.clave)} onLiquidar={() => onLiquidar(g)} onConfigurar={() => onConfigurar(g.proveedor)} />
           ))}
         </div>
       )}
@@ -201,7 +205,7 @@ function Bandeja({ desde, hasta, setDesde, setHasta, consulta, onLiquidar }: { d
   );
 }
 
-function TarjetaProveedor({ g, puedeLiquidar, onLiquidar }: { g: Grupo; puedeLiquidar: boolean; onLiquidar: () => void }) {
+function TarjetaProveedor({ g, puedeLiquidar, propia, onLiquidar, onConfigurar }: { g: Grupo; puedeLiquidar: boolean; propia: boolean; onLiquidar: () => void; onConfigurar: () => void }) {
   const animales = g.ordenes.reduce((s, o) => s + o.animales, 0);
   const kg = g.ordenes.reduce((s, o) => s + o.kgCanal, 0);
   const dias = diasDesde(g.ordenes[0].date);
@@ -224,6 +228,10 @@ function TarjetaProveedor({ g, puedeLiquidar, onLiquidar }: { g: Grupo; puedeLiq
         <span className={cn('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold', dias >= 15 ? 'bg-rose-100 text-rose-700' : dias >= 7 ? 'bg-amber-100 text-amber-800' : 'bg-muted text-muted-foreground')} title="Días desde el sacrificio de la orden más antigua">
           {dias === 0 ? 'Hoy' : `${dias} ${dias === 1 ? 'día' : 'días'}`}
         </span>
+        <button type="button" onClick={onConfigurar} title={propia ? 'Tarifas propias de este proveedor · cambiar' : 'Usa las tarifas estándar · configurar las de este proveedor'} aria-label={`Tarifas de ${g.proveedor}`} className={cn('relative -mt-1 -mr-1.5 flex size-8 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-accent', propia ? 'text-primary' : 'text-muted-foreground')}>
+          <SlidersHorizontal className="size-4" />
+          {propia && <span className="absolute top-1 right-1 size-2 rounded-full bg-primary ring-2 ring-card" />}
+        </button>
       </div>
       <div className="mx-4 grid grid-cols-3 divide-x divide-border rounded-xl bg-muted/50 py-2.5 text-center">
         <Dato valor={String(g.ordenes.length)} etiqueta={g.ordenes.length === 1 ? 'orden' : 'órdenes'} />
@@ -474,9 +482,9 @@ function ConfigDialog({ abierto, onCerrar }: { abierto: boolean; onCerrar: () =>
           </span>
           <div className="min-w-0 flex-1">
             <h2 id="lq-config-titulo" className="text-base font-semibold">
-              Configuración de liquidaciones
+              Configuración estándar
             </h2>
-            <p className="mt-0.5 text-sm text-muted-foreground">Valores por defecto de las liquidaciones nuevas. Las ya creadas conservan sus tarifas.</p>
+            <p className="mt-0.5 text-sm text-muted-foreground">Estándar para todos los proveedores. Cada proveedor puede tener sus propias tarifas desde el botón de ajustes de su tarjeta. Las liquidaciones ya creadas conservan las suyas.</p>
           </div>
           <button type="button" onClick={onCerrar} aria-label="Cerrar" className={cn(botonIcono, 'size-8')}>
             <X className="size-4" />
@@ -524,6 +532,131 @@ function ConfigDialog({ abierto, onCerrar }: { abierto: boolean; onCerrar: () =>
           </Button>
           {puede('editar') && (
             <Button type="submit" disabled={guardar.isPending || !data}>
+              {guardar.isPending && <LoaderCircle className="animate-spin" />} Guardar
+            </Button>
+          )}
+        </div>
+      </form>
+    </div>
+  );
+}
+
+/* ───────────────────────── Configuración por proveedor ───────────────────────── */
+
+const fmtEstandar = (n: number, unidad: string) => (unidad === '$' ? fmtPesos(n) : `${n.toLocaleString('es-CO', { maximumFractionDigits: 2 })} kg`);
+
+/** Lo que un proveedor tiene distinto del estándar; lo que se deja en blanco usa el estándar. */
+function ConfigProveedorDialog({ proveedor, onCerrar }: { proveedor: string; onCerrar: () => void }) {
+  const { data, isLoading } = useConfigProveedor(proveedor);
+  const guardar = useGuardarConfigProveedor();
+  const puede = usePuede(RUTA_LIQUIDACIONES);
+  const editable = puede('editar');
+  // En los campos va el valor con el que se liquida (el propio o el estándar); es propio solo si difiere.
+  const [v, setV] = useState<PropiosProveedor | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (data) setV({ ...data.efectivo });
+  }, [data]);
+  const esPropio = (k: keyof PropiosProveedor) => !!data && !!v && v[k] != null && v[k] !== data.estandar[k];
+  const alEstandar = () => data && setV({ ...data.estandar });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !guardar.isPending && onCerrar();
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [guardar.isPending, onCerrar]);
+
+  const cambiados = v ? CAMPOS_TARIFA.filter(([k]) => esPropio(k)).length + (esPropio('baseDefecto') ? 1 : 0) : 0;
+  const enviar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!v) return;
+    setError(null);
+    try {
+      const propios = Object.fromEntries((Object.keys(v) as (keyof PropiosProveedor)[]).map((k) => [k, esPropio(k) ? v[k] : null])) as PropiosProveedor;
+      await guardar.mutateAsync({ proveedor, ...propios });
+      onCerrar();
+    } catch (err) {
+      setError(mensajeError(err, 'No se pudieron guardar las tarifas del proveedor.'));
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-2 backdrop-blur-sm sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && !guardar.isPending && onCerrar()}>
+      <form onSubmit={enviar} role="dialog" aria-modal aria-label={`Tarifas de ${proveedor}`} className="flex max-h-full w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-2xl">
+        <div className="flex items-start gap-3 border-b border-border p-5">
+          <span className={cn('flex size-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold text-white', colorDe(normalizar(proveedor)))}>{iniciales(proveedor)}</span>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-muted-foreground">Tarifas del proveedor</p>
+            <h2 className="truncate text-lg font-semibold">{proveedor}</h2>
+          </div>
+          <button type="button" onClick={onCerrar} aria-label="Cerrar" className={cn(botonIcono, 'size-9')} disabled={guardar.isPending}>
+            <X className="size-5" />
+          </button>
+        </div>
+
+        {isLoading || !data || !v ? (
+          <div className="flex h-48 items-center justify-center text-muted-foreground">
+            <LoaderCircle className="size-6 animate-spin" />
+          </div>
+        ) : (
+          <div className="scrollbar-app min-h-0 flex-1 overflow-y-auto p-5">
+            <p className="text-sm text-muted-foreground">Vienen las tarifas estándar; cambia solo lo que este proveedor tiene distinto. Aplica a sus liquidaciones nuevas.</p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              {CAMPOS_TARIFA.map(([k, label, unidad, dec]) => {
+                const propio = esPropio(k);
+                return (
+                  <div key={k} className={cn('rounded-xl border p-3 transition-colors', propio ? 'border-primary/50 bg-primary/5' : 'border-border')}>
+                    <div className="mb-1.5 flex items-center gap-2">
+                      <span className="flex-1 text-xs font-semibold text-muted-foreground">{label}</span>
+                      {propio ? <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">Propio</span> : <span className="text-[10px] font-medium text-muted-foreground">Estándar</span>}
+                    </div>
+                    <NumeroInput value={v[k]} decimales={dec} prefijo={unidad === '$' ? '$' : undefined} sufijo={unidad === 'kg' ? 'kg' : undefined} placeholder={data.estandar[k].toLocaleString('es-CO', { maximumFractionDigits: dec })} disabled={!editable} onChange={(n) => setV({ ...v, [k]: n })} onBlur={() => v[k] == null && setV((s) => (s ? { ...s, [k]: data.estandar[k] } : s))} aria-label={label} />
+                    <p className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+                      <span className="flex-1">Estándar: {fmtEstandar(data.estandar[k], unidad)}</span>
+                      {propio && editable && (
+                        <button type="button" className="font-medium text-primary hover:underline" onClick={() => setV({ ...v, [k]: data.estandar[k] })}>
+                          Usar estándar
+                        </button>
+                      )}
+                    </p>
+                  </div>
+                );
+              })}
+              <div className={cn('rounded-xl border p-3 sm:col-span-2', esPropio('baseDefecto') ? 'border-primary/50 bg-primary/5' : 'border-border')}>
+                <div className="mb-1.5 flex items-center gap-2">
+                  <span className="flex-1 text-xs font-semibold text-muted-foreground">Base de compra con la que se arranca</span>
+                  {esPropio('baseDefecto') ? <span className="rounded-full bg-primary px-2 py-0.5 text-[10px] font-semibold text-primary-foreground">Propio</span> : <span className="text-[10px] font-medium text-muted-foreground">Estándar</span>}
+                </div>
+                <Select value={v.baseDefecto ?? data.estandar.baseDefecto} disabled={!editable} onChange={(e) => setV({ ...v, baseDefecto: e.target.value as BaseCompra })} aria-label="Base de compra">
+                  {BASES.map((b) => (
+                    <option key={b} value={b}>
+                      {NOMBRE_BASE[b]}
+                      {b === data.estandar.baseDefecto ? ' (estándar)' : ''}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+            {error && (
+              <p role="alert" className="mt-3 text-sm font-medium text-destructive">
+                {error}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-muted/30 px-5 py-4">
+          <span className="flex-1 text-xs text-muted-foreground">{cambiados ? `${cambiados} ${cambiados === 1 ? 'valor propio' : 'valores propios'}; lo demás es el estándar.` : 'Usa todo el estándar.'}</span>
+          {editable && v && cambiados > 0 && (
+            <Button type="button" variant="ghost" onClick={alEstandar}>
+              <RotateCcw /> Todo al estándar
+            </Button>
+          )}
+          <Button type="button" variant="outline" onClick={onCerrar} disabled={guardar.isPending}>
+            Cancelar
+          </Button>
+          {editable && (
+            <Button type="submit" disabled={guardar.isPending || !v}>
               {guardar.isPending && <LoaderCircle className="animate-spin" />} Guardar
             </Button>
           )}

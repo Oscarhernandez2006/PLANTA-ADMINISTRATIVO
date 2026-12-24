@@ -8,7 +8,8 @@ import { asegurarAccion, type Accion } from '../../common/auth/acciones';
 import { idsFantasma, nombreVisible } from '../../common/fantasma';
 import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
 import { BASES, calcularLote, calcularTotales, NOMBRE_BASE, type AnimalLiq, type BaseCompra, type LoteCalculado, type Tarifas, type TotalesLiquidacion } from './calculo';
-import type { AgregarOrdenesDto, ConfigDto, CrearLiquidacionDto, EditarLiquidacionDto, MotivoDto, SiesaDto } from './dto';
+import { filasHojaCanal } from './hoja-canal';
+import type { AgregarOrdenesDto, ConfigDto, ConfigProveedorDto, CrearLiquidacionDto, EditarLiquidacionDto, MotivoDto, SiesaDto } from './dto';
 
 export const MODULO_LIQUIDACIONES = '/liquidaciones';
 
@@ -46,6 +47,8 @@ const CAMPO_LOTE: Record<string, string> = { base: 'base de compra', pesoFincaKg
 const NOMBRE_TARIFA: Record<string, string> = { sacrificioAnimal: 'sacrificio', retomaAnimal: 'retoma', pielKg: 'piel', grasaKgAnimal: 'kg de grasa', grasaPrecioKg: 'precio grasa', viscerasAnimal: 'vísceras' };
 /** Ediciones seguidas del mismo usuario (autoguardado) se juntan en una sola línea de bitácora. */
 const VENTANA_EDICION_MS = 15 * 60_000;
+const DATOS_SIESA = ['facturaProveedor', 'nitProveedor', 'nitFlete', 'nitComisionista'] as const;
+const NOMBRE_DATO: Record<(typeof DATOS_SIESA)[number], string> = { facturaProveedor: 'factura del proveedor', nitProveedor: 'NIT del proveedor', nitFlete: 'NIT del flete', nitComisionista: 'NIT del comisionista' };
 
 const SELECT_OB_LOTE = {
   id: true,
@@ -84,6 +87,10 @@ const SELECT_LIQ = {
   viscerasAnimal: true,
   aceptaFrioEstimado: true,
   observaciones: true,
+  facturaProveedor: true,
+  nitProveedor: true,
+  nitFlete: true,
+  nitComisionista: true,
   resumen: true,
   liquidadaAt: true,
   liquidadaById: true,
@@ -119,6 +126,17 @@ interface Resumen {
   mermaFrioPct: number;
   lotes: LoteVista[];
   totales: TotalesLiquidacion;
+}
+
+/** Destino de una media canal (o canal entera). */
+export interface Destino {
+  pieza: string;
+  tipo: 'desposte' | 'frio' | 'caliente' | 'posta' | 'inventario';
+  documento: string | null;
+  cliente: string | null;
+  tienda: string | null;
+  ops: string[];
+  bodega?: string | null;
 }
 
 const tarifasDe = (l: Pick<Liq, (typeof TARIFAS)[number]>): Tarifas => ({
@@ -198,6 +216,42 @@ export class LiquidacionesService {
       });
       res.set(o.id, animales.sort((a, b) => (a.turno ?? 0) - (b.turno ?? 0)));
     }
+    return res;
+  }
+
+  /**
+   * A dónde fue cada media canal, siempre con lo actual (una canal se puede despachar después de
+   * liquidar): desposte (OD a proceso → OP), despacho en frío / caliente / posta a un cliente (DC),
+   * o sigue en inventario (bodega / cava). Por evento (animal), una entrada por pieza.
+   */
+  private async destinosDe(obIds: string[]) {
+    const piezas = obIds.length
+      ? await this.prisma.canalPieza.findMany({
+          where: { evento: { ordenBeneficioId: { in: obIds } } },
+          select: {
+            eventoId: true,
+            pieza: true,
+            bodega: true,
+            cava: true,
+            cliente: true,
+            despacho: { select: { dispatchOrder: { select: { odNumber: true, deletedAt: true, cliente: { select: { concepto: true } }, productionOrders: { where: { deletedAt: null }, select: { opNumber: true }, orderBy: { opNumber: 'asc' } } } } } },
+            despachoCanal: { select: { canalDispatchOrder: { select: { dcNumber: true, tipo: true, deletedAt: true, cliente: { select: { concepto: true } }, tienda: { select: { nombre: true } } } } } },
+          },
+        })
+      : [];
+    const res: Record<string, Destino[]> = {};
+    for (const p of piezas) {
+      const od = p.despacho?.dispatchOrder;
+      const dc = p.despachoCanal?.canalDispatchOrder;
+      const d: Destino =
+        od && !od.deletedAt
+          ? { pieza: p.pieza, tipo: 'desposte', documento: `OD${od.odNumber}`, cliente: od.cliente.concepto, tienda: null, ops: od.productionOrders.map((o) => `OP${o.opNumber}`) }
+          : dc && !dc.deletedAt
+            ? { pieza: p.pieza, tipo: dc.tipo, documento: `DC${dc.dcNumber}`, cliente: dc.cliente.concepto, tienda: dc.tienda?.nombre ?? null, ops: [] }
+            : { pieza: p.pieza, tipo: 'inventario', documento: null, cliente: p.cliente, tienda: null, ops: [], bodega: [p.bodega, p.cava].filter(Boolean).join(' · ') || null };
+      (res[p.eventoId] ??= []).push(d);
+    }
+    for (const k of Object.keys(res)) res[k].sort((a, b) => a.pieza.localeCompare(b.pieza));
     return res;
   }
 
@@ -386,6 +440,8 @@ export class LiquidacionesService {
       ultimoPrecio: l.estado === LiquidacionGanadoEstado.pendiente ? await this.ultimoPrecio(ctx.plantId, l.proveedor, l.id) : null,
       lotes: resumen.lotes,
       totales: resumen.totales,
+      destinos: await this.destinosDe(l.lotes.map((x) => x.ordenBeneficio.id)),
+      datosSiesa: { facturaProveedor: l.facturaProveedor, nitProveedor: l.nitProveedor, nitFlete: l.nitFlete, nitComisionista: l.nitComisionista, nitProveedorMaestro: (await this.maestros()).proveedor(l.proveedor)?.nit ?? null },
       bitacora: l.bitacora.filter((b) => !ocultos.has(b.userId)).map((b) => ({ id: b.id, accion: b.accion, detalle: b.detalle, motivo: b.motivo, usuario: nombre.get(b.userId) ?? '—', fecha: b.createdAt.toISOString() })),
     };
   }
@@ -428,7 +484,8 @@ export class LiquidacionesService {
 
   async crear(ctx: AuthContext, dto: CrearLiquidacionDto) {
     await this.permiso(ctx, 'editar');
-    const { cfg, obs, proveedor } = await this.validarOrdenes(ctx.plantId, dto.ordenIds);
+    const { obs, proveedor } = await this.validarOrdenes(ctx.plantId, dto.ordenIds);
+    const cfg = await this.configProveedor(ctx.plantId, proveedor);
     const sugerido = await this.ultimoPrecio(ctx.plantId, proveedor);
     try {
       const l = await this.prisma.$transaction(async (tx) => {
@@ -464,7 +521,8 @@ export class LiquidacionesService {
     await this.permiso(ctx, 'editar');
     const l = await this.cargar(ctx, id);
     this.pendiente(l);
-    const { cfg, obs } = await this.validarOrdenes(ctx.plantId, dto.ordenIds, l.proveedor);
+    const { obs } = await this.validarOrdenes(ctx.plantId, dto.ordenIds, l.proveedor);
+    const cfg = await this.configProveedor(ctx.plantId, l.proveedor);
     // Las órdenes que llegan toman el precio que ya se está usando en la liquidación, o el último pagado.
     const precio = l.lotes.map((x) => num(x.precioKg)).find((p) => p != null) ?? (await this.ultimoPrecio(ctx.plantId, l.proveedor, l.id))?.precioKg ?? null;
     try {
@@ -495,8 +553,19 @@ export class LiquidacionesService {
   async editar(ctx: AuthContext, id: string, dto: EditarLiquidacionDto) {
     await this.permiso(ctx, 'editar');
     const l = await this.cargar(ctx, id);
-    this.pendiente(l);
+    // Los datos para SIESA (factura, NITs) se pueden completar ya liquidada; lo que cambia el costo no.
+    const soloDatos = dto.tarifas == null && !dto.lotes?.length && dto.aceptaFrioEstimado === undefined && dto.observaciones === undefined;
+    if (l.estado === LiquidacionGanadoEstado.siesa) throw new ConflictException(` ya está cargada a SIESA; no se puede cambiar.`);
+    if (!soloDatos) this.pendiente(l);
     const cambios: string[] = [];
+    const datos: Partial<Record<(typeof DATOS_SIESA)[number], string | null>> = {};
+    for (const k of DATOS_SIESA) {
+      const v = dto[k] === undefined ? undefined : dto[k]?.trim() || null;
+      if (v !== undefined && v !== l[k]) {
+        datos[k] = v;
+        cambios.push(NOMBRE_DATO[k]);
+      }
+    }
     const tarifas: Partial<Record<(typeof TARIFAS)[number], number>> = {};
     for (const k of TARIFAS) {
       const v = dto.tarifas?.[k];
@@ -520,7 +589,7 @@ export class LiquidacionesService {
     if (obs) cambios.push('observaciones');
     if (cambios.length) {
       await this.prisma.$transaction(async (tx) => {
-        await tx.liquidacionGanado.update({ where: { id }, data: { ...tarifas, ...(frio ? { aceptaFrioEstimado: dto.aceptaFrioEstimado } : {}), ...(obs ? { observaciones: dto.observaciones?.trim() || null } : {}) } });
+        await tx.liquidacionGanado.update({ where: { id }, data: { ...tarifas, ...datos, ...(frio ? { aceptaFrioEstimado: dto.aceptaFrioEstimado } : {}), ...(obs ? { observaciones: dto.observaciones?.trim() || null } : {}) } });
         for (const x of lotes) if (Object.keys(x.data).length) await tx.liquidacionGanadoLote.update({ where: { id: x.id }, data: x.data });
         // Autoguardado: si la última línea es una edición del mismo usuario hace poco, se completa esa.
         const previa = await tx.liquidacionGanadoBitacora.findFirst({ where: { liquidacionId: id }, orderBy: { createdAt: 'desc' } });
@@ -532,6 +601,52 @@ export class LiquidacionesService {
       });
     }
     return this.detalle(ctx, id);
+  }
+
+  /** Maestros de proveedores (NIT) y procedencias (código RSPP), buscados por nombre sin tildes ni mayúsculas. */
+  private async maestros() {
+    const [provs, procs] = await Promise.all([this.prisma.proveedor.findMany({ select: { nit: true, concepto: true } }), this.prisma.procedencia.findMany({ select: { rspp: true, concepto: true } })]);
+    const p = new Map(provs.map((x) => [normalizar(x.concepto), x]));
+    const f = new Map(procs.map((x) => [normalizar(x.concepto), x]));
+    return { proveedor: (nombre: string) => p.get(normalizar(nombre)), procedencia: (nombre: string) => f.get(normalizar(nombre)) };
+  }
+
+  /** Filas de la hoja CANAL (Excel de costos que lee el software que sube a SIESA). Solo liquidadas. */
+  async hojaCanal(ctx: AuthContext, id: string) {
+    await this.permiso(ctx);
+    const l = await this.cargar(ctx, id);
+    if (l.estado === LiquidacionGanadoEstado.pendiente || !l.resumen) throw new ConflictException('Primero liquida la orden; el Excel CANAL se descarga de liquidaciones liquidadas.');
+    const r = l.resumen as unknown as Resumen;
+    const [m, destinos] = await Promise.all([this.maestros(), this.destinosDe(l.lotes.map((x) => x.ordenBeneficio.id))]);
+    const prov = m.proveedor(l.proveedor);
+    const animal: Record<string, { finca: string | null; tipo: string }> = {};
+    for (const x of l.lotes) {
+      const pie = new Map(x.ordenBeneficio.animales.filter((a) => a.ordenSequence != null).map((a) => [a.ordenSequence as number, a]));
+      for (const e of x.ordenBeneficio.eventos) {
+        const p = pie.get(e.sequence);
+        const finca = p?.procedencia?.trim() || null;
+        const maestra = finca ? m.procedencia(finca) : undefined;
+        animal[e.id] = { finca: finca && maestra?.rspp ? `${maestra.rspp} - ${maestra.concepto}` : finca, tipo: (e.canalAnimalTipo ?? p?.tipoAnimal ?? 'SIN TIPO').toUpperCase() };
+      }
+    }
+    const codigo = codigoDe(l);
+    const tarifas = tarifasDe(l);
+    return {
+      archivo: `CANAL ${codigo}.xlsx`,
+      parametros: { AQ6: tarifas.sacrificioAnimal, AW6: tarifas.retomaAnimal, AY6: tarifas.pielKg, BA6: tarifas.grasaPrecioKg },
+      filas: filasHojaCanal({
+        lote: codigo.replace(/^LI-/, ''),
+        proveedor: prov?.nit ? `${prov.nit} - ${prov.concepto}` : l.proveedor,
+        nitProveedor: l.nitProveedor ?? prov?.nit ?? null,
+        facturaProveedor: l.facturaProveedor,
+        nitFlete: l.nitFlete,
+        nitComisionista: l.nitComisionista,
+        tarifas,
+        lotes: r.lotes,
+        animal,
+        destinos,
+      }),
+    };
   }
 
   // ───────────────────────── Estados ─────────────────────────
@@ -681,4 +796,65 @@ export class LiquidacionesService {
     await this.prisma.liquidacionGanadoConfig.upsert({ where: { plantId: ctx.plantId }, create: { plantId: ctx.plantId, ...data }, update: data });
     return this.verConfig(ctx);
   }
+
+  // ─────────────── Configuración por proveedor (sobre el estándar) ───────────────
+
+  /** Lo que un proveedor tiene distinto del estándar (null = usa el estándar). */
+  private propiosDe(p: Prisma.LiquidacionGanadoProveedorGetPayload<object> | null) {
+    return {
+      baseDefecto: p?.baseDefecto && (BASES as readonly string[]).includes(p.baseDefecto) ? (p.baseDefecto as BaseCompra) : null,
+      ...(Object.fromEntries(TARIFAS.map((k) => [k, num(p?.[k])])) as Record<(typeof TARIFAS)[number], number | null>),
+    };
+  }
+
+  /** Configuración con la que se liquida a un proveedor: el estándar con lo que se le cambió a él. */
+  private async configProveedor(plantId: string, proveedor: string) {
+    const [cfg, fila] = await Promise.all([this.leerConfig(plantId), this.prisma.liquidacionGanadoProveedor.findUnique({ where: { plantId_clave: { plantId, clave: normalizar(proveedor) } } })]);
+    const propios = this.propiosDe(fila);
+    return {
+      ...cfg,
+      baseDefecto: propios.baseDefecto ?? cfg.baseDefecto,
+      ...(Object.fromEntries(TARIFAS.map((k) => [k, propios[k] ?? cfg[k]])) as Record<(typeof TARIFAS)[number], number>),
+    };
+  }
+
+  /** Proveedores con configuración propia (para marcar sus tarjetas). */
+  async configProveedores(ctx: AuthContext) {
+    await this.permiso(ctx);
+    const filas = await this.prisma.liquidacionGanadoProveedor.findMany({ where: { plantId: ctx.plantId }, orderBy: { nombre: 'asc' } });
+    return filas.map((f) => ({ clave: f.clave, nombre: f.nombre, ...this.propiosDe(f), actualizadaAt: f.updatedAt.toISOString() }));
+  }
+
+  async verConfigProveedor(ctx: AuthContext, proveedor: string) {
+    await this.permiso(ctx);
+    if (!proveedor?.trim()) throw new BadRequestException('Indica el proveedor.');
+    const [estandar, fila] = await Promise.all([this.leerConfig(ctx.plantId), this.prisma.liquidacionGanadoProveedor.findUnique({ where: { plantId_clave: { plantId: ctx.plantId, clave: normalizar(proveedor) } } })]);
+    const efectivo = await this.configProveedor(ctx.plantId, proveedor);
+    return {
+      proveedor: fila?.nombre ?? proveedor.trim(),
+      estandar: { baseDefecto: estandar.baseDefecto, ...tarifasEstandar(estandar) },
+      propios: this.propiosDe(fila),
+      efectivo: { baseDefecto: efectivo.baseDefecto, ...tarifasEstandar(efectivo) },
+      actualizadaAt: fila?.updatedAt.toISOString() ?? null,
+    };
+  }
+
+  /** Guarda lo propio del proveedor; lo que llegue en null vuelve al estándar. Sin nada propio, se borra. */
+  async guardarConfigProveedor(ctx: AuthContext, dto: ConfigProveedorDto) {
+    await this.permiso(ctx, 'editar');
+    const clave = normalizar(dto.proveedor);
+    if (!clave) throw new BadRequestException('Indica el proveedor.');
+    const data = {
+      nombre: dto.proveedor.trim().replace(/\s+/g, ' '),
+      baseDefecto: dto.baseDefecto ?? null,
+      ...Object.fromEntries(TARIFAS.map((k) => [k, dto[k] ?? null])),
+      updatedById: ctx.userId,
+    };
+    const vacio = data.baseDefecto == null && TARIFAS.every((k) => dto[k] == null);
+    if (vacio) await this.prisma.liquidacionGanadoProveedor.deleteMany({ where: { plantId: ctx.plantId, clave } });
+    else await this.prisma.liquidacionGanadoProveedor.upsert({ where: { plantId_clave: { plantId: ctx.plantId, clave } }, create: { plantId: ctx.plantId, clave, ...data }, update: data });
+    return this.verConfigProveedor(ctx, dto.proveedor);
+  }
 }
+
+const tarifasEstandar = (c: Record<(typeof TARIFAS)[number], number>) => Object.fromEntries(TARIFAS.map((k) => [k, c[k]])) as Record<(typeof TARIFAS)[number], number>;

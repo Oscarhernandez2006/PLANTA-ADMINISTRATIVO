@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, CloudUpload, History, LoaderCircle, Lock, Minus, Pencil, Plus, ReceiptText, RotateCcw, SlidersHorizontal, Snowflake, Trash2, Truck, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, CircleAlert, CircleCheck, CloudUpload, FileSpreadsheet, History, LoaderCircle, Lock, Minus, Pencil, Plus, ReceiptText, RotateCcw, SlidersHorizontal, Snowflake, Trash2, Truck, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -10,8 +10,9 @@ import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { botonIcono } from '@/features/ordenes-beneficio/campos';
 import { aplicanGastos, BASES, calcularLote, calcularTotales, NOMBRE_BASE, type BaseCompra, type LoteCalculado, type Tarifas, type TotalesLiquidacion } from './calculo';
 import { NumeroInput } from './NumeroInput';
-import { ESTADOS, fmtKg, fmtNum, fmtPct, fmtPesos, RUTA_LIQUIDACIONES, useAccionesLiquidacion, useBandeja, useConfigLiquidacion, useEliminarLiquidacion, useLiquidacion, type CambiosLiquidacion, type Liquidacion, type LoteVista } from './api';
+import { ESTADOS, fmtKg, fmtNum, fmtPct, fmtPesos, RUTA_LIQUIDACIONES, useAccionesLiquidacion, useBandeja, useConfigProveedor, useEliminarLiquidacion, useLiquidacion, type CambiosLiquidacion, type Destino, type Liquidacion, type LoteVista } from './api';
 import { EstadoChip } from './LiquidacionesPage';
+import { descargarHojaCanal } from './hoja-canal-excel';
 
 /* 08C. Liquidaciones → LI-…: el espacio para liquidar (2.0). A la izquierda una tarjeta por orden
  * con lo que se digita (cómo se compró, peso en finca, precio por kg y gastos), sin tablas anchas;
@@ -43,7 +44,17 @@ interface Borrador {
   lotes: Record<string, LoteBorrador>;
   aceptaFrioEstimado: boolean;
   observaciones: string;
+  datos: Record<DatoSiesa, string>;
 }
+
+/** Datos para SIESA de la hoja CANAL: se pueden completar también ya liquidada (no cambian el costo). */
+const DATOS_SIESA = [
+  ['facturaProveedor', 'Factura del proveedor', 'P. EJ. PRG-327'],
+  ['nitProveedor', 'NIT del proveedor (SIESA)', ''],
+  ['nitFlete', 'NIT del flete', 'Transportador'],
+  ['nitComisionista', 'NIT del comisionista', 'Si hubo comisión'],
+] as const;
+type DatoSiesa = (typeof DATOS_SIESA)[number][0];
 
 const fmtFechaHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso)).replace('.', '');
 const fmtDia = (fecha: string) => {
@@ -59,12 +70,15 @@ function borradorDe(l: Liquidacion): Borrador {
     lotes: Object.fromEntries(l.lotes.map((x) => [x.id, { base: x.base, pesoFincaKg: x.calculo.pesoFincaKg, precioKg: x.calculo.precioKg, flete: x.flete || null, comision: x.comision || null, otros: x.otros || null }])),
     aceptaFrioEstimado: l.aceptaFrioEstimado,
     observaciones: l.observaciones ?? '',
+    datos: Object.fromEntries(DATOS_SIESA.map(([k]) => [k, l.datosSiesa[k] ?? ''])) as Record<DatoSiesa, string>,
   };
 }
 
 /** Lo que cambió del borrador frente a lo guardado (para el autoguardado). */
-function cambiosDe(l: Liquidacion, b: Borrador): CambiosLiquidacion | null {
+function cambiosDe(l: Liquidacion, b: Borrador, soloDatos = false): CambiosLiquidacion | null {
   const c: CambiosLiquidacion = {};
+  for (const [k] of DATOS_SIESA) if ((b.datos[k].trim() || null) !== l.datosSiesa[k]) c[k] = b.datos[k].trim() || null;
+  if (soloDatos) return Object.keys(c).length ? c : null;
   const tarifas: Partial<Tarifas> = {};
   for (const k of TARIFAS) if ((b.tarifas[k] ?? 0) !== l.tarifas[k]) tarifas[k] = b.tarifas[k] ?? 0;
   if (Object.keys(tarifas).length) c.tarifas = tarifas;
@@ -110,7 +124,8 @@ export function LiquidacionPage() {
 
   const pendiente = l?.estado === 'pendiente';
   const editable = !!pendiente && puede('editar');
-  const cambios = useMemo(() => (l && b && editable ? cambiosDe(l, b) : null), [l, b, editable]);
+  const editableDatos = (pendiente || l?.estado === 'liquidado') && puede('editar');
+  const cambios = useMemo(() => (l && b && editableDatos ? cambiosDe(l, b, !editable) : null), [l, b, editable, editableDatos]);
   const cambiosRef = useRef(cambios);
   cambiosRef.current = cambios;
   const guardando = acciones.editar.isPending;
@@ -172,7 +187,6 @@ export function LiquidacionPage() {
 
   const t = vista.totales;
   const setLote = (loteId: string, cambio: Partial<LoteBorrador>) => setB((p) => (p ? { ...p, lotes: { ...p.lotes, [loteId]: { ...p.lotes[loteId], ...cambio } } } : p));
-  const aTodas = (cambio: Partial<LoteBorrador>) => setB((p) => (p ? { ...p, lotes: Object.fromEntries(Object.entries(p.lotes).map(([k, v]) => [k, { ...v, ...cambio }])) } : p));
   const ocupado = guardando || acciones.liquidar.isPending || acciones.quitar.isPending;
   const ejecutar = async (fn: () => Promise<unknown>, ok: string, porDefecto: string) => {
     try {
@@ -223,7 +237,7 @@ export function LiquidacionPage() {
           onConfirmar={() => ejecutar(() => acciones.liquidar.mutateAsync(), `¡${l.codigo} liquidada!`, 'No se pudo liquidar.')}
         />
       )}
-      {dialogo === 'tarifas' && <TarifasPanel b={b} editable={editable} onCambiar={(tarifas) => setB((p) => (p ? { ...p, tarifas } : p))} onCerrar={() => setDialogo(null)} n={t.n} />}
+      {dialogo === 'tarifas' && <TarifasPanel proveedor={l.proveedor} b={b} editable={editable} onCambiar={(tarifas) => setB((p) => (p ? { ...p, tarifas } : p))} onCerrar={() => setDialogo(null)} n={t.n} />}
 
       {/* Encabezado */}
       <header className="flex flex-wrap items-center gap-x-3 gap-y-3">
@@ -238,7 +252,7 @@ export function LiquidacionPage() {
           </h1>
           <p className="truncate text-sm font-medium text-foreground/80">{l.proveedor}</p>
         </div>
-        {pendiente && <EstadoGuardado guardando={guardando} pendientes={!!cambios} error={errorGuardar} onReintentar={() => setErrorGuardar(null)} />}
+        {editableDatos && <EstadoGuardado guardando={guardando} pendientes={!!cambios} error={errorGuardar} onReintentar={() => setErrorGuardar(null)} />}
         <div className="flex flex-wrap gap-2">
           {editable && (
             <Button type="button" variant="outline" onClick={() => setDialogo('agregar')} disabled={ocupado}>
@@ -276,10 +290,30 @@ export function LiquidacionPage() {
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_23rem]">
         {/* Órdenes */}
         <div className="flex min-w-0 flex-col gap-4">
-          {editable && vista.lotes.length > 1 && <AplicarATodas onBase={(base) => aTodas({ base })} onPrecio={(precioKg) => aTodas({ precioKg })} />}
           {vista.lotes.map((x, i) => (
             <TarjetaLote key={x.id} x={x} d={b.lotes[x.id]} indice={i + 1} editable={editable} pendiente={pendiente} ultimoPrecio={l.ultimoPrecio} onCambiar={(c) => setLote(x.id, c)} onQuitar={editable && vista.lotes.length > 1 ? () => void ejecutar(() => acciones.quitar.mutateAsync(x.id), `OB${x.reference} volvió a Por liquidar.`, 'No se pudo quitar la orden.').then((e) => e && setAviso(e)) : undefined} ocupado={ocupado} />
           ))}
+          <Card className="p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="flex-1 text-sm font-semibold">Datos para SIESA</h2>
+              <span className="text-xs text-muted-foreground">Van en el Excel CANAL; se pueden completar también ya liquidada.</span>
+            </div>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {DATOS_SIESA.map(([k, label, ayuda]) => (
+                <div key={k}>
+                  <label htmlFor={`lq-${k}`} className="mb-1 block text-xs font-semibold text-muted-foreground">
+                    {label}
+                  </label>
+                  {editableDatos ? (
+                    <Input id={`lq-${k}`} data-campo value={b.datos[k]} maxLength={k === 'facturaProveedor' ? 40 : 20} placeholder={k === 'nitProveedor' ? (l.datosSiesa.nitProveedorMaestro ?? 'NIT') : ayuda} onChange={(e) => setB({ ...b, datos: { ...b.datos, [k]: e.target.value.toUpperCase() } })} className="h-10 font-medium" />
+                  ) : (
+                    <p className="flex h-10 items-center rounded-lg bg-muted/40 px-3 text-sm font-medium">{l.datosSiesa[k] ?? (k === 'nitProveedor' ? l.datosSiesa.nitProveedorMaestro : null) ?? '—'}</p>
+                  )}
+                  {k === 'nitProveedor' && l.datosSiesa.nitProveedorMaestro && <p className="mt-1 text-[11px] text-muted-foreground">Si se deja vacío va {l.datosSiesa.nitProveedorMaestro}, el del maestro de proveedores.</p>}
+                </div>
+              ))}
+            </div>
+          </Card>
           <Card className="p-4">
             <label htmlFor="lq-obs" className="text-xs font-semibold text-muted-foreground">
               Observaciones
@@ -324,7 +358,7 @@ export function LiquidacionPage() {
             </button>
           ))}
         </div>
-        {pestana === 'canales' ? <Canales lotes={vista.lotes} /> : pestana === 'indicadores' ? <Indicadores t={t} /> : <Bitacora l={l} />}
+        {pestana === 'canales' ? <Canales lotes={vista.lotes} destinos={l.destinos} /> : pestana === 'indicadores' ? <Indicadores t={t} /> : <Bitacora l={l} />}
       </Card>
     </div>
   );
@@ -370,30 +404,6 @@ function Pasos({ l }: { l: Liquidacion }) {
 }
 
 /* ───────────────────────── Órdenes ───────────────────────── */
-
-function AplicarATodas({ onBase, onPrecio }: { onBase: (b: BaseCompra) => void; onPrecio: (p: number) => void }) {
-  const [precio, setPrecio] = useState<number | null>(null);
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-2xl border border-dashed border-primary/40 bg-primary/5 px-4 py-3">
-      <span className="text-xs font-semibold text-primary">Para todas las órdenes</span>
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-xs text-muted-foreground">Comprado en</span>
-        {BASES.map((base) => (
-          <button key={base} type="button" onClick={() => onBase(base)} className="rounded-full border border-border bg-card px-2.5 py-1 text-xs font-medium hover:border-primary hover:text-primary">
-            {NOMBRE_BASE[base].replace('Peso en ', '').replace('Canal ', 'canal ')}
-          </button>
-        ))}
-      </div>
-      <div className="flex items-center gap-1.5">
-        <span className="text-xs text-muted-foreground">Precio</span>
-        <NumeroInput value={precio} onChange={setPrecio} prefijo="$" className="w-32" aria-label="Precio por kg para todas" placeholder="por kg" data-campo={undefined} />
-        <Button type="button" size="sm" variant="outline" disabled={!precio} onClick={() => precio && onPrecio(precio)}>
-          Aplicar
-        </Button>
-      </div>
-    </div>
-  );
-}
 
 function TarjetaLote({ x, d, indice, editable, pendiente, ultimoPrecio, onCambiar, onQuitar, ocupado }: { x: LoteVista; d: LoteBorrador | undefined; indice: number; editable: boolean; pendiente: boolean; ultimoPrecio: Liquidacion['ultimoPrecio']; onCambiar: (c: Partial<LoteBorrador>) => void; onQuitar?: () => void; ocupado: boolean }) {
   const c = x.calculo;
@@ -664,6 +674,7 @@ function Comprobante({ l, t, lotes, b, editable, puedeLiquidar, ocupado, onAcept
                   <CloudUpload className="size-5" /> Cargar a SIESA
                 </Button>
               )}
+              <BotonExcelCanal id={l.id} />
               {onReabrir && (
                 <Button type="button" variant="outline" onClick={onReabrir} className="w-full">
                   <RotateCcw /> Reabrir para corregir
@@ -674,6 +685,28 @@ function Comprobante({ l, t, lotes, b, editable, puedeLiquidar, ocupado, onAcept
         </div>
       </div>
     </aside>
+  );
+}
+
+/** Descarga la hoja CANAL (Excel de costos que lee el software que sube a SIESA). */
+function BotonExcelCanal({ id }: { id: string }) {
+  const [estado, setEstado] = useState<{ cargando: boolean; error: string | null }>({ cargando: false, error: null });
+  const descargar = async () => {
+    setEstado({ cargando: true, error: null });
+    try {
+      await descargarHojaCanal(id);
+      setEstado({ cargando: false, error: null });
+    } catch (err) {
+      setEstado({ cargando: false, error: mensajeError(err, 'No se pudo generar el Excel.') });
+    }
+  };
+  return (
+    <>
+      <Button type="button" variant="outline" onClick={() => void descargar()} disabled={estado.cargando} className="w-full">
+        {estado.cargando ? <LoaderCircle className="animate-spin" /> : <FileSpreadsheet />} Descargar Excel CANAL
+      </Button>
+      {estado.error && <p className="text-xs font-medium text-destructive">{estado.error}</p>}
+    </>
   );
 }
 
@@ -722,8 +755,8 @@ function Chequeo({ ok, texto }: { ok: boolean; texto: string }) {
 }
 
 /** Panel lateral con las tarifas de la liquidación (se guardan solas). */
-function TarifasPanel({ b, editable, n, onCambiar, onCerrar }: { b: Borrador; editable: boolean; n: number; onCambiar: (t: Tarifas) => void; onCerrar: () => void }) {
-  const { data: cfg } = useConfigLiquidacion();
+function TarifasPanel({ proveedor, b, editable, n, onCambiar, onCerrar }: { proveedor: string; b: Borrador; editable: boolean; n: number; onCambiar: (t: Tarifas) => void; onCerrar: () => void }) {
+  const cfg = useConfigProveedor(proveedor).data?.efectivo;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onCerrar();
     document.addEventListener('keydown', onKey);
@@ -752,7 +785,7 @@ function TarifasPanel({ b, editable, n, onCambiar, onCerrar }: { b: Borrador; ed
         {editable && cfg && (
           <div className="border-t border-border p-4">
             <Button type="button" variant="outline" className="w-full" disabled={!distintas} onClick={() => onCambiar(Object.fromEntries(TARIFAS.map((k) => [k, cfg[k]])) as unknown as Tarifas)}>
-              <RotateCcw /> {distintas ? 'Volver a las tarifas de la configuración' : 'Son las tarifas de la configuración'}
+              <RotateCcw /> {distintas ? 'Volver a las tarifas del proveedor' : 'Son las tarifas del proveedor'}
             </Button>
           </div>
         )}
@@ -763,15 +796,64 @@ function TarifasPanel({ b, editable, n, onCambiar, onCerrar }: { b: Borrador; ed
 
 /* ───────────────────────── Detalle (pestañas) ───────────────────────── */
 
-function Canales({ lotes }: { lotes: LoteVista[] }) {
+const DESTINO: Record<Destino['tipo'], { label: string }> = {
+  desposte: { label: 'Desposte' },
+  frio: { label: 'Despacho frío' },
+  caliente: { label: 'Despacho caliente' },
+  posta: { label: 'Despacho posta' },
+  inventario: { label: 'En inventario' },
+};
+const MEDIA: Record<string, string> = { cizq: '½ izq.', cder: '½ der.' };
+
+/** Detalle del destino: la OP del desposte, el cliente (y tienda) del despacho o la bodega. */
+const detalleDestino = (d: Destino) =>
+  d.tipo === 'desposte' ? `${d.documento}${d.ops.length ? ` - ${d.ops.join(', ')}` : ''}${d.cliente ? ` · ${d.cliente}` : ''}` : d.tipo === 'inventario' ? d.bodega || d.cliente || 'Sin ubicar' : [d.documento, d.cliente, d.tienda].filter(Boolean).join(' · ');
+
+/** Destinos de un animal agrupados: si las dos medias van al mismo lugar se muestra una sola vez. */
+function gruposDestino(destinos: Destino[] | undefined) {
+  const grupos = new Map<string, { d: Destino; piezas: string[] }>();
+  for (const d of destinos ?? []) {
+    const k = `${d.tipo}|${detalleDestino(d)}`;
+    if (!grupos.has(k)) grupos.set(k, { d, piezas: [] });
+    grupos.get(k)!.piezas.push(d.pieza);
+  }
+  return [...grupos.values()];
+}
+
+/** Columna Destino (qué se hizo) u Orden (a dónde: OP, despacho, bodega), una línea por grupo de medias. */
+function CeldaDestino({ destinos, campo }: { destinos?: Destino[]; campo: 'destino' | 'orden' }) {
+  const grupos = gruposDestino(destinos);
+  if (!grupos.length) return <span className="text-muted-foreground">—</span>;
+  const varios = grupos.length > 1;
+  return (
+    <div className="flex min-w-0 flex-col">
+      {grupos.map(({ d, piezas }) => {
+        const titulo = `${DESTINO[d.tipo].label}${d.documento ? ` · ${d.documento}` : ''}${d.ops.length ? ` → ${d.ops.join(', ')}` : ''}${d.cliente ? ` · ${d.cliente}` : ''}${d.tienda ? ` · ${d.tienda}` : ''}${d.bodega ? ` · ${d.bodega}` : ''}`;
+        return (
+          <span key={`${d.tipo}${piezas.join()}`} className="truncate text-xs" title={titulo}>
+            {campo === 'destino' ? (
+              <>
+                {varios && <span className="mr-1 font-semibold text-muted-foreground">{piezas.map((p) => MEDIA[p] ?? p).join(' ')}</span>}
+                {DESTINO[d.tipo].label}
+              </>
+            ) : (
+              detalleDestino(d)
+            )}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+function Canales({ lotes, destinos }: { lotes: LoteVista[]; destinos: Record<string, Destino[]> }) {
   return (
     <div className="scrollbar-app max-h-[36rem] overflow-y-auto">
-      <table className="w-full text-sm">
+      <table className="w-full table-fixed text-sm">
         <thead className="sticky top-0 z-10 bg-card text-left text-xs text-muted-foreground shadow-[0_1px_0_var(--color-border)]">
           <tr className="[&>th]:px-2 [&>th]:py-2.5 [&>th]:font-semibold [&>th]:whitespace-nowrap sm:[&>th]:px-3">
-            <th>Turno</th>
-            <th>Código</th>
-            <th className="hidden md:table-cell">Tipo</th>
+            <th className="w-14">Turno</th>
+            <th className="w-24">Código</th>
+            <th className="hidden w-20 md:table-cell">Tipo</th>
             <th className="hidden text-right sm:table-cell">Pie kg</th>
             <th className="text-right">Caliente kg</th>
             <th className="hidden text-right sm:table-cell">
@@ -782,13 +864,17 @@ function Canales({ lotes }: { lotes: LoteVista[] }) {
             <th className="text-right">Costo canal</th>
             <th className="hidden text-right lg:table-cell">$/kg caliente</th>
             <th className="hidden text-right xl:table-cell">$/kg frío</th>
+            <th className="w-[8%] pl-5!">Destino</th>
+            <th className="w-[23%]">Orden</th>
           </tr>
         </thead>
         {lotes.map((x) => (
           <tbody key={x.id} className="divide-y divide-border/70">
-            <tr className="bg-muted/40 text-xs font-semibold">
-              <td colSpan={11} className="px-3 py-1.5">
-                OB{x.reference} · {x.calculo.n} animales · {fmtPesos(x.calculo.costo)}
+            <tr className="bg-muted/40 text-xs">
+              <td colSpan={13} className="px-3 py-1.5">
+                <span className="font-semibold">
+                  OB{x.reference} · {x.calculo.n} animales · {fmtPesos(x.calculo.costo)}
+                </span>
               </td>
             </tr>
             {x.calculo.animales.map((a) => (
@@ -809,6 +895,12 @@ function Canales({ lotes }: { lotes: LoteVista[] }) {
                 <td className="text-right font-semibold">{fmtPesos(a.costoCanal)}</td>
                 <td className="hidden text-right lg:table-cell">{fmtPesos(a.costoKgCaliente)}</td>
                 <td className="hidden text-right xl:table-cell">{fmtPesos(a.costoKgFrio)}</td>
+                <td className="pl-5!">
+                  <CeldaDestino destinos={destinos[a.id]} campo="destino" />
+                </td>
+                <td>
+                  <CeldaDestino destinos={destinos[a.id]} campo="orden" />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -817,7 +909,6 @@ function Canales({ lotes }: { lotes: LoteVista[] }) {
     </div>
   );
 }
-
 function Indicadores({ t }: { t: TotalesLiquidacion }) {
   const bruto = (t.compra ?? 0) + t.gastos;
   return (
