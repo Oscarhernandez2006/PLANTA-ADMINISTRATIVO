@@ -2557,6 +2557,11 @@ model LiquidacionGanado {
   viscerasAnimal     Decimal                 @map("visceras_animal") @db.Decimal(14, 2)
   aceptaFrioEstimado Boolean                 @default(false) @map("acepta_frio_estimado")
   observaciones      String?
+  // Datos para SIESA de la hoja CANAL: factura del proveedor y NITs (proveedor, flete, comisionista).
+  facturaProveedor   String?                 @map("factura_proveedor")
+  nitProveedor       String?                 @map("nit_proveedor")
+  nitFlete           String?                 @map("nit_flete")
+  nitComisionista    String?                 @map("nit_comisionista")
   // Resultado congelado al liquidar (lo que se envía a SIESA y se muestra después).
   resumen            Json?
   liquidadaAt        DateTime?               @map("liquidada_at") @db.Timestamptz(6)
@@ -2640,4 +2645,26 @@ model LiquidacionGanadoConfig {
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   @@map("liquidacion_ganado_config")
+}
+
+// Tarifas y base de compra propias de un proveedor en Liquidaciones. clave es el nombre del
+// proveedor normalizado (sin tildes, mayúsculas, espacios simples); los campos en null usan el
+// estándar de LiquidacionGanadoConfig.
+model LiquidacionGanadoProveedor {
+  id               String   @id @default(uuid()) @db.Uuid
+  plantId          String   @map("plant_id") @db.Uuid
+  clave            String
+  nombre           String
+  baseDefecto      String?  @map("base_defecto")
+  sacrificioAnimal Decimal? @map("sacrificio_animal") @db.Decimal(14, 2)
+  retomaAnimal     Decimal? @map("retoma_animal") @db.Decimal(14, 2)
+  pielKg           Decimal? @map("piel_kg") @db.Decimal(14, 2)
+  grasaKgAnimal    Decimal? @map("grasa_kg_animal") @db.Decimal(10, 2)
+  grasaPrecioKg    Decimal? @map("grasa_precio_kg") @db.Decimal(14, 2)
+  viscerasAnimal   Decimal? @map("visceras_animal") @db.Decimal(14, 2)
+  updatedById      String?  @map("updated_by") @db.Uuid
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([plantId, clave])
+  @@map("liquidacion_ganado_proveedor")
 }

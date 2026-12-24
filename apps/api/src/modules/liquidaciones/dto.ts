@@ -69,6 +69,12 @@ export class EditarLiquidacionDto {
   @IsString()
   @MaxLength(500)
   observaciones?: string | null;
+
+  // Datos para SIESA de la hoja CANAL (se pueden completar también ya liquidada).
+  @IsOptional() @IsString() @MaxLength(40) facturaProveedor?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) nitProveedor?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) nitFlete?: string | null;
+  @IsOptional() @IsString() @MaxLength(20) nitComisionista?: string | null;
 }
 
 export class MotivoDto {
@@ -100,4 +106,16 @@ export class ConfigDto extends TarifasDto {
   baseDefecto?: BaseCompra;
 
   @IsOptional() @Type(() => Number) @IsNumber({}, dinero) @Min(0) @Max(20) mermaFrioPct?: number;
+}
+
+/** Tarifas y base propias de un proveedor; null (o vacío) = usar el estándar. */
+export class ConfigProveedorDto extends TarifasDto {
+  @IsString()
+  @MinLength(2, { message: 'Indica el proveedor.' })
+  @MaxLength(200)
+  proveedor!: string;
+
+  @IsOptional()
+  @IsIn(BASES as unknown as string[], { message: 'Base de compra no válida.' })
+  baseDefecto?: BaseCompra | null;
 }
