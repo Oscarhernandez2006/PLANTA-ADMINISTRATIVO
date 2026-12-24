@@ -398,7 +398,7 @@ export class InformesService {
       canastilla: f.canastilla == null ? null : num(f.canastilla),
       canastillaCodigo: f.canastilla_codigo ? String(f.canastilla_codigo) : null,
       canastillaCerrada: !!f.canastilla_cerrada,
-    }));
+    })).sort((a, b) => a.producto.localeCompare(b.producto, 'es', { sensitivity: 'base', numeric: true }));
     const porProducto = new Map<string, { codigo: string; producto: string; unds: number; kg: number }>();
     for (const e of etiquetas) {
       const p = porProducto.get(e.productoCodigo) ?? { codigo: e.productoCodigo, producto: e.producto, unds: 0, kg: 0 };
