@@ -179,7 +179,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
   if (cambiaTipo) previsto.push({ texto: `La OC${o.numero}${otPropia ? '' : ` y la OT${o.numeroTraslado}`} pasan a ${proceso}: la OT sale en ${moduloTraslado(proceso)}.` });
   if (alinearOT && !cambiaTipo && !otPropia) previsto.push({ texto: `La OT${o.numeroTraslado} pasa a ${proceso} (el tipo de la OC): sale en ${moduloTraslado(proceso)}.` });
   if (otPropia) previsto.push({ texto: `La OC${o.numero} sale de la OT${o.numeroTraslado} (compartida) y se le abre la OT${o.siguientes.traslado} propia, vacía y activa, en ${moduloTraslado(proceso)}.`, grave: true });
-  if (cambiaOT) previsto.push({ texto: otEstado === 'activo' ? `Se activa la OT${o.numeroTraslado}: vuelve a salir en ${moduloTraslado(proceso)} para agregar productos; la OC deja de verse en Rotulado hasta que se cierre.` : otEstado === 'facturado' ? `Se cierra la OT${o.numeroTraslado}: la OC aparece en Rotulado Acondicionamiento.` : `Se inactiva la OT${o.numeroTraslado}: no sale en ${moduloTraslado(proceso)} ni su OC en Rotulado.` });
+  if (cambiaOT) previsto.push({ texto: otEstado === 'activo' ? `Se activa la OT${o.numeroTraslado}: vuelve a salir en ${moduloTraslado(proceso)} para agregar o quitar productos; la OC deja de verse en Rotulado hasta que se cierre.` : otEstado === 'facturado' ? `Se cierra la OT${o.numeroTraslado}: la OC aparece en Rotulado Acondicionamiento.` : `Se inactiva la OT${o.numeroTraslado}: no sale en ${moduloTraslado(proceso)} ni su OC en Rotulado.` });
   if (cambiaOD) previsto.push({ texto: otAbierta ? `Se reabre la OD${o.numeroTraslado}: Canal Fría puede volver a pistolear o quitar canales.` : `Se cierra la OD${o.numeroTraslado}: sus canales quedan fijas.` });
   const requiereConfirmacion = previsto.some((p) => p.grave);
   const [confirmadoLocal, setConfirmadoLocal] = useState(false);
@@ -415,7 +415,7 @@ function Formulario({ o }: { o: OrdenParaEditar }) {
             {resumenMov ? (
               <p>
                 La orden tiene movimientos ({resumenMov}): el servicio y {o.servicio === 'desposte' ? 'la orden de despacho' : 'el cliente'} ya no se cambian.
-                {o.servicio === 'acondicionamiento' && o.otItems > 0 && ' La OT se puede reabrir solo para agregar productos; los ya trasladados no se pueden quitar.'}
+                {o.servicio === 'acondicionamiento' && o.otItems > 0 && ' La OT se puede reabrir para agregar o quitar productos; los que se quiten regresan al inventario.'}
               </p>
             ) : (
               <p>Sin movimientos: se puede cambiar el servicio{o.servicio === 'desposte' ? ', la orden de despacho' : ', el cliente'}, las fechas y el estado, o anular la orden.</p>
