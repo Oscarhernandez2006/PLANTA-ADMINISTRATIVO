@@ -6,6 +6,7 @@ import { asegurarModulo } from '../../common/auth/modulos';
 import { asegurarAccion } from '../../common/auth/acciones';
 import { verificarPinSupervisor } from '../../common/auth/supervisor-pin';
 import { plantDateOnly, plantToday } from '../../common/plant-date';
+import { anotarOP } from '../../common/op-bitacora';
 import type { CrearGuiaTransporteDto } from './dto/despacho.dto';
 import { codigoGuia, codigoRemision, MODULO_DESPACHO_LISTAR, nombreTienda } from './ordenes-despacho.service';
 
@@ -242,11 +243,13 @@ export class GuiasTransporteService {
     await asegurarAccion(this.prisma, ctx, MODULO_GUIAS_TRANSPORTE, 'eliminar');
     const g = await this.una(ctx, id);
     await verificarPinSupervisor(this.prisma, ctx.plantId, pin);
-    await this.prisma.$transaction([
-      this.prisma.canalDispatchOrder.updateMany({ where: { guiaTransporteId: id }, data: { guiaTransporteId: null } }),
-      this.prisma.picking.updateMany({ where: { guiaTransporteId: id }, data: { guiaTransporteId: null } }),
-      this.prisma.guiaTransporte.update({ where: { id }, data: { deletedAt: new Date() } }),
-    ]);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.canalDispatchOrder.updateMany({ where: { guiaTransporteId: id }, data: { guiaTransporteId: null } });
+      await tx.picking.updateMany({ where: { guiaTransporteId: id }, data: { guiaTransporteId: null } });
+      await tx.guiaTransporte.update({ where: { id }, data: { deletedAt: new Date() } });
+      // La orden queda sin guía: su bitácora guarda cuál tenía para poder consultarla después.
+      for (const o of g.ordenes) await anotarOP(tx, 'despacho', o.id, ctx.userId, 'guia_eliminada', `Se eliminó la guía de transporte ${g.codigo} (placa ${g.placa}, conductor ${g.conductor}) que tenía la DC${o.dc}.`);
+    });
     return { ok: true, codigo: g.codigo, ordenes: g.ordenes.map((o) => `DC${o.dc}`) };
   }
 
