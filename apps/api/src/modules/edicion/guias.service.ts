@@ -247,7 +247,7 @@ export class GuiasService {
   async editar(ctx: AuthContext, id: string, dto: EditarGuiaDto) {
     await asegurarModulo(this.prisma, ctx, MODULO_EDITAR_GUIA);
     return this.prisma.$transaction(async (tx) => {
-      const g = await tx.pesoCamion.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, guia: true, cliente: true, procedencia: true, proveedor: true, placa: true, conductor: true, cantidad: true, referenciaLote: true, pieStatus: true, observaciones: true, guiaExpedicion: true, guiaVence: true } });
+      const g = await tx.pesoCamion.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true, guia: true, cliente: true, procedencia: true, proveedor: true, placa: true, conductor: true, cantidad: true, netoKg: true, pesoPromedioKg: true, referenciaLote: true, pieStatus: true, observaciones: true, guiaExpedicion: true, guiaVence: true } });
       if (!g) throw new NotFoundException('La guía no existe.');
       const cliente = dto.cliente?.trim();
       const procedencia = dto.procedencia?.trim();
@@ -289,6 +289,14 @@ export class GuiasService {
       if (dto.cantidad !== undefined && dto.cantidad !== g.cantidad) {
         data.cantidad = dto.cantidad;
         cambios.push(`animales declarados ${g.cantidad ?? '—'} → ${dto.cantidad ?? '—'}`);
+        // El promedio de la báscula camionera es neto ÷ animales declarados: se recalcula con la nueva cantidad.
+        const neto = g.netoKg == null ? null : Number(g.netoKg);
+        const promedio = neto != null && neto > 0 && dto.cantidad ? Math.round((neto / dto.cantidad) * 100) / 100 : null;
+        const antes = g.pesoPromedioKg == null ? null : Number(g.pesoPromedioKg);
+        if (promedio !== antes) {
+          data.pesoPromedioKg = promedio;
+          cambios.push(`promedio ${antes ?? '—'} → ${promedio ?? '—'} kg`);
+        }
       }
       if (dto.referenciaLote !== undefined) {
         const v = dto.referenciaLote?.trim() || null;
