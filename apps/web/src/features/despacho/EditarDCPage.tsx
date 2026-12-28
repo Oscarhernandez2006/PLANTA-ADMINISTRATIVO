@@ -35,6 +35,8 @@ const ACCION: Record<string, { texto: string; clase: string }> = {
   arrume: { texto: 'Arrume', clase: 'bg-violet-100 text-violet-800' },
   cerrada: { texto: 'Alistada', clase: 'bg-emerald-100 text-emerald-800' },
   guia: { texto: 'Guía', clase: 'bg-amber-100 text-amber-900' },
+  guia_eliminada: { texto: 'Guía eliminada', clase: 'bg-red-100 text-red-800' },
+  guia_desasociada: { texto: 'Guía quitada', clase: 'bg-red-100 text-red-800' },
   editada: { texto: 'Editada', clase: 'bg-amber-100 text-amber-900' },
   reabierta: { texto: 'Reabierta', clase: 'bg-orange-100 text-orange-800' },
   anulada: { texto: 'Anulada', clase: 'bg-red-100 text-red-800' },

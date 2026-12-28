@@ -32,7 +32,10 @@ elegido, y deja bitácora.
 
 **5 · Guía desde Editar** — en alistadas sin guía, botón **Crear guía de transporte** con el mismo
 diálogo de Guías (`AgregarGuiaDialog` exportado, orden preseleccionada; requiere el módulo de
-guías). Para reabrir con guía, el bloqueo explica que primero se elimina la guía allá.
+guías). Reabrir **conserva la guía**: la DC vuelve a la estación con su guía asociada y al volver
+a cerrarla la sigue teniendo (a menos que la estación elija o cree otra). Si una guía se elimina
+(Guías de transporte) o se quita de la orden (Operativo), la bitácora de la DC guarda cuál era
+(`guia_eliminada` / `guia_desasociada`).
 
 **6 · Reabrir 2.0 y bitácora** — reabrir exige **motivo** (mín. 3 letras) y muestra el impacto;
 toda acción (editada: tipo / cliente / tienda / punto / fecha / estado, reabierta, cerrada,
@@ -48,7 +51,7 @@ orden (arrumes abiertos, con registros, inactiva…).
 
 ## Permisos (Configuración → Permisos · `/despacho/editar`)
 
-- `reabrir`: reabrir órdenes alistadas sin guía.
+- `reabrir`: reabrir órdenes alistadas (conservan su guía de transporte).
 - `cerrar`: cerrar (alistar) sin pasar por la estación.
 - `anular`: anular órdenes sin registros.
 - `programar`: cambiar la fecha de proceso (ayer / hoy / mañana).
