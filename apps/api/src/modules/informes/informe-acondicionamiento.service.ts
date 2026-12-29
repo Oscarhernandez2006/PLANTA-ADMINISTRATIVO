@@ -530,26 +530,47 @@ export class InformeAcondicionamientoService {
     };
   }
 
-  /** Detalle de embalaje de una OC: una fila por etiqueta de acondicionamiento (sin preparación de tiendas). */
+  /**
+   * Detalle de embalaje de una OC (sin preparación de tiendas): como en desposte, **una fila por
+   * canastilla** (la madre de sus paquetes al vacío, con su código, los paquetes como piezas y el kg
+   * consolidado); los paquetes a granel (sin canastilla) van uno por fila con su propia etiqueta.
+   */
   async embalaje(ctx: AuthContext, id: string) {
     const detalle = await this.detalle(ctx, id);
     const filas = await this.prisma.$queryRaw<Record<string, unknown>[]>`
-      select e.id, e.codigo, e.pieza,
-             coalesce(nullif(cp.plu, ''), p.codigo) producto_codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) producto, e.empaque,
-             e.neto_kg::float neto_kg, e.bruto_kg::float bruto_kg, e.tara_kg::float tara_kg,
-             e.created_at, e.estacion,
-             u.document_id operario_documento, u.full_name operario, u.role operario_rol,
-             t.codigo tienda_codigo, t.nombre tienda,
-             c.numero canastilla, c.codigo canastilla_codigo, c.cerrada_at canastilla_cerrada
-      from acondicionamiento_etiqueta e
-      join conditioning_order oc on oc.id = e.conditioning_order_id
-      join product p on p.id = e.product_id
-      left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = oc.cliente_id
-      join app_user u on u.id = e.created_by
-      join cliente_tienda t on t.id = e.tienda_id
-      left join acondicionamiento_canastilla c on c.id = e.canastilla_id
-      where e.conditioning_order_id = ${detalle.id}::uuid and e.deleted_at is null
-      order by e.created_at, e.codigo`;
+      with et as (
+        select e.*, coalesce(nullif(cp.plu, ''), p.codigo) producto_codigo, coalesce(nullif(cp.ref_plu_sku, ''), p.nombre) producto,
+               u.document_id operario_documento, u.full_name operario, u.role operario_rol, t.codigo tienda_codigo, t.nombre tienda
+        from acondicionamiento_etiqueta e
+        join conditioning_order oc on oc.id = e.conditioning_order_id
+        join product p on p.id = e.product_id
+        left join cliente_producto cp on cp.product_id = p.id and cp.cliente_id = oc.cliente_id
+        join app_user u on u.id = e.created_by
+        join cliente_tienda t on t.id = e.tienda_id
+        where e.conditioning_order_id = ${detalle.id}::uuid and e.deleted_at is null
+      )
+      select c.id::text id, c.codigo, c.numero pieza, et.producto_codigo, et.producto,
+             (array_agg(et.empaque order by et.created_at))[1] empaque,
+             count(*)::int unds, sum(et.neto_kg)::float neto_kg,
+             coalesce(c.bruto_kg, sum(et.bruto_kg))::float bruto_kg, coalesce(c.tara_kg, 0)::float tara_kg,
+             coalesce(c.cerrada_at, max(et.created_at)) fecha, c.estacion,
+             coalesce(uc.document_id, (array_agg(et.operario_documento order by et.created_at))[1]) operario_documento,
+             coalesce(uc.full_name, (array_agg(et.operario order by et.created_at))[1]) operario,
+             coalesce(uc.role::text, (array_agg(et.operario_rol::text order by et.created_at))[1]) operario_rol,
+             et.tienda_codigo, et.tienda, c.numero canastilla, c.codigo canastilla_codigo, c.cerrada_at canastilla_cerrada
+      from et
+      join acondicionamiento_canastilla c on c.id = et.canastilla_id
+      left join app_user uc on uc.id = c.cerrada_by
+      group by c.id, c.codigo, c.numero, c.bruto_kg, c.tara_kg, c.cerrada_at, c.estacion, uc.document_id, uc.full_name, uc.role,
+               et.producto_codigo, et.producto, et.tienda_codigo, et.tienda
+      union all
+      select et.id::text, et.codigo, et.pieza, et.producto_codigo, et.producto, et.empaque,
+             1, et.neto_kg::float, et.bruto_kg::float, et.tara_kg::float, et.created_at, et.estacion,
+             et.operario_documento, et.operario, et.operario_rol::text,
+             et.tienda_codigo, et.tienda, null, null, null
+      from et
+      where et.canastilla_id is null
+      order by fecha, codigo`;
     const etiquetas = filas.map((f) => ({
       id: String(f.id),
       codigo: f.codigo ? String(f.codigo) : null,
@@ -557,11 +578,11 @@ export class InformeAcondicionamientoService {
       productoCodigo: String(f.producto_codigo),
       producto: String(f.producto),
       empaque: String(f.empaque),
-      unds: 1,
+      unds: num(f.unds),
       kg: num(f.neto_kg),
       brutoKg: num(f.bruto_kg),
       taraKg: num(f.tara_kg),
-      fecha: (f.created_at as Date).toISOString(),
+      fecha: (f.fecha as Date).toISOString(),
       estacion: f.estacion ? String(f.estacion) : null,
       sobrante: false,
       operarioDocumento: f.operario_documento ? String(f.operario_documento) : null,
