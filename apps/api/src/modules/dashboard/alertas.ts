@@ -138,9 +138,9 @@ const REGLAS: Regla[] = [
     const c = r.canalFria;
     if (!c) return null;
     const out: Alerta[] = [];
-    if (c.vacias.length) out.push({ id: 'dc-fria-vacia', nivel: c.vacias.some((v) => v.horas > 48) ? 'atencion' : 'info', proceso: 'despacho', titulo: `${c.vacias.length} ${c.vacias.length === 1 ? 'DC de canal fría abierta sin piezas' : 'DC de canal fría abiertas sin piezas'}`, detalle: `${c.vacias.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente}, ${v.horas >= 48 ? `${Math.floor(v.horas / 24)} días` : `${v.horas} h`})`).join(', ')}. Pistolear las canales o anularla.`, ruta: '/despacho/informe-canal-fria' });
-    if (c.sinGuia.length) out.push({ id: 'dc-fria-sin-guia', nivel: 'atencion', proceso: 'despacho', titulo: `${c.sinGuia.length} ${c.sinGuia.length === 1 ? 'despacho de canal fría cerrado sin guía' : 'despachos de canal fría cerrados sin guía'}`, detalle: `${c.sinGuia.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente})`).join(', ')} en los últimos 7 días. Asignar la guía de transporte.`, ruta: '/despacho/informe-canal-fria' });
-    if (c.anomalas.length) out.push({ id: 'dc-fria-merma', nivel: 'atencion', proceso: 'despacho', titulo: `Merma fuera de lo esperado en ${c.anomalas.length} ${c.anomalas.length === 1 ? 'despacho de canal fría' : 'despachos de canal fría'} hoy`, detalle: c.anomalas.slice(0, 3).map((v) => `DC${v.dc} ${v.cliente}: ${pct(v.mermaPct)} frente a ${pct(v.esperada)} esperada`).join(' · '), ruta: '/despacho/informe-canal-fria' });
+    if (c.vacias.length) out.push({ id: 'dc-fria-vacia', nivel: c.vacias.some((v) => v.horas > 48) ? 'atencion' : 'info', proceso: 'despacho', titulo: `${c.vacias.length} ${c.vacias.length === 1 ? 'DC de canal fría abierta sin piezas' : 'DC de canal fría abiertas sin piezas'}`, detalle: `${c.vacias.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente}, ${v.horas >= 48 ? `${Math.floor(v.horas / 24)} días` : `${v.horas} h`})`).join(', ')}. Pistolear las canales o anularla.`, ruta: '/despacho/informe-canales/frio' });
+    if (c.sinGuia.length) out.push({ id: 'dc-fria-sin-guia', nivel: 'atencion', proceso: 'despacho', titulo: `${c.sinGuia.length} ${c.sinGuia.length === 1 ? 'despacho de canal fría cerrado sin guía' : 'despachos de canal fría cerrados sin guía'}`, detalle: `${c.sinGuia.slice(0, 3).map((v) => `DC${v.dc} (${v.cliente})`).join(', ')} en los últimos 7 días. Asignar la guía de transporte.`, ruta: '/despacho/informe-canales/frio' });
+    if (c.anomalas.length) out.push({ id: 'dc-fria-merma', nivel: 'atencion', proceso: 'despacho', titulo: `Merma fuera de lo esperado en ${c.anomalas.length} ${c.anomalas.length === 1 ? 'despacho de canal fría' : 'despachos de canal fría'} hoy`, detalle: c.anomalas.slice(0, 3).map((v) => `DC${v.dc} ${v.cliente}: ${pct(v.mermaPct)} frente a ${pct(v.esperada)} esperada`).join(' · '), ruta: '/despacho/informe-canales/frio' });
     return out.length ? out : null;
   },
   (r) => {
@@ -193,7 +193,7 @@ const REGLAS: Regla[] = [
       proceso: 'despacho',
       titulo: `${entero(viejas)} canales llevan más de 4 días en cava`,
       detalle: `Son unos ${kg(kgViejas)} en frío; la más antigua tiene ${peor.diasMax.toFixed(1)} días (${peor.bodega} · ${peor.cava}). Priorizar su despacho o pasarlas a desposte.`,
-      ruta: '/despacho/informe-canal-fria',
+      ruta: '/despacho/informe-canales/frio',
     };
   },
   (r) =>

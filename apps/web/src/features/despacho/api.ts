@@ -2,14 +2,18 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api';
 import type { CanalPiezaTipo } from '@/features/informes/api';
 
-/* 08A Despacho → 01.7 Informes → Canal caliente / Canal fría: órdenes de despacho de canales
- * (DC) y su detalle pieza por pieza, de donde salen los reportes de traslado y de despacho. */
+/* 08A Despacho → 01.7 Informes → Informe canales (canal caliente y canal fría en el mismo módulo):
+ * órdenes de despacho de canales (DC) y su detalle pieza por pieza, de donde salen los reportes de
+ * traslado y de despacho. */
 
 export type TipoCanalDC = 'caliente' | 'frio';
 
+/** Módulo (y clave de permiso) del informe de canales; cada tipo va en `${MODULO_INFORME_CANALES}/<tipo>`. */
+export const MODULO_INFORME_CANALES = '/despacho/informe-canales';
+
 export const TIPOS_DC: Record<TipoCanalDC, { ruta: string; titulo: string; nombre: string }> = {
-  caliente: { ruta: '/despacho/informe-canal-caliente', titulo: 'Informe canal caliente', nombre: 'Canal caliente' },
-  frio: { ruta: '/despacho/informe-canal-fria', titulo: 'Informe canal fría', nombre: 'Canal fría' },
+  caliente: { ruta: `${MODULO_INFORME_CANALES}/caliente`, titulo: 'Informe canal caliente', nombre: 'Canal caliente' },
+  frio: { ruta: `${MODULO_INFORME_CANALES}/frio`, titulo: 'Informe canal fría', nombre: 'Canal fría' },
 };
 
 export interface FilaDC {

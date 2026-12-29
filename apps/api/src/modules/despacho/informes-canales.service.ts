@@ -17,8 +17,8 @@ import { PRODUCTO_PIEZA } from './producto-canal';
  * personal, bitácora y enlaces. De aquí salen el reporte de traslado de canales (PDF/Excel), el de
  * despacho de canales a cliente (PDF) y el consolidado "control mermas y frío". */
 
-export const MODULO_INFORME_CANAL_CALIENTE = '/despacho/informe-canal-caliente';
-export const MODULO_INFORME_CANAL_FRIA = '/despacho/informe-canal-fria';
+/** Un solo módulo (y permiso) para canal caliente y canal fría. */
+export const MODULO_INFORME_CANALES = '/despacho/informe-canales';
 export const MODULO_INFORME_PRODUCTOS = '/despacho/informe-productos';
 
 const esFecha = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s);
@@ -105,8 +105,7 @@ export class InformesCanalesService {
   ) {}
 
   private tipoDe(tipoParam: string): { tipo: CanalDispatchType; modulo: string } {
-    if (tipoParam === 'caliente') return { tipo: 'caliente', modulo: MODULO_INFORME_CANAL_CALIENTE };
-    if (tipoParam === 'frio') return { tipo: 'frio', modulo: MODULO_INFORME_CANAL_FRIA };
+    if (tipoParam === 'caliente' || tipoParam === 'frio') return { tipo: tipoParam, modulo: MODULO_INFORME_CANALES };
     throw new BadRequestException('El tipo debe ser caliente o frio.');
   }
 
@@ -339,10 +338,10 @@ export class InformesCanalesService {
       // No es una DC: puede ser una OD (traslado a proceso) del informe de canal fría.
       const od = await this.prisma.dispatchOrder.findFirst({ where: { id, plantId: ctx.plantId, deletedAt: null }, select: { id: true } });
       if (!od) throw new NotFoundException('La orden de despacho no existe.');
-      await asegurarModulo(this.prisma, ctx, MODULO_INFORME_CANAL_FRIA);
+      await asegurarModulo(this.prisma, ctx, MODULO_INFORME_CANALES);
       return this.detalleOD(ctx, od.id, null);
     }
-    await asegurarModulo(this.prisma, ctx, o.tipo === 'caliente' ? MODULO_INFORME_CANAL_CALIENTE : MODULO_INFORME_CANAL_FRIA);
+    await asegurarModulo(this.prisma, ctx, MODULO_INFORME_CANALES);
     const fecha = d(o.processDate);
     const curva = await this.curvaMerma(ctx.plantId);
     const { piezas, lotes, lotesExternos, totales } = await this.piezasConRecibidas(ctx, o.items, o.canalesRecibidas, fecha, curva);

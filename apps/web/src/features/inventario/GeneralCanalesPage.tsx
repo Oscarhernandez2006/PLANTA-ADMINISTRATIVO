@@ -1297,7 +1297,7 @@ function CambioCavaDialog({ abierto, d, elegidas, onCerrar, onHecho }: { abierto
 const enlaceRef = (m: KardexCanales['movimientos'][number]) => {
   if (!m.referencia || !m.refId) return null;
   if (m.referencia.startsWith('OB')) return `/recibo-materia-prima/editar-canal-caliente/${m.refId}`;
-  if (m.referencia.startsWith('OD')) return `/despacho/informe-canal-fria/${m.refId}`;
+  if (m.referencia.startsWith('OD')) return `/despacho/informe-canales/frio/${m.refId}`;
   if (m.referencia.startsWith('DC')) return `/despacho/listar/${m.refId}`;
   return null;
 };

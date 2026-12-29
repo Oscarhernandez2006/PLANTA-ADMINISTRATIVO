@@ -77,8 +77,7 @@ const embalaje: NavItem[] = [
 
 /** 08A. Despacho: informes primero; luego órdenes de despacho (listar, registrar, editar) y guías. */
 const despacho: NavItem[] = [
-  { codigo: '01.7', to: '/despacho/informe-canal-caliente', label: 'Informe canal caliente', icon: FileText, disponible: true },
-  { codigo: '01.7', to: '/despacho/informe-canal-fria', label: 'Informe canal fría', icon: FileText, disponible: true },
+  { codigo: '01.7', to: '/despacho/informe-canales', label: 'Informe canales', icon: FileText, disponible: true },
   { codigo: '01.7', to: '/despacho/informe-productos', label: 'Informe productos', icon: FileText, disponible: true },
   { codigo: '08.1', to: '/despacho/listar', label: 'Listar', icon: ListOrdered, disponible: true },
   { codigo: '08.2', to: '/despacho/registrar', label: 'Registrar', icon: Pencil, disponible: true },

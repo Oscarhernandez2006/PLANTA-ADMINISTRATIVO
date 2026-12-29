@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { CircleX, History, LoaderCircle, MessageCircle, RefreshCw, Truck } from 'lucide-react';
 import { IconoArchivo } from '@/components/icons/IconoArchivo';
 import { Card } from '@/components/ui/card';
@@ -47,8 +47,11 @@ function Dato({ etiqueta, valor, destacado, className }: { etiqueta: string; val
   );
 }
 
-export const InformeCanalCalienteDetallePage = () => <DetalleBase tipo="caliente" />;
-export const InformeCanalFriaDetallePage = () => <DetalleBase tipo="frio" />;
+export const InformeCanalesDetallePage = () => {
+  const { tipo } = useParams();
+  if (tipo !== 'caliente' && tipo !== 'frio') return <Navigate to={TIPOS_DC.caliente.ruta} replace />;
+  return <DetalleBase key={tipo} tipo={tipo} />;
+};
 
 function DetalleBase({ tipo }: { tipo: TipoCanalDC }) {
   const c = TIPOS_DC[tipo];

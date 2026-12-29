@@ -350,8 +350,10 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   condiciones de producto por lote y especie en canales, vehículo, responsables), una hoja por remisión. API
   `guias-transporte.service.ts`: `GET/POST /api/despacho/guias-transporte`, `GET /candidatos`,
   `GET /:id`, `GET /:id/documento`, `DELETE /:id {pin}`. Permiso `/despacho/guias-transporte`.
-- **08A. Despacho → 01.7 Informes → Canal caliente / Canal fría**
-  (`/despacho/informe-canal-caliente[/:id]`, `/despacho/informe-canal-fria[/:id]`,
+- **08A. Despacho → 01.7 Informes → Informe canales** (canal caliente y canal fría en un solo
+  módulo, con selector Caliente | Frío: `/despacho/informe-canales/caliente[/:id]`,
+  `/despacho/informe-canales/frio[/:id]`; las rutas anteriores `/despacho/informe-canal-caliente`
+  y `/despacho/informe-canal-fria` redirigen aquí,
   `features/despacho/`): la "Lista de órdenes de despacho" de FrigoAPP para las DC de canales
   (DC No., cliente, destino —punto de envío o tienda—, tipo, fecha de proceso, piezas, kg
   caliente/frío, guía, estado) por rango de fecha y cliente. La ficha de la DC muestra la vista
@@ -365,8 +367,9 @@ a través de las utilidades de Tailwind v4 (`bg-primary`, `text-muted-foreground
   `apps/api/src/modules/despacho/informes-canales.service.ts`:
   `GET /api/despacho/informes/canales?tipo=caliente|frio&desde&hasta&cliente` y
   `GET /api/despacho/informes/canales/:id` (el código del animal y el sexo salen de
-  `InformesService.detalleOrden`, que ahora también devuelve `sexo`). Permisos
-  `/despacho/informe-canal-caliente` y `/despacho/informe-canal-fria`.
+  `InformesService.detalleOrden`, que ahora también devuelve `sexo`). Permiso único
+  `/despacho/informe-canales` (la migración `20270104000000_informe_canales_unificado` se lo da a
+  quien tenía `/despacho/informe-canal-caliente` o `/despacho/informe-canal-fria`).
 - **08A. Despacho → 01.7 Informes → Productos** (`/despacho/informe-productos[/:id]`,
   `features/despacho/InformeProductosPage.tsx`, `InformeProductosDetallePage.tsx`): las DC de
   posta (productos empacados: canastillas de desposte, etiquetas de acondicionamiento y etiquetas
