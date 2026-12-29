@@ -9,7 +9,7 @@ import type { FilaCanal } from './hoja-canal';
  */
 
 export const SIESA_URL_DEFECTO = 'https://apiconsulta.grupo-santacruz.com/inventario';
-export const SIESA_DESTINO_DEFECTO = { empresa: 4, co: '301', bodega: '30101' };
+export const SIESA_DESTINO_DEFECTO = { empresa: 3, co: '301', bodega: '30101' };
 
 /** Referencia del ítem en SIESA por tipo de canal. */
 export const REFERENCIA_CANAL: Record<string, string> = {
