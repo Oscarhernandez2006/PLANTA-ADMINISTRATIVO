@@ -11,12 +11,12 @@ import type { FilaCanal } from './hoja-canal';
 export const SIESA_URL_DEFECTO = 'https://apiconsulta.grupo-santacruz.com/inventario';
 export const SIESA_DESTINO_DEFECTO = { empresa: 3, co: '301', bodega: '30101' };
 
-/** Referencia del ítem en SIESA por tipo de canal. */
+/** Referencia del ítem en SIESA por tipo de canal (sin cero adelante: así existen en SIESA). */
 export const REFERENCIA_CANAL: Record<string, string> = {
-  NOVILLA: '01980',
-  NOVILLO: '01981',
-  TORO: '01982',
-  VACA: '01983',
+  NOVILLA: '1980',
+  NOVILLO: '1981',
+  TORO: '1982',
+  VACA: '1983',
 };
 
 export interface DestinoSiesa {
