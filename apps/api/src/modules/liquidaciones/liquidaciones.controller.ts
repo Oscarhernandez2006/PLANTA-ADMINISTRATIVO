@@ -86,6 +86,11 @@ export class LiquidacionesController {
     return this.service.reabrir(user, id, dto);
   }
 
+  @Get(':id/siesa')
+  previaSiesa(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.previaSiesa(user, id);
+  }
+
   @Post(':id/siesa')
   siesa(@CurrentUser() user: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SiesaDto) {
     return this.service.siesa(user, id, dto);

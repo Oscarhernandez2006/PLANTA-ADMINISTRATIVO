@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsNumber, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import { BASES, type BaseCompra } from './calculo';
 
 const dinero = { message: 'Escribe un valor numérico.' };
@@ -91,6 +91,20 @@ export class SiesaDto {
   @MinLength(1)
   @MaxLength(60)
   documento?: string;
+
+  /** Fecha del documento en SIESA (AAAA-MM-DD); por defecto, la de la liquidación. */
+  @IsOptional()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'La fecha debe tener el formato AAAA-MM-DD.' })
+  fecha?: string;
+
+  @IsOptional() @Type(() => Number) @IsInt({ message: 'La empresa debe ser un número.' }) @Min(1) @Max(999) empresa?: number;
+
+  @IsOptional() @IsString() @Matches(/^[0-9A-Za-z]{1,10}$/, { message: 'Centro de operación no válido.' }) co?: string;
+
+  @IsOptional() @IsString() @Matches(/^[0-9A-Za-z]{1,15}$/, { message: 'Bodega no válida.' }) bodega?: string;
+
+  /** Solo pide a SIESA validar los datos; no carga nada ni cambia la liquidación. */
+  @IsOptional() @IsBoolean() soloValidar?: boolean;
 }
 
 export class ConfigDto extends TarifasDto {

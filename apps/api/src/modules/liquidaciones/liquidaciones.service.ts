@@ -7,8 +7,9 @@ import { asegurarModulo } from '../../common/auth/modulos';
 import { asegurarAccion, type Accion } from '../../common/auth/acciones';
 import { idsFantasma, nombreVisible } from '../../common/fantasma';
 import { codigoAnimal, consecutivoBasesDia, consecutivoBasesSemana, turnoDiario } from '../../common/turno-semanal';
-import { BASES, calcularLote, calcularTotales, NOMBRE_BASE, type AnimalLiq, type BaseCompra, type LoteCalculado, type Tarifas, type TotalesLiquidacion } from './calculo';
+import { BASES, calcularLote, calcularTotales, type AnimalLiq, type BaseCompra, type LoteCalculado, type Tarifas, type TotalesLiquidacion } from './calculo';
 import { filasHojaCanal } from './hoja-canal';
+import { canalesSiesa, cuerposSiesa, enviarSiesa, SIESA_DESTINO_DEFECTO, SIESA_URL_DEFECTO, type RespuestaSiesa } from './siesa-inventario';
 import type { AgregarOrdenesDto, ConfigDto, ConfigProveedorDto, CrearLiquidacionDto, EditarLiquidacionDto, MotivoDto, SiesaDto } from './dto';
 
 export const MODULO_LIQUIDACIONES = '/liquidaciones';
@@ -160,8 +161,8 @@ export class LiquidacionesService {
     if (accion) await asegurarAccion(this.prisma, ctx, MODULO_LIQUIDACIONES, accion);
   }
 
-  private siesaUrl() {
-    return this.config.get<string>('SIESA_LIQUIDACIONES_URL')?.trim() || null;
+  private siesaToken() {
+    return this.config.get<string>('SIESA_INVENTARIO_TOKEN')?.trim() || null;
   }
 
   private async leerConfig(plantId: string) {
@@ -429,7 +430,7 @@ export class LiquidacionesService {
       liquidadaAt: l.liquidadaAt?.toISOString() ?? null,
       liquidadaPor: l.liquidadaById ? (nombre.get(l.liquidadaById) ?? '—') : null,
       siesa: {
-        configurado: !!this.siesaUrl(),
+        configurado: !!this.siesaToken(),
         documento: l.siesaDocumento,
         error: l.siesaError,
         intentoAt: l.siesaIntentoAt?.toISOString() ?? null,
@@ -616,6 +617,17 @@ export class LiquidacionesService {
     await this.permiso(ctx);
     const l = await this.cargar(ctx, id);
     if (l.estado === LiquidacionGanadoEstado.pendiente || !l.resumen) throw new ConflictException('Primero liquida la orden; el Excel CANAL se descarga de liquidaciones liquidadas.');
+    const codigo = codigoDe(l);
+    const tarifas = tarifasDe(l);
+    return {
+      archivo: `CANAL ${codigo}.xlsx`,
+      parametros: { AQ6: tarifas.sacrificioAnimal, AW6: tarifas.retomaAnimal, AY6: tarifas.pielKg, BA6: tarifas.grasaPrecioKg },
+      filas: await this.filasCanal(l),
+    };
+  }
+
+  /** Una fila por animal con los valores de la hoja CANAL, a partir del resumen congelado al liquidar. */
+  private async filasCanal(l: Liq) {
     const r = l.resumen as unknown as Resumen;
     const [m, destinos] = await Promise.all([this.maestros(), this.destinosDe(l.lotes.map((x) => x.ordenBeneficio.id))]);
     const prov = m.proveedor(l.proveedor);
@@ -629,24 +641,18 @@ export class LiquidacionesService {
         animal[e.id] = { finca: finca && maestra?.rspp ? `${maestra.rspp} - ${maestra.concepto}` : finca, tipo: (e.canalAnimalTipo ?? p?.tipoAnimal ?? 'SIN TIPO').toUpperCase() };
       }
     }
-    const codigo = codigoDe(l);
-    const tarifas = tarifasDe(l);
-    return {
-      archivo: `CANAL ${codigo}.xlsx`,
-      parametros: { AQ6: tarifas.sacrificioAnimal, AW6: tarifas.retomaAnimal, AY6: tarifas.pielKg, BA6: tarifas.grasaPrecioKg },
-      filas: filasHojaCanal({
-        lote: codigo.replace(/^LI-/, ''),
-        proveedor: prov?.nit ? `${prov.nit} - ${prov.concepto}` : l.proveedor,
-        nitProveedor: l.nitProveedor ?? prov?.nit ?? null,
-        facturaProveedor: l.facturaProveedor,
-        nitFlete: l.nitFlete,
-        nitComisionista: l.nitComisionista,
-        tarifas,
-        lotes: r.lotes,
-        animal,
-        destinos,
-      }),
-    };
+    return filasHojaCanal({
+      lote: codigoDe(l).replace(/^LI-/, ''),
+      proveedor: prov?.nit ? `${prov.nit} - ${prov.concepto}` : l.proveedor,
+      nitProveedor: l.nitProveedor ?? prov?.nit ?? null,
+      facturaProveedor: l.facturaProveedor,
+      nitFlete: l.nitFlete,
+      nitComisionista: l.nitComisionista,
+      tarifas: tarifasDe(l),
+      lotes: r.lotes,
+      animal,
+      destinos,
+    });
   }
 
   // ───────────────────────── Estados ─────────────────────────
@@ -682,40 +688,26 @@ export class LiquidacionesService {
     return this.detalle(ctx, id);
   }
 
-  /** Documento que se le envía a SIESA con lo liquidado. */
-  private documentoSiesa(l: Liq, r: Resumen) {
+  /** Lo que se le envía a SIESA de una liquidación: una línea por canal y el destino propuesto. */
+  async previaSiesa(ctx: AuthContext, id: string) {
+    await this.permiso(ctx);
+    const l = await this.cargar(ctx, id);
+    if (l.estado === LiquidacionGanadoEstado.pendiente || !l.resumen) throw new ConflictException('Primero liquida la orden.');
+    const canales = canalesSiesa(await this.filasCanal(l));
     return {
-      tipo: 'LIQUIDACION_GANADO',
-      numero: codigoDe(l),
-      proveedor: l.proveedor,
-      fecha: (l.liquidadaAt ?? new Date()).toISOString(),
-      animales: r.totales.n,
-      pesoBaseKg: r.totales.pesoBaseKg,
-      calienteKg: r.totales.calienteKg,
-      frioKg: r.totales.frioKg,
-      compra: r.totales.compra,
-      gastos: r.totales.gastos,
-      recuperaciones: r.totales.recuperaciones,
-      costo: r.totales.costo,
-      lotes: r.lotes.map((x) => ({
-        ordenBeneficio: `OB${x.reference}`,
-        fecha: x.date,
-        guias: x.guias,
-        base: NOMBRE_BASE[x.base],
-        animales: x.calculo.n,
-        pesoBaseKg: x.calculo.pesoBaseKg,
-        precioKg: x.calculo.precioKg,
-        compra: x.calculo.compra,
-        gastos: x.calculo.gastos.total,
-        recuperaciones: x.calculo.recuperaciones.total,
-        costo: x.calculo.costo,
-      })),
+      configurado: !!this.siesaToken(),
+      destino: { ...SIESA_DESTINO_DEFECTO, fecha: iso(l.liquidadaAt ?? new Date()) },
+      canales,
+      totales: { canales: canales.length, pesoKg: r2(canales.reduce((s, c) => s + c.pesoKg, 0)), costoTotal: r2(canales.reduce((s, c) => s + c.costoTotal, 0)) },
+      sinReferencia: canales.filter((c) => !c.referencia).map((c) => `${c.lote} (${c.tipo || 'sin tipo'})`),
     };
   }
 
   /**
-   * Cargar a SIESA. Con `documento` se registra una carga hecha a mano en SIESA; sin él se envía por
-   * la conexión configurada (SIESA_LIQUIDACIONES_URL / SIESA_LIQUIDACIONES_TOKEN).
+   * Cargar a SIESA. Con `documento` se registra una carga hecha a mano en SIESA. Sin él se envía al
+   * inventario de SIESA (SIESA_INVENTARIO_URL / SIESA_INVENTARIO_TOKEN): primero los lotes (uno por
+   * canal) y después las canales con su peso en frío y costo total. Con `soloValidar` SIESA solo
+   * revisa los datos y la liquidación no cambia.
    */
   async siesa(ctx: AuthContext, id: string, dto: SiesaDto) {
     await this.permiso(ctx, 'siesa');
@@ -732,35 +724,52 @@ export class LiquidacionesService {
     };
     if (dto.documento) return marcar(dto.documento.trim(), `Registró la carga manual a SIESA con el documento ${dto.documento.trim()}.`);
 
-    const url = this.siesaUrl();
-    if (!url) throw new ServiceUnavailableException('La conexión con SIESA aún no está configurada. Puedes registrar a mano el número de documento de SIESA.');
-    const token = this.config.get<string>('SIESA_LIQUIDACIONES_TOKEN')?.trim();
-    const fallo = async (mensaje: string) => {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.liquidacionGanado.update({ where: { id }, data: { siesaError: mensaje.slice(0, 500), siesaIntentoAt: new Date() } });
-        await this.bitacora(tx, id, ctx.userId, 'siesa_error', `SIESA rechazó la carga: ${mensaje.slice(0, 300)}`);
-      });
-      return new BadGatewayException(`SIESA no recibió la liquidación: ${mensaje}`);
+    const token = this.siesaToken();
+    if (!token) throw new ServiceUnavailableException('La conexión con SIESA aún no está configurada. Puedes registrar a mano el número de documento de SIESA.');
+    const url = this.config.get<string>('SIESA_INVENTARIO_URL')?.trim() || SIESA_URL_DEFECTO;
+    const destino = {
+      empresa: dto.empresa ?? SIESA_DESTINO_DEFECTO.empresa,
+      co: dto.co?.trim() || SIESA_DESTINO_DEFECTO.co,
+      bodega: dto.bodega?.trim() || SIESA_DESTINO_DEFECTO.bodega,
+      fecha: dto.fecha ?? iso(l.liquidadaAt ?? new Date()),
     };
-    let respuesta: Response;
-    try {
-      respuesta = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(this.documentoSiesa(l, l.resumen as unknown as Resumen)), signal: AbortSignal.timeout(30_000) });
-    } catch (err) {
-      throw await fallo(err instanceof Error ? err.message : 'sin respuesta');
-    }
-    const texto = await respuesta.text();
-    let cuerpo: Record<string, unknown> = {};
-    try {
-      cuerpo = JSON.parse(texto) as Record<string, unknown>;
-    } catch {
-      /* respuesta sin JSON */
-    }
-    if (!respuesta.ok) throw await fallo(String(cuerpo.message ?? cuerpo.error ?? (texto || `HTTP ${respuesta.status}`)));
-    const documento = String(cuerpo.documento ?? cuerpo.numeroDocumento ?? cuerpo.numero ?? cuerpo.id ?? '').trim();
-    if (!documento) throw await fallo('SIESA respondió sin número de documento.');
-    return marcar(documento, `Cargó la liquidación a SIESA (documento ${documento}).`);
-  }
+    const canales = canalesSiesa(await this.filasCanal(l));
+    if (!canales.length) throw new BadRequestException('La liquidación no tiene canales para cargar.');
+    const sinRef = canales.filter((c) => !c.referencia);
+    if (sinRef.length) throw new BadRequestException(`No hay referencia de SIESA para ${sinRef.map((c) => `${c.lote} (${c.tipo || 'sin tipo'})`).join(', ')}. Referencias: novilla, novillo, toro y vaca.`);
+    const soloValidar = !!dto.soloValidar;
+    const cuerpos = cuerposSiesa(canales, destino, soloValidar);
+    const codigo = codigoDe(l);
+    const clave = `${soloValidar ? 'validar' : 'sigpro'}-${codigo}`;
+    const destinoTexto = `empresa ${destino.empresa} · CO ${destino.co} · bodega ${destino.bodega} · fecha ${destino.fecha}`;
 
+    const fallo = async (paso: string, mensaje: string) => {
+      if (!soloValidar) {
+        await this.prisma.$transaction(async (tx) => {
+          await tx.liquidacionGanado.update({ where: { id }, data: { siesaError: `${paso}: ${mensaje}`.slice(0, 500), siesaIntentoAt: new Date() } });
+          await this.bitacora(tx, id, ctx.userId, 'siesa_error', `SIESA rechazó ${paso.toLowerCase()} (${destinoTexto}): ${mensaje.slice(0, 300)}`);
+        });
+      }
+      return new BadGatewayException(`SIESA rechazó ${paso.toLowerCase()}: ${mensaje}`);
+    };
+    const enviar = async (paso: string, servicio: 'cargue-lotes' | 'canal-vacuno', cuerpo: object) => {
+      let r: RespuestaSiesa;
+      try {
+        r = await enviarSiesa(url, token, servicio, `${clave}-${servicio}`, cuerpo);
+      } catch (err) {
+        throw await fallo(paso, err instanceof Error ? err.message : 'sin respuesta');
+      }
+      if (!r.ok) throw await fallo(paso, r.mensaje);
+      return r;
+    };
+    const lotes = await enviar('Los lotes', 'cargue-lotes', cuerpos.lotes);
+    const movimientos = await enviar('Las canales', 'canal-vacuno', cuerpos.canales);
+    if (soloValidar) return { validado: true, canales: canales.length, lotes: lotes.mensaje, movimientos: movimientos.mensaje };
+
+    const doc = movimientos.cuerpo.documento ?? movimientos.cuerpo.consecutivo ?? movimientos.cuerpo.numero ?? lotes.cuerpo.documento;
+    const documento = doc != null && String(doc).trim() ? String(doc).trim() : `${codigo} · ${canales.length} canales`;
+    return marcar(documento, `Cargó a SIESA ${canales.length} lotes y canales (${destinoTexto}): ${movimientos.mensaje}`.slice(0, 1000));
+  }
   async eliminar(ctx: AuthContext, id: string, dto: MotivoDto) {
     await this.permiso(ctx, 'eliminar');
     const l = await this.cargar(ctx, id);
@@ -779,7 +788,7 @@ export class LiquidacionesService {
 
   async verConfig(ctx: AuthContext) {
     await this.permiso(ctx);
-    return { ...(await this.leerConfig(ctx.plantId)), siesaConfigurado: !!this.siesaUrl() };
+    return { ...(await this.leerConfig(ctx.plantId)), siesaConfigurado: !!this.siesaToken() };
   }
 
   async guardarConfig(ctx: AuthContext, dto: ConfigDto) {

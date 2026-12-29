@@ -27,6 +27,8 @@ SIGPRO Operativo. La API solo necesita `DATABASE_URL` apuntando a ella.
 | `JWT_SECRET` | api | El **mismo** de PLANTA/Operativo si se quiere que los tokens sirvan entre sistemas; si no, `openssl rand -hex 48`. |
 | `JWT_EXPIRES_IN` | api | `8h` |
 | `SIGROUTE_API_TOKEN` | api | Token independiente de al menos 32 caracteres aleatorios; sin configurarlo la integración devuelve 503. |
+| `SIESA_INVENTARIO_TOKEN` | api | Token de la API de inventario de SIESA (`apiconsulta.grupo-santacruz.com`) para *Liquidaciones → Cargar a SIESA*. Secreto; sin él solo se registra a mano el documento. |
+| `SIESA_INVENTARIO_URL` | api | Opcional. Por defecto `https://apiconsulta.grupo-santacruz.com/inventario`. |
 | `CORS_ORIGIN` | api | Vacío si la web llama a la API por el mismo origen (nginx). Si la API tiene su propio dominio: `https://sigpro.dominio.com`. |
 | `API_PORT` | api | `3002` (ya viene en la imagen). |
 | `API_UPSTREAM` | web | `http://sigpro-web-api:3002` (ya viene en la imagen). Cambiarlo si el servicio de la API se llama distinto. |
