@@ -145,9 +145,39 @@ export function useAccionesLiquidacion(id: string) {
   const quitar = useMutation({ mutationFn: async (loteId: string) => (await api.delete<Liquidacion>(`${BASE}/${id}/ordenes/${loteId}`)).data, onSuccess: hecho });
   const liquidar = useMutation({ mutationFn: async () => (await api.post<Liquidacion>(`${BASE}/${id}/liquidar`)).data, onSuccess: hecho });
   const reabrir = useMutation({ mutationFn: async (motivo: string) => (await api.post<Liquidacion>(`${BASE}/${id}/reabrir`, { motivo })).data, onSuccess: hecho });
-  const siesa = useMutation({ mutationFn: async (documento?: string) => (await api.post<Liquidacion>(`${BASE}/${id}/siesa`, documento ? { documento } : {})).data, onSuccess: hecho });
-  return { editar, agregar, quitar, liquidar, reabrir, siesa };
+  const siesa = useMutation({ mutationFn: async (datos: EnvioSiesa) => (await api.post<Liquidacion>(`${BASE}/${id}/siesa`, datos)).data, onSuccess: hecho });
+  /** Solo pide a SIESA validar (no carga nada ni cambia la liquidación). */
+  const validarSiesa = useMutation({ mutationFn: async (datos: Omit<EnvioSiesa, 'documento'>) => (await api.post<ValidacionSiesa>(`${BASE}/${id}/siesa`, { ...datos, soloValidar: true })).data });
+  return { editar, agregar, quitar, liquidar, reabrir, siesa, validarSiesa };
 }
+
+/** Carga a SIESA: con `documento` se registra una carga hecha a mano; sin él se envía al inventario de SIESA. */
+export interface EnvioSiesa {
+  documento?: string;
+  fecha?: string;
+  empresa?: number;
+  co?: string;
+  bodega?: string;
+}
+
+export interface ValidacionSiesa {
+  validado: boolean;
+  canales: number;
+  lotes: string;
+  movimientos: string;
+}
+
+/** Lo que se va a enviar a SIESA: una línea por canal y el destino propuesto. */
+export interface PreviaSiesa {
+  configurado: boolean;
+  destino: { empresa: number; co: string; bodega: string; fecha: string };
+  canales: { lote: string; tipo: string; referencia: string | null; pesoKg: number; costoTotal: number }[];
+  totales: { canales: number; pesoKg: number; costoTotal: number };
+  sinReferencia: string[];
+}
+
+export const usePreviaSiesa = (id: string, activo: boolean) =>
+  useQuery({ queryKey: ['liquidaciones', 'siesa', id], queryFn: async () => (await api.get<PreviaSiesa>(`${BASE}/${id}/siesa`)).data, enabled: activo });
 
 export function useCrearLiquidacion() {
   const qc = useQueryClient();

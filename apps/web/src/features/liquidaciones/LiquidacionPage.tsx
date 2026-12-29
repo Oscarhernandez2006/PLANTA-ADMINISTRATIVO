@@ -10,7 +10,7 @@ import { mensajeError } from '@/features/ordenes-beneficio/api';
 import { botonIcono } from '@/features/ordenes-beneficio/campos';
 import { aplicanGastos, BASES, calcularLote, calcularTotales, NOMBRE_BASE, type BaseCompra, type LoteCalculado, type Tarifas, type TotalesLiquidacion } from './calculo';
 import { NumeroInput } from './NumeroInput';
-import { ESTADOS, fmtKg, fmtNum, fmtPct, fmtPesos, RUTA_LIQUIDACIONES, useAccionesLiquidacion, useBandeja, useConfigProveedor, useEliminarLiquidacion, useLiquidacion, type CambiosLiquidacion, type Destino, type Liquidacion, type LoteVista } from './api';
+import { ESTADOS, fmtKg, fmtNum, fmtPct, fmtPesos, RUTA_LIQUIDACIONES, useAccionesLiquidacion, useBandeja, useConfigProveedor, useEliminarLiquidacion, useLiquidacion, usePreviaSiesa, type CambiosLiquidacion, type Destino, type EnvioSiesa, type Liquidacion, type LoteVista, type ValidacionSiesa } from './api';
 import { EstadoChip } from './LiquidacionesPage';
 import { descargarHojaCanal } from './hoja-canal-excel';
 
@@ -222,7 +222,7 @@ export function LiquidacionPage() {
         />
       )}
       {dialogo === 'reabrir' && <MotivoDialog titulo={`Reabrir ${l.codigo}`} descripcion="Vuelve a pendiente para corregirla; el resultado se recalcula con los datos actuales y hay que liquidarla de nuevo." accion="Reabrir" onCerrar={() => setDialogo(null)} onConfirmar={(motivo) => ejecutar(() => acciones.reabrir.mutateAsync(motivo), `${l.codigo} volvió a pendiente.`, 'No se pudo reabrir.')} />}
-      {dialogo === 'siesa' && <SiesaDialog l={l} onCerrar={() => setDialogo(null)} onEnviar={(doc) => ejecutar(() => acciones.siesa.mutateAsync(doc), `${l.codigo} quedó cargada a SIESA.`, 'No se pudo cargar a SIESA.')} />}
+      {dialogo === 'siesa' && <SiesaDialog l={l} onCerrar={() => setDialogo(null)} onEnviar={(datos) => ejecutar(() => acciones.siesa.mutateAsync(datos), `${l.codigo} quedó cargada a SIESA.`, 'No se pudo cargar a SIESA.')} onValidar={(datos) => acciones.validarSiesa.mutateAsync(datos)} />}
       {dialogo === 'liquidar' && (
         <MotivoDialog
           titulo={`Liquidar ${l.codigo}`}
@@ -1049,45 +1049,144 @@ function MotivoDialog({ titulo, descripcion, accion, destructiva, sinMotivo, onC
   );
 }
 
-function SiesaDialog({ l, onCerrar, onEnviar }: { l: Liquidacion; onCerrar: () => void; onEnviar: (documento?: string) => Promise<string | null> }) {
+function SiesaDialog({ l, onCerrar, onEnviar, onValidar }: { l: Liquidacion; onCerrar: () => void; onEnviar: (datos: EnvioSiesa) => Promise<string | null>; onValidar: (datos: EnvioSiesa) => Promise<ValidacionSiesa> }) {
+  const previa = usePreviaSiesa(l.id, true);
+  const [destino, setDestino] = useState<{ fecha: string; empresa: string; co: string; bodega: string } | null>(null);
   const [documento, setDocumento] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [enviando, setEnviando] = useState(false);
-  const enviar = async (doc?: string) => {
-    setEnviando(true);
+  const [validacion, setValidacion] = useState<string | null>(null);
+  const [enviando, setEnviando] = useState<null | 'validar' | 'enviar' | 'manual'>(null);
+  useEffect(() => {
+    if (previa.data && !destino) setDestino({ fecha: previa.data.destino.fecha, empresa: String(previa.data.destino.empresa), co: previa.data.destino.co, bodega: previa.data.destino.bodega });
+  }, [previa.data, destino]);
+  const p = previa.data;
+  const datos = (): EnvioSiesa => ({ fecha: destino?.fecha, empresa: Number(destino?.empresa) || undefined, co: destino?.co.trim() || undefined, bodega: destino?.bodega.trim() || undefined });
+  const destinoOk = !!destino && /^\d{4}-\d{2}-\d{2}$/.test(destino.fecha) && Number(destino.empresa) > 0 && !!destino.co.trim() && !!destino.bodega.trim();
+  const listo = !!p?.configurado && destinoOk && !p.sinReferencia.length;
+  const cambiar = (k: 'fecha' | 'empresa' | 'co' | 'bodega', v: string) => {
+    setDestino((d) => (d ? { ...d, [k]: v } : d));
+    setValidacion(null);
+  };
+  const validar = async () => {
+    setEnviando('validar');
     setError(null);
-    const err = await onEnviar(doc);
-    setEnviando(false);
+    setValidacion(null);
+    try {
+      const r = await onValidar(datos());
+      setValidacion(`SIESA validó ${r.canales} canales: lotes — ${r.lotes}; canales — ${r.movimientos}`);
+    } catch (err) {
+      setError(mensajeError(err, 'SIESA no validó los datos.'));
+    }
+    setEnviando(null);
+  };
+  const enviar = async (d: EnvioSiesa, tipo: 'enviar' | 'manual') => {
+    setEnviando(tipo);
+    setError(null);
+    const err = await onEnviar(d);
+    setEnviando(null);
     if (err) setError(err);
     else onCerrar();
   };
+  const campo = 'h-10 font-medium';
   return (
-    <Modal titulo={`Cargar ${l.codigo} a SIESA`} icono={<CloudUpload className="size-5" />} onCerrar={() => !enviando && onCerrar()}>
+    <Modal titulo={`Cargar ${l.codigo} a SIESA`} icono={<CloudUpload className="size-5" />} onCerrar={() => !enviando && onCerrar()} ancho="max-w-3xl">
       <p className="mt-3 text-sm text-muted-foreground">
-        {l.totales.n} animales · costo total <b className="text-foreground">{fmtPesos(l.totales.costo)}</b>. Al cargarla queda en <b className="text-foreground">Cargado a SIESA</b> y ya no se puede reabrir.
+        Se envía a SIESA un lote por canal y después cada canal con su <b className="text-foreground">peso en frío</b> y su <b className="text-foreground">costo total</b>. Al cargarla queda en <b className="text-foreground">Cargado a SIESA</b> y ya no se puede reabrir.
       </p>
-      {l.siesa.configurado ? (
-        <Button type="button" className="mt-4 h-11 w-full" onClick={() => void enviar()} disabled={enviando}>
-          {enviando ? <LoaderCircle className="animate-spin" /> : <CloudUpload />} Enviar a SIESA
-        </Button>
+      {previa.isLoading || !destino ? (
+        <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle className="size-4 animate-spin" /> Preparando los datos…</p>
+      ) : previa.isError || !p ? (
+        <p className="mt-4 text-sm font-medium text-destructive">{mensajeError(previa.error, 'No se pudieron preparar los datos para SIESA.')}</p>
       ) : (
-        <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">La conexión directa con SIESA aún no está configurada. Si ya la cargaste en SIESA, registra el número del documento.</p>
+        <>
+          <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+              Fecha
+              <Input type="date" value={destino.fecha} onChange={(e) => cambiar('fecha', e.target.value)} className={campo} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+              Empresa
+              <Input inputMode="numeric" value={destino.empresa} maxLength={3} onChange={(e) => cambiar('empresa', e.target.value.replace(/\D/g, ''))} className={campo} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+              Centro de operación
+              <Input value={destino.co} maxLength={10} onChange={(e) => cambiar('co', e.target.value.trim())} className={campo} />
+            </label>
+            <label className="flex flex-col gap-1 text-xs font-semibold text-muted-foreground">
+              Bodega
+              <Input value={destino.bodega} maxLength={15} onChange={(e) => cambiar('bodega', e.target.value.trim())} className={campo} />
+            </label>
+          </div>
+
+          <div className="mt-4 overflow-hidden rounded-xl border border-border">
+            <div className="scrollbar-app max-h-64 overflow-y-auto">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-muted text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 text-left font-semibold">Lote</th>
+                    <th className="px-3 py-2 text-left font-semibold">Tipo</th>
+                    <th className="px-3 py-2 text-left font-semibold">Referencia</th>
+                    <th className="px-3 py-2 text-right font-semibold">Peso frío</th>
+                    <th className="px-3 py-2 text-right font-semibold">Costo total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {p.canales.map((c) => (
+                    <tr key={c.lote} className={cn(!c.referencia && 'bg-red-50')}>
+                      <td className="px-3 py-1.5 font-mono font-semibold">{c.lote}</td>
+                      <td className="px-3 py-1.5">{c.tipo || '—'}</td>
+                      <td className="px-3 py-1.5 font-mono">{c.referencia ?? <span className="font-sans font-semibold text-destructive">Sin referencia</span>}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{fmtKg(c.pesoKg)}</td>
+                      <td className="px-3 py-1.5 text-right tabular-nums">{fmtPesos(c.costoTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="sticky bottom-0 bg-muted/90 text-sm font-semibold">
+                  <tr>
+                    <td className="px-3 py-2" colSpan={3}>{p.totales.canales} canales</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtKg(p.totales.pesoKg)}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">{fmtPesos(p.totales.costoTotal)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+          {p.sinReferencia.length > 0 && (
+            <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-medium text-red-800">
+              No hay referencia de SIESA para {p.sinReferencia.join(', ')}. Solo hay referencias para novilla, novillo, toro y vaca.
+            </p>
+          )}
+
+          {p.configurado ? (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button type="button" variant="outline" className="h-11" onClick={() => void validar()} disabled={!listo || !!enviando}>
+                {enviando === 'validar' ? <LoaderCircle className="animate-spin" /> : <Check />} Validar con SIESA
+              </Button>
+              <Button type="button" className="h-11 flex-1" onClick={() => void enviar(datos(), 'enviar')} disabled={!listo || !!enviando}>
+                {enviando === 'enviar' ? <LoaderCircle className="animate-spin" /> : <CloudUpload />} Cargar {p.totales.canales} canales a SIESA
+              </Button>
+            </div>
+          ) : (
+            <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">La conexión directa con SIESA aún no está configurada en el servidor (SIESA_INVENTARIO_TOKEN). Si ya la cargaste en SIESA, registra el número del documento.</p>
+          )}
+          {validacion && <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800">{validacion}</p>}
+        </>
       )}
       <form
-        className="mt-4 flex flex-wrap items-end gap-2"
+        className="mt-4 flex flex-wrap items-end gap-2 border-t border-border pt-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (documento.trim()) void enviar(documento.trim());
+          if (documento.trim()) void enviar({ documento: documento.trim() }, 'manual');
         }}
       >
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <label htmlFor="lq-doc" className="text-xs font-semibold text-muted-foreground">
-            {l.siesa.configurado ? 'O registra una carga hecha a mano · documento SIESA' : 'Documento SIESA'}
+            {p?.configurado ? 'O registra una carga hecha a mano · documento SIESA' : 'Documento SIESA'}
           </label>
-          <Input id="lq-doc" autoFocus={!l.siesa.configurado} value={documento} maxLength={60} onChange={(e) => setDocumento(e.target.value.toUpperCase())} placeholder="P. EJ. LGA-000123" />
+          <Input id="lq-doc" value={documento} maxLength={60} onChange={(e) => setDocumento(e.target.value.toUpperCase())} placeholder="P. EJ. LGA-000123" />
         </div>
-        <Button type="submit" variant={l.siesa.configurado ? 'outline' : 'default'} disabled={!documento.trim() || enviando}>
-          Registrar
+        <Button type="submit" variant={p?.configurado ? 'outline' : 'default'} disabled={!documento.trim() || !!enviando}>
+          {enviando === 'manual' && <LoaderCircle className="animate-spin" />} Registrar
         </Button>
       </form>
       {error && (
@@ -1098,7 +1197,6 @@ function SiesaDialog({ l, onCerrar, onEnviar }: { l: Liquidacion; onCerrar: () =
     </Modal>
   );
 }
-
 function AgregarOrdenesDialog({ l, onCerrar, onAgregar }: { l: Liquidacion; onCerrar: () => void; onAgregar: (ids: string[]) => Promise<string | null> }) {
   const { data, isLoading } = useBandeja('', '');
   const [sel, setSel] = useState<Set<string>>(new Set());
