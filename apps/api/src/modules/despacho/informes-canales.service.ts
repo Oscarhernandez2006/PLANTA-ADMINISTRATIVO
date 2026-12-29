@@ -131,7 +131,8 @@ export class InformesCanalesService {
     const mermaPct = conFrio.length && calienteConFrio ? r2(((calienteConFrio - frioKg) / calienteConFrio) * 100) : null;
     const dias = piezas.map((p) => diasFrioDe(p.sacrificio, o.fecha));
     const diasProm = dias.length ? r1(dias.reduce((s, x) => s + x, 0) / dias.length) : null;
-    const esperada = dias.length ? r2(dias.reduce((s, x) => s + esperadaDe(curva, x), 0) / dias.length) : null;
+    // La curva de merma solo se carga para canal fría: en caliente no hay merma esperada.
+    const esperada = dias.length && curva.length ? r2(dias.reduce((s, x) => s + esperadaDe(curva, x), 0) / dias.length) : null;
     const tiempos = piezas.map((p) => p.at.getTime());
     const primera = tiempos.length ? new Date(Math.min(...tiempos)) : null;
     const ultima = tiempos.length ? new Date(Math.max(...tiempos)) : null;
