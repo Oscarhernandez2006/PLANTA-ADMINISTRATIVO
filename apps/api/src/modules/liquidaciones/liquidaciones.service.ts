@@ -688,12 +688,21 @@ export class LiquidacionesService {
     return this.detalle(ctx, id);
   }
 
+  /** Líneas para SIESA: las de la hoja CANAL con el lote = gancho del animal (OB-turno del día, p. ej. 41-91). */
+  private async canalesParaSiesa(l: Liq) {
+    const r = l.resumen as unknown as Resumen;
+    // Se cruza por OB y código del animal (columnas C y G de la hoja CANAL).
+    const gancho = new Map<string, string>();
+    for (const x of r.lotes) for (const a of x.calculo.animales) if (a.codigo && a.turno != null) gancho.set(`${x.reference}|${Number(a.codigo)}`, `${x.reference}-${a.turno}`);
+    return canalesSiesa(await this.filasCanal(l), (f) => gancho.get(`${f.C}|${f.G}`) ?? null);
+  }
+
   /** Lo que se le envía a SIESA de una liquidación: una línea por canal y el destino propuesto. */
   async previaSiesa(ctx: AuthContext, id: string) {
     await this.permiso(ctx);
     const l = await this.cargar(ctx, id);
     if (l.estado === LiquidacionGanadoEstado.pendiente || !l.resumen) throw new ConflictException('Primero liquida la orden.');
-    const canales = canalesSiesa(await this.filasCanal(l));
+    const canales = await this.canalesParaSiesa(l);
     return {
       configurado: !!this.siesaToken(),
       destino: { ...SIESA_DESTINO_DEFECTO, fecha: iso(l.liquidadaAt ?? new Date()) },
@@ -733,7 +742,7 @@ export class LiquidacionesService {
       bodega: dto.bodega?.trim() || SIESA_DESTINO_DEFECTO.bodega,
       fecha: dto.fecha ?? iso(l.liquidadaAt ?? new Date()),
     };
-    const canales = canalesSiesa(await this.filasCanal(l));
+    const canales = await this.canalesParaSiesa(l);
     if (!canales.length) throw new BadRequestException('La liquidación no tiene canales para cargar.');
     const sinRef = canales.filter((c) => !c.referencia);
     if (sinRef.length) throw new BadRequestException(`No hay referencia de SIESA para ${sinRef.map((c) => `${c.lote} (${c.tipo || 'sin tipo'})`).join(', ')}. Referencias: novilla, novillo, toro y vaca.`);

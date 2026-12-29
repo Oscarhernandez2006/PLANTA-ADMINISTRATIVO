@@ -15,6 +15,11 @@ describe('carga de canales a SIESA', () => {
     ]);
   });
 
+  it('usa el gancho del animal como lote cuando se conoce', () => {
+    const ganchos: Record<string, string> = { '100-1': '100-91' };
+    expect(canalesSiesa(filas.slice(0, 2), (f) => ganchos[String(f.O)] ?? null).map((c) => c.lote)).toEqual(['100-91', '100-2']);
+  });
+
   it('arma los cuerpos de cargue-lotes y canal-vacuno con la fecha AAAAMMDD', () => {
     const c = cuerposSiesa(canalesSiesa(filas.slice(0, 1)), { empresa: 4, co: '301', bodega: '30101', fecha: '2026-12-29' }, true);
     expect(c.lotes).toEqual({ empresa: 4, fecha: '20261229', solo_validar: true, lotes: [{ lote: '100-1', referencia: '01980' }] });
