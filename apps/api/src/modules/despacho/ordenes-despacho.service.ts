@@ -859,10 +859,10 @@ export class OrdenesDespachoService {
       if (dto.status !== 'activo' || !soloEstado) throw new BadRequestException(`La DC${o.dcNumber} ya está alistada (cerrada desde la estación): solo se puede volver a abrir.`);
       await asegurarAccion(this.prisma, ctx, MODULO_DESPACHO_EDITAR, 'reabrir');
       if (!motivo || motivo.length < 3) throw new BadRequestException('Escribe el motivo para reabrir la orden (queda en la bitácora).');
-      // La guía de transporte se conserva: al volver a cerrar la orden sigue asociada.
+      // La guía de transporte y el punto de envío se conservan: al volver a cerrar, la estación los propone.
       const guia = o.guiaTransporte && !o.guiaTransporte.deletedAt ? ` Conserva la guía de transporte ${o.guiaTransporte.codigo ?? `GM${o.guiaTransporte.numero}`}.` : '';
       await this.prisma.$transaction(async (tx) => {
-        await tx.canalDispatchOrder.update({ where: { id: o.id }, data: { status: DispatchOrderStatus.activo, cerradaAt: null, puntoEnvioId: null } });
+        await tx.canalDispatchOrder.update({ where: { id: o.id }, data: { status: DispatchOrderStatus.activo, cerradaAt: null } });
         // Las remisiones se vuelven a numerar cuando la estación la cierre otra vez.
         await tx.picking.updateMany({ where: { canalDispatchOrderId: o.id }, data: { remisionNumero: null } });
         await anotarOP(tx, 'despacho', o.id, ctx.userId, 'reabierta', `DC${o.dcNumber} reabierta desde el administrativo: vuelve a la estación${o.cerradaAt ? ` (estaba alistada desde ${o.cerradaAt.toISOString()})` : ''}.${guia}`, motivo);
