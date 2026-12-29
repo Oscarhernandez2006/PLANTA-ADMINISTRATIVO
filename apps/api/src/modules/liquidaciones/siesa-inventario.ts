@@ -38,12 +38,16 @@ export interface CanalSiesa {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const sinTildes = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
 
-/** Una línea por canal (animal) de la hoja CANAL: lote, tipo, referencia, peso en frío y costo total. */
-export function canalesSiesa(filas: FilaCanal[]): CanalSiesa[] {
+/**
+ * Una línea por canal (animal) de la hoja CANAL: lote, tipo, referencia, peso en frío y costo total.
+ * El lote es el gancho del animal ("OB-turno del día", p. ej. 41-91); `ganchoDe` lo da por fila y, si
+ * no lo conoce, se usa la columna O de la hoja.
+ */
+export function canalesSiesa(filas: FilaCanal[], ganchoDe: (f: FilaCanal) => string | null = () => null): CanalSiesa[] {
   return filas.map((f) => {
     const tipo = String(f.F ?? '').trim().toUpperCase();
     return {
-      lote: String(f.O),
+      lote: ganchoDe(f) ?? String(f.O),
       tipo,
       referencia: REFERENCIA_CANAL[sinTildes(tipo)] ?? null,
       pesoKg: r2(Number(f.I ?? 0)),
