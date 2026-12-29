@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, CalendarDays, FileSpreadsheet, FileText, Filter, LoaderCircle, MessageCircle, RefreshCw, Search, Snowflake, Users } from 'lucide-react';
+import { Link, Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { AlertTriangle, CalendarDays, FileSpreadsheet, FileText, Filter, Flame, LoaderCircle, MessageCircle, RefreshCw, Search, Snowflake, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
@@ -43,8 +43,24 @@ const FILTROS_ESTADO: { id: FiltroEstado; texto: string; soloFrio?: boolean }[] 
   { id: 'od', texto: 'Solo a proceso', soloFrio: true },
 ];
 
-export const InformeCanalCalientePage = () => <InformeCanalesBase tipo="caliente" />;
-export const InformeCanalFriaPage = () => <InformeCanalesBase tipo="frio" />;
+/** Informe canales: canal caliente y canal fría en un solo módulo (`/despacho/informe-canales/:tipo`). */
+export const InformeCanalesPage = () => {
+  const { tipo } = useParams();
+  if (tipo !== 'caliente' && tipo !== 'frio') return <Navigate to={TIPOS_DC.caliente.ruta} replace />;
+  return <InformeCanalesBase key={tipo} tipo={tipo} />;
+};
+
+/** Las rutas anteriores (informe-canal-caliente / informe-canal-fria) siguen abriendo, ya dentro de Informe canales. */
+export function RedirigirInformeCanal({ tipo }: { tipo: TipoCanalDC }) {
+  const { id } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`${TIPOS_DC[tipo].ruta}${id ? `/${id}` : ''}${search}`} replace />;
+}
+
+const TIPOS_SELECTOR: { tipo: TipoCanalDC; texto: string; icono: typeof Flame }[] = [
+  { tipo: 'caliente', texto: 'Caliente', icono: Flame },
+  { tipo: 'frio', texto: 'Frío', icono: Snowflake },
+];
 
 export function EstadoRealChip({ estado, cerradaAt }: { estado: EstadoRealDC; cerradaAt?: string | null }) {
   const e = ESTADO_REAL_DC[estado];
@@ -179,8 +195,19 @@ function InformeCanalesBase({ tipo }: { tipo: TipoCanalDC }) {
           </span>
           <div>
             <p className="text-sm text-muted-foreground">Despacho · Informes</p>
-            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Órdenes de despacho · {c.nombre}</h1>
+            <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">Informe canales · {c.nombre}</h1>
           </div>
+        </div>
+        <div role="tablist" aria-label="Tipo de canal" className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5">
+          {TIPOS_SELECTOR.map(({ tipo: t, texto, icono: Icono }) => {
+            const q = new URLSearchParams({ desde: filtro.desde, hasta: filtro.hasta, ...(filtro.cliente ? { cliente: filtro.cliente } : {}) });
+            return (
+              <Link key={t} to={`${TIPOS_DC[t].ruta}?${q}`} role="tab" aria-selected={tipo === t} className={cn('inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium', tipo === t ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground')}>
+                <Icono className={cn('size-4', tipo === t && (t === 'caliente' ? 'text-orange-600' : 'text-sky-600'))} />
+                {texto}
+              </Link>
+            );
+          })}
         </div>
         <div className="-mb-1.5 flex basis-full flex-wrap items-center gap-1 sm:-mb-1 sm:flex-1 sm:basis-auto">
           <BarraConsolidado

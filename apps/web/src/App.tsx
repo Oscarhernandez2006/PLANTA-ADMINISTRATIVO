@@ -22,8 +22,8 @@ import { EditarOIPage, EditarPunteoLotePage } from './features/logistica/EditarO
 import { ConsultarEtiquetaPage } from './features/embalaje/ConsultarEtiquetaPage';
 import { EtiquetasPorVencerPage } from './features/embalaje/EtiquetasPorVencerPage';
 import { EtiquetasPendientesPage } from './features/embalaje/EtiquetasPendientesPage';
-import { InformeCanalCalientePage, InformeCanalFriaPage } from './features/despacho/InformeCanalesPage';
-import { InformeCanalCalienteDetallePage, InformeCanalFriaDetallePage } from './features/despacho/InformeCanalDetallePage';
+import { InformeCanalesPage, RedirigirInformeCanal } from './features/despacho/InformeCanalesPage';
+import { InformeCanalesDetallePage } from './features/despacho/InformeCanalDetallePage';
 import { InformeProductosPage } from './features/despacho/InformeProductosPage';
 import { InformeProductosDetallePage } from './features/despacho/InformeProductosDetallePage';
 import { EditarDCListaPage, ListarDCPage } from './features/despacho/ListarDCPage';
@@ -102,10 +102,13 @@ const router = createBrowserRouter([
       { path: 'embalaje/consultar-etiqueta', element: <ConsultarEtiquetaPage /> },
       { path: 'embalaje/etiquetas-por-vencer', element: <EtiquetasPorVencerPage /> },
       { path: 'embalaje/etiquetas-pendientes', element: <EtiquetasPendientesPage /> },
-      { path: 'despacho/informe-canal-caliente', element: <InformeCanalCalientePage /> },
-      { path: 'despacho/informe-canal-caliente/:id', element: <InformeCanalCalienteDetallePage /> },
-      { path: 'despacho/informe-canal-fria', element: <InformeCanalFriaPage /> },
-      { path: 'despacho/informe-canal-fria/:id', element: <InformeCanalFriaDetallePage /> },
+      { path: 'despacho/informe-canales', element: <Navigate to="/despacho/informe-canales/caliente" replace /> },
+      { path: 'despacho/informe-canales/:tipo', element: <InformeCanalesPage /> },
+      { path: 'despacho/informe-canales/:tipo/:id', element: <InformeCanalesDetallePage /> },
+      { path: 'despacho/informe-canal-caliente', element: <RedirigirInformeCanal tipo="caliente" /> },
+      { path: 'despacho/informe-canal-caliente/:id', element: <RedirigirInformeCanal tipo="caliente" /> },
+      { path: 'despacho/informe-canal-fria', element: <RedirigirInformeCanal tipo="frio" /> },
+      { path: 'despacho/informe-canal-fria/:id', element: <RedirigirInformeCanal tipo="frio" /> },
       { path: 'despacho/informe-productos', element: <InformeProductosPage /> },
       { path: 'despacho/informe-productos/:id', element: <InformeProductosDetallePage /> },
       { path: 'despacho/listar', element: <ListarDCPage /> },

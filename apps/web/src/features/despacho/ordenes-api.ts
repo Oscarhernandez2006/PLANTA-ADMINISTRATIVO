@@ -9,8 +9,8 @@ export type TipoDespacho = 'caliente' | 'frio' | 'posta';
 export type EstadoDC = 'activo' | 'inactivo' | 'facturado';
 
 export const TIPO_DESPACHO: Record<TipoDespacho, { label: string; corto: string; descripcion: string; informe: string }> = {
-  caliente: { label: 'Despacho caliente', corto: 'Caliente', descripcion: 'canales recién sacrificadas, al salir del beneficio', informe: '/despacho/informe-canal-caliente' },
-  frio: { label: 'Despacho frío', corto: 'Frío', descripcion: 'canales de las cavas, pesadas en frío', informe: '/despacho/informe-canal-fria' },
+  caliente: { label: 'Despacho caliente', corto: 'Caliente', descripcion: 'canales recién sacrificadas, al salir del beneficio', informe: '/despacho/informe-canales/caliente' },
+  frio: { label: 'Despacho frío', corto: 'Frío', descripcion: 'canales de las cavas, pesadas en frío', informe: '/despacho/informe-canales/frio' },
   posta: { label: 'Despacho posta', corto: 'Posta', descripcion: 'productos empacados: canastillas y etiquetas', informe: '/despacho/informe-productos' },
 };
 

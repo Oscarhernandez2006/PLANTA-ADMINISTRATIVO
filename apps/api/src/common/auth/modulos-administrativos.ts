@@ -30,8 +30,7 @@ export const MODULOS_ADMINISTRATIVOS = [
   '/logistica/registrar',
   '/logistica/editar',
   // 08A. Despacho
-  '/despacho/informe-canal-caliente',
-  '/despacho/informe-canal-fria',
+  '/despacho/informe-canales',
   '/despacho/informe-productos',
   '/despacho/listar',
   '/despacho/registrar',
