@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { CalendarDays, FileSpreadsheet, FileText, Filter, LoaderCircle, MessageCircle, Package, RefreshCw, Scale, Search, Users } from 'lucide-react';
+import { CalendarDays, Factory, FileSpreadsheet, FileText, Filter, LoaderCircle, MessageCircle, Package, RefreshCw, Scale, Search, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
@@ -274,7 +274,7 @@ export function InformeProductosPage() {
             <div className="scrollbar-app overflow-x-auto">
               <table className="w-full border-collapse text-sm">
                 <thead className="bg-slate-200/70 text-center text-xs text-slate-800">
-                  <tr className="[&>th]:border-x [&>th]:border-white [&>th]:px-2.5 [&>th]:py-1.5 [&>th]:font-bold [&>th]:leading-tight">
+                  <tr className="[&>th]:border-x [&>th]:border-white [&>th]:px-2 [&>th]:py-1.5 [&>th]:font-bold [&>th]:leading-tight">
                     <th>Orden</th>
                     <th>Cliente</th>
                     <th>Destino</th>
@@ -290,17 +290,21 @@ export function InformeProductosPage() {
                 </thead>
                 <tbody>
                   {filas.map((f) => (
-                    <tr key={f.id} className="text-center font-medium tabular-nums odd:bg-white even:bg-slate-50 hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:border-x [&>td]:border-slate-200 [&>td]:px-2.5 [&>td]:py-1">
+                    <tr key={f.id} className="text-center font-medium tabular-nums odd:bg-white even:bg-slate-50 hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:border-x [&>td]:border-slate-200 [&>td]:px-2 [&>td]:py-1">
                       <td className="text-left font-bold">
                         <Link to={`${RUTA_INFORME_PRODUCTOS}/${f.id}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           {f.orden}
                         </Link>
-                        {f.tipo === 'OT' && <span className="ml-1.5 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">A proceso</span>}
+                        {f.tipo === 'OT' && (
+                          <span className="ml-1 inline-flex align-middle text-sky-700" title="A proceso (traslado a acondicionamiento)" aria-label="A proceso">
+                            <Factory className="size-3.5" />
+                          </span>
+                        )}
                       </td>
-                      <td className="max-w-56 truncate" title={`${f.clienteNit ? `${f.clienteNit} - ` : ''}${f.cliente}`}>
+                      <td className="max-w-48 truncate" title={`${f.clienteNit ? `${f.clienteNit} - ` : ''}${f.cliente}`}>
                         {f.cliente}
                       </td>
-                      <td className="max-w-60 truncate" title={f.destino ?? undefined}>
+                      <td className="max-w-52 truncate" title={f.destino ?? undefined}>
                         {f.tipo === 'OT' && f.ocs.length ? (
                           <>
                             Acondicionamiento ·{' '}
@@ -314,7 +318,7 @@ export function InformeProductosPage() {
                           (f.destino ?? <span className="text-muted-foreground">Al cliente</span>)
                         )}
                       </td>
-                      <td className="max-w-40 truncate" title={f.origenes.join(', ')}>{f.origenes.join(', ') || '—'}</td>
+                      <td className="max-w-36 truncate" title={f.origenes.join(', ')}>{f.origenes.join(', ') || '—'}</td>
                       <td>{fmtFecha(f.fecha)}</td>
                       <td>{fmtEntero(f.empaques)}</td>
                       <td>{fmtEntero(f.unds)}</td>
