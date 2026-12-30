@@ -158,6 +158,8 @@ export interface FilaOrdenCanales {
   /** "3 NOVILLO · 3 VACA · 2 TORO" (vacío en canales recibidas). */
   especiesTexto: string;
   unidades: number;
+  /** Medias canales físicas (en `unidades` cada par cuenta 1). */
+  medias: number;
   kg: number;
   kgFrio: number;
   canalesEq: number;
@@ -181,6 +183,8 @@ export interface ProductoCanales {
   bodegas: string[];
   porBodega: BodegaCanalKg[];
   unidades: number;
+  /** Medias canales físicas (en `unidades` cada par cuenta 1). */
+  medias: number;
   kg: number;
   kgFrio: number;
   canalesEq: number;

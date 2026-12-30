@@ -63,6 +63,15 @@ const kgT = (n: number) => `${kg1.format(n)} kg`;
 const pzas = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 const fmtEntero = (n: number) => pzas.format(n);
 const sumaPiezas = (xs: PiezaCanal[]) => xs.reduce((s, p) => s + (p.unidad ?? 1), 0);
+/** Medias canales físicas bajo el total de piezas (cada par suma 1). */
+function Medias({ n }: { n: number | undefined }) {
+  if (!n) return null;
+  return (
+    <span className="block text-[11px] font-normal text-muted-foreground" title={`${n} media(s) canal: cada par cuenta como 1 pieza`}>
+      {n} {n === 1 ? 'media' : 'medias'}
+    </span>
+  );
+}
 const fmtHora = (iso: string) => new Intl.DateTimeFormat('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Bogota' }).format(new Date(iso));
 const soloFecha = (iso: string | null) => (iso ? fmtFecha(iso.slice(0, 10)) : '—');
 const pad = (k: number, n: number) => String(k).padStart(Math.max(2, String(n).length), '0');
@@ -687,7 +696,10 @@ function Productos({ d, filas, raiz }: { d: NivelProductosCanales; filas: Produc
                 </td>
               )}
               <td className="text-right">{fmtEntero(p.ordenes)}</td>
-              <td className="text-right font-semibold">{fmtEntero(p.unidades)}</td>
+              <td className="text-right font-semibold">
+                {fmtEntero(p.unidades)}
+                <Medias n={p.medias} />
+              </td>
               <td className="text-right font-semibold">{kg1.format(p.kg)}</td>
               <td className="text-right text-muted-foreground">{kg1.format(p.kgFrio)}</td>
               <td>
@@ -727,7 +739,10 @@ function Productos({ d, filas, raiz }: { d: NivelProductosCanales; filas: Produc
               Totales · {fmtEntero(filas.length)} tipos
             </td>
             <td className="text-right tabular-nums">{fmtEntero(filas.reduce((s, p) => s + p.ordenes, 0))}</td>
-            <td className="text-right tabular-nums">{fmtEntero(filas.reduce((s, p) => s + p.unidades, 0))}</td>
+            <td className="text-right tabular-nums">
+              {fmtEntero(filas.reduce((s, p) => s + p.unidades, 0))}
+              <Medias n={filas.reduce((s, p) => s + (p.medias ?? 0), 0)} />
+            </td>
             <td className="text-right tabular-nums text-sm">{kg1.format(filas.reduce((s, p) => s + p.kg, 0))}</td>
             <td className="text-right tabular-nums">{kg1.format(filas.reduce((s, p) => s + p.kgFrio, 0))}</td>
             <td colSpan={5} />
@@ -807,7 +822,10 @@ function Ordenes({ d, filas, raiz }: { d: NivelOrdenesCanales; filas: FilaOrdenC
                   <span className="text-muted-foreground">—</span>
                 )}
               </td>
-              <td className="text-right font-semibold">{fmtEntero(o.unidades)}</td>
+              <td className="text-right font-semibold">
+                {fmtEntero(o.unidades)}
+                <Medias n={o.medias} />
+              </td>
               <td className="text-right font-semibold">{kg1.format(o.kg)}</td>
               <td className="text-right text-muted-foreground">{kg1.format(o.kgFrio)}</td>
               <td>{o.fechaSacrificio ? fmtFecha(o.fechaSacrificio) : '—'}</td>
@@ -830,7 +848,10 @@ function Ordenes({ d, filas, raiz }: { d: NivelOrdenesCanales; filas: FilaOrdenC
             <td colSpan={6} className="text-right">
               Totales · {fmtEntero(filas.length)} órdenes
             </td>
-            <td className="text-right tabular-nums">{fmtEntero(filas.reduce((s, o) => s + o.unidades, 0))}</td>
+            <td className="text-right tabular-nums">
+              {fmtEntero(filas.reduce((s, o) => s + o.unidades, 0))}
+              <Medias n={filas.reduce((s, o) => s + (o.medias ?? 0), 0)} />
+            </td>
             <td className="text-right tabular-nums text-sm">{kg1.format(filas.reduce((s, o) => s + o.kg, 0))}</td>
             <td className="text-right tabular-nums">{kg1.format(filas.reduce((s, o) => s + o.kgFrio, 0))}</td>
             <td colSpan={4} />
@@ -982,6 +1003,8 @@ function Piezas({ d, filas, puedeEditar, onHecho }: { d: NivelPiezasCanales; fil
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [dialogo, setDialogo] = useState<'traslado' | 'cava' | null>(null);
   const elegidas = filas.filter((p) => sel.has(p.id));
+  const todas = filas.length > 0 && elegidas.length === filas.length;
+  const algunas = elegidas.length > 0;
   const toggle = (id: string) =>
     setSel((s) => {
       const n = new Set(s);
@@ -1028,7 +1051,21 @@ function Piezas({ d, filas, puedeEditar, onHecho }: { d: NivelPiezasCanales; fil
         <table className="w-full text-sm">
           <thead className={th}>
             <tr>
-              {puedeEditar && <th />}
+              {puedeEditar && (
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todas las piezas"
+                    title={todas ? 'Quitar todas' : `Seleccionar todas (${filas.length})`}
+                    checked={todas}
+                    ref={(el) => {
+                      if (el) el.indeterminate = algunas && !todas;
+                    }}
+                    onChange={() => setSel(todas ? new Set() : new Set(filas.map((p) => p.id)))}
+                    className="size-4 accent-primary"
+                  />
+                </th>
+              )}
               <th title="Orden de salida sugerido">FIFO</th>
               <th>Precinto · barcode</th>
               <th>Turno</th>
@@ -1109,6 +1146,7 @@ function Piezas({ d, filas, puedeEditar, onHecho }: { d: NivelPiezasCanales; fil
             <tr>
               <td colSpan={puedeEditar ? 6 : 5} className="text-right">
                 Totales · {fmtEntero(sumaPiezas(filas))} piezas
+                <Medias n={filas.filter((p) => p.unidad === 0.5).length} />
               </td>
               <td className="text-right tabular-nums text-sm">{kg1.format(filas.reduce((s, p) => s + p.kg, 0))}</td>
               <td className="text-right tabular-nums">{kg1.format(filas.reduce((s, p) => s + p.kgFrio, 0))}</td>

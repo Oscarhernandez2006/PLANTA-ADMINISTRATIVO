@@ -123,6 +123,10 @@ const equivalente = (f: Canal) => (f.pieza === 'canal' ? 1 : f.pieza ? 0.5 : /ME
 /** Piezas de inventario: cada media canal cuenta 0.5 (5 medias = 2.5 piezas). */
 const piezasDe = (xs: Canal[]) => r2(xs.reduce((s, f) => s + equivalente(f), 0));
 const cuenta = (xs: Canal[]): Cuenta => ({ piezas: piezasDe(xs), kg: r2(xs.reduce((s, f) => s + f.kg, 0)) });
+/** Medias canales físicas del conjunto (en `piezas` cada par suma 1). */
+const mediasDe = (xs: Canal[]) => xs.filter((f) => equivalente(f) === 0.5).length;
+/** Nombre del tipo: las recibidas (RC) pueden mezclar canal completa y medias con cola / SR. */
+const nombreDe = (xs: Canal[]) => [...new Set(xs.map((f) => f.producto.nombre))].sort().join(' + ');
 /** Misma regla en SQL: `p` = canal_pieza, `r` = canal_receipt_item. */
 const SQL_UNIDAD_PROPIA = Prisma.sql`(case p.pieza when 'canal' then 1 else 0.5 end)::float`;
 const SQL_UNIDAD_RECIBIDA = Prisma.sql`(case when r.producto_externo ilike '%MEDIA%' then 0.5 else 1 end)::float`;
@@ -462,7 +466,7 @@ export class GeneralCanalesService {
         if (hu) avisos.push({ texto: `${hu} media(s) huérfanas`, grave: false });
         if (r.comprometidas.piezas) avisos.push({ texto: `${r.comprometidas.piezas} para otro expendio`, grave: false });
         if (r.conObservaciones.piezas) avisos.push({ texto: `${r.conObservaciones.piezas} con observaciones`, grave: false });
-        return { codigo, producto: xs[0].producto.nombre, ordenes: new Set(xs.map((f) => f.orden)).size, bodegas: [...new Set(xs.map((f) => f.bodega.nombre))].sort(), porBodega: r.porBodega, unidades: r.piezas, kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq, sacrificioMasAntiguo: r.sacrificioMasAntiguo, diasMasAntigua: r.edadMax, edadProm: r.edadProm, antiguedad: r.antiguedad, cavas: r.cavas, especies: r.especies, origen: r.origen, comprometidas: r.comprometidas, conObservaciones: r.conObservaciones, huerfanas: hu, rotacion, avisos };
+        return { codigo, producto: nombreDe(xs), ordenes: new Set(xs.map((f) => f.orden)).size, bodegas: [...new Set(xs.map((f) => f.bodega.nombre))].sort(), porBodega: r.porBodega, unidades: r.piezas, medias: mediasDe(xs), kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq, sacrificioMasAntiguo: r.sacrificioMasAntiguo, diasMasAntigua: r.edadMax, edadProm: r.edadProm, antiguedad: r.antiguedad, cavas: r.cavas, especies: r.especies, origen: r.origen, comprometidas: r.comprometidas, conObservaciones: r.conObservaciones, huerfanas: hu, rotacion, avisos };
       })
       .sort((a, b) => orden(a.codigo, b.codigo));
     const detalle = this.porOrden(filas, hoy, curva, huerfanas);
@@ -477,7 +481,7 @@ export class GeneralCanalesService {
       rotacion: this.rotacionDe(rot, [...m.keys()], piezasDe(filas)),
       curva,
       incidencias: { sinCava, ambiguas, huerfanas: filas.filter((f) => huerfanas.has(f.id)).length, sinEspecie: filas.filter((f) => f.tipo === 'canal' && !f.especie).length, sinFecha: filas.filter((f) => !f.fechaSacrificio).length },
-      totales: { productos: productos.length, ordenes: detalle.length, unidades: piezasDe(filas), kg: r2(filas.reduce((s, f) => s + f.kg, 0)) },
+      totales: { productos: productos.length, ordenes: detalle.length, unidades: piezasDe(filas), medias: mediasDe(filas), kg: r2(filas.reduce((s, f) => s + f.kg, 0)) },
     };
   }
 
@@ -494,11 +498,11 @@ export class GeneralCanalesService {
       const especies = r.especies.map((e) => ({ especie: e.especie, unidades: e.piezas })).sort((a, b) => b.unidades - a.unidades || a.especie.localeCompare(b.especie, 'es'));
       const sinEspecie = piezasDe(xs.filter((x) => x.tipo === 'canal' && !x.especie));
       return {
-        orden: f.orden, tipo: f.tipo, codigo: f.producto.codigo, producto: f.producto.nombre, ordenCliente: f.ordenCliente, obId: f.obId,
+        orden: f.orden, tipo: f.tipo, codigo: f.producto.codigo, producto: nombreDe(xs), ordenCliente: f.ordenCliente, obId: f.obId,
         otroCliente: xs.some((x) => x.ordenCliente !== x.cliente.concepto),
         bodegas: [...new Set(xs.map((x) => x.bodega.nombre))].sort(), porBodega: r.porBodega, cavas: r.cavas.map((c) => c.cava).sort(), porCava: r.cavas,
         especies, especiesTexto: especies.map((e) => `${e.unidades} ${e.especie}`).join(' · ') + (sinEspecie ? `${especies.length ? ' · ' : ''}${sinEspecie} sin especie` : ''),
-        unidades: r.piezas, kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq,
+        unidades: r.piezas, medias: mediasDe(xs), kg: r.kg, kgFrio: r.kgFrio, canalesEq: r.canalesEq,
         fechaSacrificio: r.sacrificioMasAntiguo, dias: r.sacrificioMasAntiguo ? diasEntre(r.sacrificioMasAntiguo, hoy) : null, tramo: tramoDe(r.sacrificioMasAntiguo ? diasEntre(r.sacrificioMasAntiguo, hoy) : null),
         destinos: r.destinos, comprometidas: r.comprometidas, conObservaciones: r.conObservaciones, huerfanas: xs.filter((x) => huerfanas.has(x.id)).length,
         entradaAt: xs.reduce<string | null>((a, x) => { const e = x.entradaAt?.toISOString() ?? null; return !a || (e && e < a) ? e : a; }, null),
@@ -522,12 +526,12 @@ export class GeneralCanalesService {
     const ordenes = this.porOrden(del, hoy, curva, huerfanas);
     return {
       generadoAt: new Date().toISOString(), fecha: hoy, modo, grupo,
-      producto: del[0]?.producto ?? { codigo, nombre: Object.values(PRODUCTO_PIEZA).find((p) => p.codigo === codigo)?.nombre ?? (codigo === 'RC' ? 'CANAL RECIBIDA' : '') },
+      producto: del[0] ? { ...del[0].producto, nombre: nombreDe(del) } : { codigo, nombre: Object.values(PRODUCTO_PIEZA).find((p) => p.codigo === codigo)?.nombre ?? (codigo === 'RC' ? 'CANAL RECIBIDA' : '') },
       ordenes,
       resumen: resumir(del, hoy, curva),
       rotacion: this.rotacionDe(rot, [codigo], piezasDe(del)),
       curva,
-      totales: { ordenes: ordenes.length, unidades: piezasDe(del), kg: r2(del.reduce((s, f) => s + f.kg, 0)) },
+      totales: { ordenes: ordenes.length, unidades: piezasDe(del), medias: mediasDe(del), kg: r2(del.reduce((s, f) => s + f.kg, 0)) },
     };
   }
 

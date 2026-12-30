@@ -732,6 +732,7 @@ function Empaques({ d, filas, puedeTrasladar }: { d: NivelEmpaques; filas: Empaq
   const [hechos, setHechos] = useState<TrasladoHecho[]>([]);
   const trasladables = filas.filter((e) => e.canastillaId);
   const elegidas = trasladables.filter((e) => sel.has(e.id));
+  const todas = trasladables.length > 0 && elegidas.length === trasladables.length;
   const toggle = (id: string) => setSel((s) => {
     const n = new Set(s);
     if (n.has(id)) n.delete(id);
@@ -772,7 +773,22 @@ function Empaques({ d, filas, puedeTrasladar }: { d: NivelEmpaques; filas: Empaq
         <table className="w-full text-sm">
           <thead className={th}>
             <tr>
-              {puedeTrasladar && <th />}
+              {puedeTrasladar && (
+                <th>
+                  <input
+                    type="checkbox"
+                    aria-label="Seleccionar todas las canastillas"
+                    title={todas ? 'Quitar todas' : `Seleccionar todas (${trasladables.length})`}
+                    checked={todas}
+                    disabled={!trasladables.length}
+                    ref={(el) => {
+                      if (el) el.indeterminate = elegidas.length > 0 && !todas;
+                    }}
+                    onChange={() => setSel(todas ? new Set() : new Set(trasladables.map((e) => e.id)))}
+                    className="size-4 accent-primary"
+                  />
+                </th>
+              )}
               <th title="Orden de salida sugerido">FEFO</th>
               <th>Barcode canastilla</th>
               <th>Origen</th>

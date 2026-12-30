@@ -272,39 +272,37 @@ export function InformeProductosPage() {
             </p>
           ) : (
             <div className="scrollbar-app overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
-                  <tr className="[&>th]:whitespace-nowrap [&>th]:px-3 [&>th]:py-2.5 [&>th]:font-semibold">
+              <table className="w-full border-collapse text-sm">
+                <thead className="bg-slate-200/70 text-center text-xs text-slate-800">
+                  <tr className="[&>th]:border-x [&>th]:border-white [&>th]:px-2.5 [&>th]:py-1.5 [&>th]:font-bold [&>th]:leading-tight">
                     <th>Orden</th>
                     <th>Cliente</th>
                     <th>Destino</th>
                     <th title="OP / OC / RC de donde salieron los empaques">Origen</th>
-                    <th>Fec. de proceso</th>
-                    <th className="text-right">Empaques</th>
-                    <th className="text-right">Unds.</th>
-                    <th className="text-right">Cant. (kg)</th>
-                    <th title="Empaques vencidos o con pocos días de vida al despachar">Vencimiento</th>
-                    <th className="text-right" title="Arrumes pesados: diferencia báscula − etiquetas">Arrumes</th>
+                    <th>Fecha de despacho</th>
+                    <th>Empaques</th>
+                    <th>Unds.</th>
+                    <th>Cant. (kg)</th>
+                    <th title="Arrumes pesados: diferencia báscula − etiquetas">Arrumes</th>
                     <th title="Tiempo entre el primer y el último empaque leído">Pistoleo</th>
                     <th>Guía</th>
                     <th>Estado</th>
                     <th />
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
+                <tbody>
                   {filas.map((f) => (
-                    <tr key={f.id} className="tabular-nums hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:px-3 [&>td]:py-2">
-                      <td className="font-semibold">
+                    <tr key={f.id} className="text-center font-medium tabular-nums odd:bg-white even:bg-slate-50 hover:bg-accent/60 [&>td]:whitespace-nowrap [&>td]:border-x [&>td]:border-slate-200 [&>td]:px-2.5 [&>td]:py-1">
+                      <td className="text-left font-bold">
                         <Link to={`${RUTA_INFORME_PRODUCTOS}/${f.id}`} className="rounded text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                           {f.orden}
                         </Link>
                         {f.tipo === 'OT' && <span className="ml-1.5 rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-800">A proceso</span>}
                       </td>
-                      <td className="max-w-64 truncate" title={f.cliente}>
-                        {f.clienteNit ? `${f.clienteNit} - ` : ''}
+                      <td className="max-w-56 truncate" title={`${f.clienteNit ? `${f.clienteNit} - ` : ''}${f.cliente}`}>
                         {f.cliente}
                       </td>
-                      <td className="max-w-64 truncate" title={f.destino ?? undefined}>
+                      <td className="max-w-60 truncate" title={f.destino ?? undefined}>
                         {f.tipo === 'OT' && f.ocs.length ? (
                           <>
                             Acondicionamiento ·{' '}
@@ -318,15 +316,12 @@ export function InformeProductosPage() {
                           (f.destino ?? <span className="text-muted-foreground">Al cliente</span>)
                         )}
                       </td>
-                      <td className="max-w-40 truncate text-xs" title={f.origenes.join(', ')}>{f.origenes.join(', ') || '—'}</td>
+                      <td className="max-w-40 truncate" title={f.origenes.join(', ')}>{f.origenes.join(', ') || '—'}</td>
                       <td>{fmtFecha(f.fecha)}</td>
-                      <td className="text-right">{fmtEntero(f.empaques)}</td>
-                      <td className="text-right">{fmtEntero(f.unds)}</td>
-                      <td className="text-right">{kg1.format(f.kg)}</td>
+                      <td>{fmtEntero(f.empaques)}</td>
+                      <td>{fmtEntero(f.unds)}</td>
+                      <td>{kg1.format(f.kg)}</td>
                       <td>
-                        <VencimientoChip v={f.vencimiento} diasJustos={diasJustos} />
-                      </td>
-                      <td className="text-right">
                         {f.arrumes ? (
                           <span title={f.arrumesFuera ? `${f.arrumesFuera} de ${f.arrumes} arrumes fuera de tolerancia` : `${f.arrumes} arrumes`}>
                             {fmtEntero(f.arrumes)} <DifChip difKg={f.arrumesDifKg} fuera={f.arrumesFuera > 0} grave={f.avisos.some((a) => a.grave && a.texto.includes('arrume'))} />
@@ -356,16 +351,16 @@ export function InformeProductosPage() {
                     </tr>
                   ))}
                 </tbody>
-                <tfoot className="bg-muted/30 text-xs font-semibold">
-                  <tr className="[&>td]:px-3 [&>td]:py-2">
-                    <td colSpan={5}>
+                <tfoot className="bg-slate-200/70 text-xs font-bold">
+                  <tr className="text-center [&>td]:border-x [&>td]:border-white [&>td]:px-2.5 [&>td]:py-1.5">
+                    <td colSpan={5} className="text-left">
                       {fmtEntero(filas.length)} {filas.length === 1 ? 'orden' : 'órdenes'}
                       {filas.length !== todas.length && <span className="font-normal text-muted-foreground"> de {fmtEntero(todas.length)}</span>}
                     </td>
-                    <td className="text-right tabular-nums">{fmtEntero(tot.empaques)}</td>
-                    <td className="text-right tabular-nums">{fmtEntero(tot.unds)}</td>
-                    <td className="text-right tabular-nums">{kg1.format(tot.kg)}</td>
-                    <td colSpan={6} />
+                    <td className="tabular-nums">{fmtEntero(tot.empaques)}</td>
+                    <td className="tabular-nums">{fmtEntero(tot.unds)}</td>
+                    <td className="tabular-nums">{kg1.format(tot.kg)}</td>
+                    <td colSpan={5} />
                   </tr>
                 </tfoot>
               </table>
