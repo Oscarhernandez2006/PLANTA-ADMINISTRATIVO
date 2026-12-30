@@ -10,7 +10,7 @@ import { cn, plantToday } from '@/lib/utils';
 import { fmtEntero } from '@/features/dashboard/formato';
 import { useAuth } from '@/features/auth/auth-context';
 import { botonIcono, fmtFecha } from '@/features/ordenes-beneficio/campos';
-import { AvisosChip, hora } from '@/features/informes/InformeDespostePage';
+import { hora } from '@/features/informes/InformeDespostePage';
 import type { HojaSacrificio } from '@/features/informes/sacrificio-excel';
 import { VistaHoja } from '@/features/informes/VistaHoja';
 import { obtenerConsolidadoProductos, useConsolidadoProductos, useListaDCPosta, type ConsolidadoProductos, type FiltroDC, type VencimientoPosta } from './api';
@@ -285,9 +285,7 @@ export function InformeProductosPage() {
                     <th>Cant. (kg)</th>
                     <th title="Arrumes pesados: diferencia báscula − etiquetas">Arrumes</th>
                     <th title="Tiempo entre el primer y el último empaque leído">Pistoleo</th>
-                    <th>Guía</th>
                     <th>Estado</th>
-                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -334,19 +332,7 @@ export function InformeProductosPage() {
                         {f.tiempos.minutos == null ? '—' : `${hora(f.tiempos.primera)} · ${duracionMin(f.tiempos.minutos)}`}
                       </td>
                       <td>
-                        {f.guia ? (
-                          <Link to={`/despacho/guias-transporte?buscar=${encodeURIComponent(f.guia)}`} className="text-primary underline-offset-2 hover:underline" title="Ver la guía de transporte">
-                            {f.guia}
-                          </Link>
-                        ) : (
-                          '—'
-                        )}
-                      </td>
-                      <td>
                         <EstadoRealChip estado={f.estadoReal} cerradaAt={f.cerradaAt} />
-                      </td>
-                      <td>
-                        <AvisosChip avisos={f.avisos} />
                       </td>
                     </tr>
                   ))}
@@ -360,7 +346,7 @@ export function InformeProductosPage() {
                     <td className="tabular-nums">{fmtEntero(tot.empaques)}</td>
                     <td className="tabular-nums">{fmtEntero(tot.unds)}</td>
                     <td className="tabular-nums">{kg1.format(tot.kg)}</td>
-                    <td colSpan={5} />
+                    <td colSpan={3} />
                   </tr>
                 </tfoot>
               </table>
